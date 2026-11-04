@@ -1,0 +1,8 @@
+target/
+build/
+.hvigor/
+oh_modules/
+.idea/
+local.properties
+*.hap
+.env
