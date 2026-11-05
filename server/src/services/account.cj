@@ -1,0 +1,371 @@
+package carmax_server.services
+
+import std.collection.*
+import std.convert.*
+import std.time.*
+import stdx.encoding.json.*
+import carmax_server.http.*
+import carmax_server.models.*
+import carmax_server.storage.*
+import carmax_server.util.*
+
+const FIRST_CAR_YEAR = 1886
+const MAX_MILEAGE = 10_000_000
+const MAX_LIFESPAN_PARTS = 8
+const MAX_MARK_IDS = 50
+const EVENTS_PAGE = 100
+const MAX_TEXT = 80
+const MAX_COLOR = 40
+const MAX_PLATE = 32
+const MAX_EMAIL = 254
+const VEHICLE_NOT_FOUND = "Vehicle was not found"
+
+let PARTS_OF_WORK = "coalesce((select jsonb_agg(to_jsonb(p) order by p.id) from reservation_repair_items p " +
+    "where p.reservation_repair_work_id = w.id), '[]')"
+let WORKS_OF_VISIT = "coalesce((select jsonb_agg(to_jsonb(w) || jsonb_build_object('parts', ${PARTS_OF_WORK}) " +
+    "order by w.id) from reservation_repair_works w where w.reservation_id = r.id), '[]')"
+let ITEMS_OF_ORDER = "coalesce((select jsonb_agg(to_jsonb(i) order by i.id) from part_order_items i " +
+    "where i.part_order_id = o.id), '[]')"
+let DELIVERED_ORDER = "exists (select 1 from part_order_items d where d.part_order_id = o.id " +
+    "and d.status in ('received', 'installed'))"
+
+func visits(filter: String): String {
+    "coalesce((select jsonb_agg(to_jsonb(r) || jsonb_build_object('works', ${WORKS_OF_VISIT}) " +
+        "order by r.date desc, r.id desc) from reservations r where ${filter}), '[]')"
+}
+
+func orders(filter: String): String {
+    "coalesce((select jsonb_agg(to_jsonb(o) || jsonb_build_object('items', ${ITEMS_OF_ORDER}) " +
+        "order by o.purchase_date desc nulls first, o.id desc) from part_orders o where ${filter}), '[]')"
+}
+
+public class Account {
+    let db: Db
+    let auth: Auth
+    let cars: PgRepository<Car>
+    let users: PgRepository<User>
+
+    public init(db: Db, auth: Auth) {
+        this.db = db
+        this.auth = auth
+        this.cars = PgRepository<Car>(db)
+        this.users = PgRepository<User>(db)
+    }
+
+    public func register(router: Router): Unit {
+        router.get("/api/account/overview", overview)
+        router.get("/api/account/profile", profile)
+        router.patch("/api/account/profile", updateProfile)
+        router.post("/api/account/vehicles", addVehicle)
+        router.post("/api/account/vehicles/:carId/binding", bindVehicle)
+        router.get("/api/account/vehicles/:carId/history", vehicleHistory)
+        router.post("/api/account/vehicles/:carId/part-lifespan", partLifespan)
+        router.get("/api/account/notifications", notifications)
+        router.post("/api/account/notifications", markNotificationsRead)
+        router.get("/api/account/discount-card", discountCard)
+        router.get("/api/account/part-orders/:orderId/items/:itemId", partOrderItem)
+        router.post("/api/account/vin-lookup", vinLookup)
+        router.get("/api/account/conversations", conversations)
+        router.get("/api/account/events", events)
+    }
+
+    func overview(request: Request): Response {
+        let user = auth.requireUser(request)
+        let data = db.json("select jsonb_build_object(" +
+            "'garage', coalesce((select jsonb_agg(to_jsonb(c) order by c.id) from cars c " +
+            "where c.user_id = $1 and c.unbound_at is null), '[]'), " +
+            "'orders', ${orders("o.user_id = $1")}, 'visits', ${visits("r.client_id = $1")}, " +
+            "'sessions', coalesce((select jsonb_agg(to_jsonb(s) order by s.id desc) from live_sessions s " +
+            "where s.user_id = $1 and s.status = 'active'), '[]'))::text", [user.id.toString()]).asObject()
+        data.put("profile", publicUser(user))
+        ok(data)
+    }
+
+    func profile(request: Request): Response {
+        ok(jsonOf([("user", publicUser(auth.requireUser(request)))]))
+    }
+
+    func updateProfile(request: Request): Response {
+        let user = auth.requireUser(request)
+        let body = request.json()
+        if (body.get("name").isSome()) {
+            user.name = validName(text(body, "name"))
+        }
+        if (body.get("email").isSome()) {
+            let email = text(body, "email").trimAscii().toAsciiLower()
+            if (email == "") {
+                user.email = None
+            } else if (isEmail(email)) {
+                user.email = email
+            } else {
+                throw ApiError(400, "Enter a valid email address.", data: jsonOf([("field", JsonString("email"))]))
+            }
+        }
+        ok(jsonOf([("user", publicUser(users.update(user)))]))
+    }
+
+    func addVehicle(request: Request): Response {
+        let user = auth.requireUser(request)
+        let body = request.json()
+        let vin = normalizeVin(text(body, "vin")) ?? throw ApiError(400, "Enter a valid 17-character VIN")
+        let make = clip(text(body, "make"), MAX_TEXT)
+        let model = clip(text(body, "model"), MAX_TEXT)
+        if (make.isNone() || model.isNone()) {
+            throw ApiError(400, "Make and model are required")
+        }
+        let year = integer(body, "year") ?? 0
+        if (year < FIRST_CAR_YEAR || year > DateTime.now().year + 1) {
+            throw ApiError(400, "Enter a valid vehicle year")
+        }
+        let mileage = integer(body, "mileage")
+        if (body.get("mileage").map { v => !(v is JsonNull) } ?? false) {
+            if (mileage.map { m => m < 0 || m > MAX_MILEAGE } ?? true) {
+                throw ApiError(400, "Enter a valid mileage")
+            }
+        }
+        for (car in cars.findBy("user_id", user.id.toString())) {
+            if (car.vin == vin) {
+                if (car.unboundAt.isNone()) {
+                    return ok(jsonOf([("car", car.toJson()), ("created", JsonBool(false))]))
+                }
+                car.unboundAt = None
+                return ok(jsonOf([("car", cars.update(car).toJson()), ("created", JsonBool(false)),
+                    ("rebound", JsonBool(true))]))
+            }
+        }
+        let draft = Car()
+        draft.userId = user.id
+        draft.vin = vin
+        draft.make = make
+        draft.model = model
+        draft.year = year
+        draft.mileage = mileage
+        draft.color = clip(text(body, "color"), MAX_COLOR)
+        draft.licensePlate = clip(text(body, "license_plate"), MAX_PLATE)
+        draft.engine = clip(text(body, "engine"), MAX_TEXT)
+        draft.transmission = clip(text(body, "transmission"), MAX_TEXT)
+        draft.driveType = clip(text(body, "drive_type"), MAX_TEXT)
+        draft.fuelType = clip(text(body, "fuel_type"), MAX_TEXT)
+        ok(jsonOf([("car", cars.insert(draft).toJson()), ("created", JsonBool(true))]), status: 201)
+    }
+
+    func ownedCar(request: Request, user: User): Car {
+        match (cars.find(request.intParam("carId"))) {
+            case Some(car) where car.userId == user.id => car
+            case _ => throw ApiError(404, VEHICLE_NOT_FOUND)
+        }
+    }
+
+    func bindVehicle(request: Request): Response {
+        let user = auth.requireUser(request)
+        let bound = match (request.json().get("bound")) {
+            case Some(v) where v is JsonBool => v.asBool().getValue()
+            case _ => throw ApiError(400, "bound must be true or false")
+        }
+        let car = ownedCar(request, user)
+        let updated = db.json("update cars set unbound_at = case when $2::boolean then null else now() end " +
+            "where id = $1 returning row_to_json(cars)::text", [car.id.toString(), bound.toString()])
+        ok(jsonOf([("car", updated)]))
+    }
+
+    func vehicleHistory(request: Request): Response {
+        let user = auth.requireUser(request)
+        let car = ownedCar(request, user)
+        let visitsOfCar = visits("r.client_id = $1 and r.client_car_vin = $2")
+        let ordersOfCar = orders(
+            "o.user_id = $1 and o.reservation_id in (select id from reservations where client_id = $1 and client_car_vin = $2)")
+        let data = db.json("select jsonb_build_object('visits', ${visitsOfCar}, 'orders', ${ordersOfCar})::text",
+            [user.id.toString(), car.vin]).asObject()
+        data.put("car", car.toJson())
+        ok(data)
+    }
+
+    func partLifespan(request: Request): Response {
+        let user = auth.requireUser(request)
+        let car = ownedCar(request, user)
+        let ids = HashSet<Int64>()
+        if (let Some(raw) <- request.json().get("part_ids")) {
+            if (raw is JsonArray) {
+                for (item in raw.asArray().getItems()) {
+                    if (item is JsonInt && item.asInt().getValue() > 0 && ids.size < MAX_LIFESPAN_PARTS) {
+                        ids.add(item.asInt().getValue())
+                    }
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            throw ApiError(400, "No parts requested")
+        }
+        let fitted = db.json("select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)::text " +
+            "from reservation_repair_items p join reservation_repair_works w on w.id = p.reservation_repair_work_id " +
+            "join reservations r on r.id = w.reservation_id " +
+            "where r.client_id = $1 and r.client_car_vin = $2 and p.id = any($3::int[])",
+            [user.id.toString(), car.vin, "{${String.join(ids.toArray().map { id => id.toString() }, delimiter: ",")}}"])
+        if (fitted is JsonNull) {
+            throw ApiError(400, "Unknown parts for this vehicle")
+        }
+        let estimates = JsonArray()
+        for (part in fitted.asArray().getItems()) {
+            let fields = part.asObject()
+            let estimate = match (typicalLifespan(fields.get("name").getOrThrow().asString().getValue())) {
+                case Some(km) => jsonOf([("ok", JsonBool(true)), ("min_km", JsonInt(km.minKm)),
+                    ("max_km", JsonInt(km.maxKm)), ("source", JsonString("reference_table"))])
+                case None => jsonOf([("ok", JsonBool(false)), ("reason", JsonString("unknown_part"))])
+            }
+            estimates.add(jsonOf([("part_id", fields.get("id").getOrThrow()), ("estimate", estimate)]))
+        }
+        ok(jsonOf([("estimates", estimates)]))
+    }
+
+    func notifications(request: Request): Response {
+        let user = auth.requireUser(request)
+        ok(db.json("select jsonb_build_object('items', coalesce((select jsonb_agg(to_jsonb(n) " +
+            "order by n.created_at desc, n.id desc) from (select * from notifications where user_id = $1 " +
+            "order by created_at desc, id desc limit 50) n), '[]'), 'unread_count', " +
+            "(select count(*) from notifications where user_id = $1 and read_at is null))::text",
+            [user.id.toString()]).asObject())
+    }
+
+    func markNotificationsRead(request: Request): Response {
+        let user = auth.requireUser(request)
+        let ids: ?String = match (request.json().get("ids")) {
+            case Some(v) where !(v is JsonNull) => notificationIds(v)
+            case _ => None
+        }
+        ok(db.json("with marked as (update notifications set read_at = now() where user_id = $1 and read_at is null " +
+            "and ($2::int[] is null or id = any($2::int[])) returning id) select jsonb_build_object(" +
+            "'marked', (select count(*) from marked), 'unread_count', (select count(*) from notifications " +
+            "where user_id = $1 and read_at is null) - (select count(*) from marked))::text",
+            [user.id.toString(), ids]).asObject())
+    }
+
+    func discountCard(request: Request): Response {
+        let user = auth.requireUser(request)
+        let standing = db.json("select jsonb_build_object(" +
+            "'orders', (select count(*) from part_orders o where o.user_id = $1 and ${DELIVERED_ORDER}), " +
+            "'parts_spent', coalesce((select sum(i.price * i.quantity) from part_orders o " +
+            "join part_order_items i on i.part_order_id = o.id where o.user_id = $1 and ${DELIVERED_ORDER}), 0), " +
+            "'visits', (select count(*) from reservations where client_id = $1 and status = 'completed'), " +
+            "'labour_spent', coalesce((select sum(w.cost) from reservations r join reservation_repair_works w " +
+            "on w.reservation_id = r.id where r.client_id = $1 and r.status = 'completed' " +
+            "and w.cost_status <> 'pending'), 0), " +
+            "'last_purchase_at', greatest((select max(o.purchase_date) from part_orders o where o.user_id = $1 " +
+            "and ${DELIVERED_ORDER}), (select max(updated_at) from reservations where client_id = $1 " +
+            "and status = 'completed')))::text", [user.id.toString()]).asObject()
+        let purchases = (integer(standing, "orders") ?? 0) + (integer(standing, "visits") ?? 0)
+        let spent = number(standing, "parts_spent") + number(standing, "labour_spent")
+        standing.put("purchases", JsonInt(purchases))
+        standing.put("spent", JsonFloat(spent))
+        let card = resolveLoyaltyCard(purchases, spent)
+        let next: JsonValue = match (card.next) {
+            case Some(tier) => jsonOf([("level", JsonInt(tier.level)), ("name", JsonString(tier.name)),
+                ("percent", JsonInt(tier.percent)), ("purchases_remaining", JsonInt(card.purchasesRemaining)),
+                ("spend_remaining", card.spendRemaining.map { s => JsonFloat(s) } ?? JsonNull())])
+            case None => JsonNull()
+        }
+        let tiers = JsonArray()
+        for (tier in LOYALTY_TIERS) {
+            tiers.add(tier.toJson())
+        }
+        ok(jsonOf([("card", jsonOf([("level", JsonInt(card.tier.level)), ("key", JsonString(card.tier.key)),
+            ("name", JsonString(card.tier.name)), ("percent", JsonInt(card.tier.percent)),
+            ("has_card", JsonBool(card.hasCard)), ("progress", JsonFloat(card.progress))])),
+            ("standing", standing), ("next", next), ("tiers", tiers)]))
+    }
+
+    func partOrderItem(request: Request): Response {
+        let user = auth.requireUser(request)
+        let item = db.json("select (to_jsonb(i) || jsonb_build_object('order_id', o.order_id, " +
+            "'purchase_date', o.purchase_date))::text from part_order_items i join part_orders o " +
+            "on o.id = i.part_order_id where o.id = $1 and i.id = $2 and o.user_id = $3",
+            [request.intParam("orderId").toString(), request.intParam("itemId").toString(), user.id.toString()])
+        if (item is JsonNull) {
+            throw ApiError(404, "Part was not found")
+        }
+        ok(jsonOf([("item", item)]))
+    }
+
+    func vinLookup(request: Request): Response {
+        auth.requireUser(request)
+        let info = decodeVin(text(request.json(), "vin")) ?? throw ApiError(422, "invalid_vin")
+        let make = info.make ?? throw ApiError(422, "not_recognized")
+        ok(jsonOf([("car", jsonOf([("vin", JsonString(info.vin)), ("make", JsonString(make)), ("model", JsonNull()),
+            ("year", info.year.map { y => JsonInt(y) } ?? JsonNull())]))]))
+    }
+
+    func conversations(request: Request): Response {
+        let user = auth.requireUser(request)
+        let data = db.json("select jsonb_build_object('channel', $1::text, 'messages', coalesce((select jsonb_agg(" +
+            "jsonb_build_object('text', trim(regexp_replace(m.text, '\\[SYSTEM_META:[^\\]]*\\]', '', 'g')), " +
+            "'role', m.role, 'created_at', m.created_at) order by m.id) from chats c join chat_messages m " +
+            "on m.chat_id = c.id where c.source = $1 and c.external_id = $2 and m.role in ('user', 'assistant')), " +
+            "'[]'))::text", [user.chatSource, user.chatExternalId])
+        ok(data.asObject())
+    }
+
+    func events(request: Request): Response {
+        let user = auth.requireUser(request)
+        let since = match (request.query("since")) {
+            case Some(raw) => match (Int64.tryParse(raw)) {
+                case Some(id) where id >= 0 => id
+                case _ => throw ApiError(400, "since must be a non-negative event id")
+            }
+            case None => 0
+        }
+        ok(db.json("select jsonb_build_object('events', coalesce(jsonb_agg(to_jsonb(e) order by e.id), '[]'), " +
+            "'last_id', coalesce(max(e.id), $2::int), 'unread_notifications', (select count(*) from notifications " +
+            "where user_id = $1 and read_at is null))::text from (select e.* from session_events e " +
+            "join live_sessions s on s.id = e.session_id where s.user_id = $1 and e.id > $2::int " +
+            "and e.type <> 'admin_note' order by e.id limit ${EVENTS_PAGE}) e",
+            [user.id.toString(), since.toString()]).asObject())
+    }
+}
+
+func notificationIds(value: JsonValue): String {
+    let invalid = ApiError(400, "Invalid notification ids")
+    if (!(value is JsonArray)) {
+        throw invalid
+    }
+    let items = value.asArray().getItems()
+    if (items.size == 0 || items.size > MAX_MARK_IDS) {
+        throw invalid
+    }
+    let ids = ArrayList<String>()
+    for (item in items) {
+        if (!(item is JsonInt) || item.asInt().getValue() <= 0) {
+            throw invalid
+        }
+        ids.add(item.asInt().getValue().toString())
+    }
+    "{${String.join(ids.toArray(), delimiter: ",")}}"
+}
+
+func isEmail(email: String): Bool {
+    let parts = email.split("@")
+    parts.size == 2 && parts[0].size > 0 && parts[1].contains(".") && !parts[1].startsWith(".") &&
+        !parts[1].endsWith(".") && email.size <= MAX_EMAIL && !email.contains(" ")
+}
+
+func clip(value: String, maxLength: Int64): ?String {
+    let runes = value.trimAscii().toRuneArray()
+    if (runes.size == 0) {
+        None
+    } else {
+        String(runes[0..min(runes.size, maxLength)])
+    }
+}
+
+func integer(body: JsonObject, key: String): ?Int64 {
+    match (body.get(key)) {
+        case Some(v) where v is JsonInt => v.asInt().getValue()
+        case _ => None
+    }
+}
+
+func number(data: JsonObject, key: String): Float64 {
+    match (data.get(key)) {
+        case Some(v) where v is JsonInt => Float64(v.asInt().getValue())
+        case Some(v) where v is JsonFloat => v.asFloat().getValue()
+        case _ => 0.0
+    }
+}

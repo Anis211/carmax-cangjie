@@ -35,6 +35,7 @@ func routes(db: Db): Router {
     let router = Router()
     let auth = Auth(db, getVariable("ADMIN_PHONES") ?? "", getVariable("ADMIN_KEY"))
     auth.register(router)
+    Account(db, auth).register(router)
     router.get("/api/health", { _ =>
         let data = JsonObject()
         data.put("service", JsonString("carmax-server"))
