@@ -11,3 +11,9 @@
   package-configuration = {}
 
 [dependencies]
+
+[ffi.c]
+  pq = { path = "/usr/lib/x86_64-linux-gnu/" }
+
+[target.x86_64-unknown-linux-gnu.bin-dependencies]
+  path-option = ["/opt/cangjie-stdx/linux_x86_64_cjnative/static/stdx"]
