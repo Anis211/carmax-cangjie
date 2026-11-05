@@ -1,31 +1,59 @@
 package carmax_server
 
-import std.net.*
+import std.env.*
+import std.fs.*
+import std.io.*
+import stdx.encoding.json.*
+import stdx.net.http.*
+import carmax_server.http.*
+import carmax_server.storage.*
 
 const PORT: UInt16 = 8080
+const DEFAULT_DATABASE_URL = "postgresql://carmax:carmax@localhost:5432/carmax_cj"
 
-main(): Unit {
-    let server = TcpServerSocket(bindAt: PORT)
-    server.bind()
+main(args: Array<String>): Unit {
+    let db = Db(getVariable("DATABASE_URL") ?? DEFAULT_DATABASE_URL)
+    if (args.contains("--reset")) {
+        db.exec("set client_min_messages = warning; drop schema public cascade; create schema public;")
+    }
+    prepare(db)
+    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(routes())).build()
     println("carmax-server listening on 0.0.0.0:${PORT}")
-    while (true) {
-        let client = server.accept()
-        spawn {
-            try {
-                serve(client)
-            } finally {
-                client.close()
-            }
-        }
+    server.serve()
+}
+
+func prepare(db: Db): Unit {
+    db.exec(String.fromUtf8(File.readFrom("db/schema.sql")))
+    if (db.query("select count(*)::text from users", [])[0] == "0") {
+        db.exec("begin; ${String.fromUtf8(File.readFrom("db/seed.sql"))} commit;")
+        println("seeded demo data")
     }
 }
 
-func serve(client: TcpSocket): Unit {
-    let buffer = Array<Byte>(8192, repeat: 0)
-    let count = client.read(buffer)
-    if (count <= 0) {
-        return
+func routes(): Router {
+    let router = Router()
+    router.get("/api/health", { _ =>
+        let data = JsonObject()
+        data.put("service", JsonString("carmax-server"))
+        ok(data)
+    })
+    router
+}
+
+class Api <: HttpRequestDistributor {
+    let handler: HttpRequestHandler
+
+    init(router: Router) {
+        handler = FuncHandler({ ctx =>
+            let request = ctx.request
+            let response = router.handle(request.method, request.url.path, StringReader(request.body).readToEnd())
+            ctx.responseBuilder.status(response.status).header("Content-Type", "application/json").body(response.body)
+        })
     }
-    let request = String.fromUtf8(buffer[0..count])
-    client.write(handle(request).toArray())
+
+    public func register(_: String, _: HttpRequestHandler): Unit {}
+
+    public func distribute(_: String): HttpRequestHandler {
+        handler
+    }
 }
