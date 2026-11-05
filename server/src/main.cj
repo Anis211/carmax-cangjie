@@ -6,6 +6,7 @@ import std.io.*
 import stdx.encoding.json.*
 import stdx.net.http.*
 import carmax_server.http.*
+import carmax_server.services.*
 import carmax_server.storage.*
 
 const PORT: UInt16 = 8080
@@ -17,7 +18,7 @@ main(args: Array<String>): Unit {
         db.exec("set client_min_messages = warning; drop schema public cascade; create schema public;")
     }
     prepare(db)
-    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(routes())).build()
+    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(routes(db))).build()
     println("carmax-server listening on 0.0.0.0:${PORT}")
     server.serve()
 }
@@ -30,8 +31,10 @@ func prepare(db: Db): Unit {
     }
 }
 
-func routes(): Router {
+func routes(db: Db): Router {
     let router = Router()
+    let auth = Auth(db, getVariable("ADMIN_PHONES") ?? "", getVariable("ADMIN_KEY"))
+    auth.register(router)
     router.get("/api/health", { _ =>
         let data = JsonObject()
         data.put("service", JsonString("carmax-server"))
@@ -46,7 +49,8 @@ class Api <: HttpRequestDistributor {
     init(router: Router) {
         handler = FuncHandler({ ctx =>
             let request = ctx.request
-            let response = router.handle(request.method, request.url.path, StringReader(request.body).readToEnd())
+            let response = router.handle(request.method, request.url.path, StringReader(request.body).readToEnd(),
+                query: request.url.rawQuery ?? "", authorization: request.headers.getFirst("authorization") ?? "")
             ctx.responseBuilder.status(response.status).header("Content-Type", "application/json").body(response.body)
         })
     }

@@ -1,14 +1,20 @@
 package carmax_server.http
 
 import std.collection.*
+import std.convert.*
 import stdx.encoding.json.*
+import stdx.encoding.url.*
+
+const BEARER_PREFIX = "Bearer "
 
 public class ApiError <: Exception {
     public let status: UInt16
+    public let data: JsonObject
 
-    public init(status: UInt16, message: String) {
+    public init(status: UInt16, message: String, data!: JsonObject = JsonObject()) {
         super(message)
         this.status = status
+        this.data = data
     }
 }
 
@@ -17,16 +23,37 @@ public class Request {
     public let path: String
     public let body: String
     let params: HashMap<String, String>
+    let queryForm: Form
+    let authorization: String
 
-    public init(method: String, path: String, body: String, params: HashMap<String, String>) {
+    init(method: String, path: String, body: String, params: HashMap<String, String>, query: String,
+        authorization: String) {
         this.method = method
         this.path = path
         this.body = body
         this.params = params
+        this.queryForm = Form(query)
+        this.authorization = authorization
     }
 
     public func param(name: String): String {
         params.get(name) ?? throw ApiError(500, "route has no :${name}")
+    }
+
+    public func intParam(name: String): Int64 {
+        Int64.tryParse(param(name)) ?? throw ApiError(404, "not found")
+    }
+
+    public func query(name: String): ?String {
+        queryForm.get(name)
+    }
+
+    public func bearerToken(): ?String {
+        if (authorization.startsWith(BEARER_PREFIX)) {
+            authorization[BEARER_PREFIX.size..].trimAscii()
+        } else {
+            None
+        }
     }
 
     public func json(): JsonObject {
@@ -48,24 +75,31 @@ public class Response {
     }
 }
 
-public func ok(data: JsonObject): Response {
-    let body = JsonObject()
-    body.put("success", JsonBool(true))
-    for ((key, value) in data.getFields()) {
-        body.put(key, value)
+public func jsonOf(fields: Array<(String, JsonValue)>): JsonObject {
+    let result = JsonObject()
+    for ((key, value) in fields) {
+        result.put(key, value)
     }
-    Response(200, body.toString())
+    result
+}
+
+func merged(head: JsonObject, data: JsonObject): String {
+    for ((key, value) in data.getFields()) {
+        head.put(key, value)
+    }
+    head.toString()
+}
+
+public func ok(data: JsonObject, status!: UInt16 = 200): Response {
+    Response(status, merged(jsonOf([("success", JsonBool(true))]), data))
 }
 
 public func ok(): Response {
     ok(JsonObject())
 }
 
-public func fail(status: UInt16, error: String): Response {
-    let body = JsonObject()
-    body.put("success", JsonBool(false))
-    body.put("error", JsonString(error))
-    Response(status, body.toString())
+public func fail(status: UInt16, error: String, data!: JsonObject = JsonObject()): Response {
+    Response(status, merged(jsonOf([("success", JsonBool(false)), ("error", JsonString(error))]), data))
 }
 
 public type Handler = (Request) -> Response
@@ -104,7 +138,12 @@ public class Router {
         routes.add(Route("POST", splitPath(pattern), handler))
     }
 
-    public func handle(method: String, path: String, body: String): Response {
+    public func patch(pattern: String, handler: Handler): Unit {
+        routes.add(Route("PATCH", splitPath(pattern), handler))
+    }
+
+    public func handle(method: String, path: String, body: String, query!: String = "",
+        authorization!: String = ""): Response {
         let segments = splitPath(path)
         var pathExists = false
         for (route in routes) {
@@ -113,7 +152,7 @@ public class Router {
                     pathExists = true
                     continue
                 }
-                return run(route.handler, Request(method, path, body, params))
+                return run(route.handler, Request(method, path, body, params, query, authorization))
             }
         }
         if (pathExists) {
@@ -127,7 +166,7 @@ public class Router {
         try {
             handler(request)
         } catch (e: ApiError) {
-            fail(e.status, e.message)
+            fail(e.status, e.message, data: e.data)
         } catch (e: Exception) {
             eprintln("${request.method} ${request.path} failed: ${e}")
             fail(500, "internal error")

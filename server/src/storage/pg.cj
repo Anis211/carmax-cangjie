@@ -1,6 +1,7 @@
 package carmax_server.storage
 
 import std.sync.*
+import stdx.encoding.json.*
 
 foreign func PQconnectdb(conninfo: CString): CPointer<Unit>
 foreign func PQstatus(conn: CPointer<Unit>): Int32
@@ -86,6 +87,17 @@ public class Db {
                     PQclear(result)
                 }
             }
+        }
+    }
+
+    public func json(sql: String, params: Array<?String>): JsonValue {
+        let found = query(sql, params)
+        if (found.isEmpty()) {
+            return JsonNull()
+        }
+        match (found[0]) {
+            case Some(text) => JsonValue.fromStr(text)
+            case None => JsonNull()
         }
     }
 
