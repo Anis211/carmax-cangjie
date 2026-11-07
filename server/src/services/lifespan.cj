@@ -1,5 +1,6 @@
 package carmax_server.services
 
+import std.math.*
 import std.unicode.*
 
 public struct LifespanKm {
@@ -27,4 +28,37 @@ public func typicalLifespan(partName: String): ?LifespanKm {
         }
     }
     None
+}
+
+const ASSUMED_KM_PER_YEAR = 15000.0
+const MONTHS_PER_YEAR = 12.0
+const APPROACHING_URGENCY = 0.8
+const STEADY_URGENCY = 0.4
+
+public struct LifespanProgress {
+    public LifespanProgress(public let state: String, public let label: String, public let position: Float64,
+        public let windowStart: Float64, public let monthsMin: Float64, public let monthsMax: Float64) {}
+}
+
+func kmToMonths(km: Int64): Float64 {
+    Float64(km) / ASSUMED_KM_PER_YEAR * MONTHS_PER_YEAR
+}
+
+public func lifespanProgress(km: LifespanKm, elapsedMonths: Float64): LifespanProgress {
+    let monthsMin = kmToMonths(km.minKm)
+    let monthsMax = kmToMonths(km.maxKm)
+    let urgency = elapsedMonths / monthsMin
+    let (state, label) = if (elapsedMonths > monthsMax) {
+        ("overdue", "Расчётный срок вышел")
+    } else if (urgency >= 1.0) {
+        ("due", "Пора показать мастеру")
+    } else if (urgency >= APPROACHING_URGENCY) {
+        ("approaching", "Скоро стоит проверить")
+    } else if (urgency >= STEADY_URGENCY) {
+        ("steady", "По сроку замена не требуется")
+    } else {
+        ("fresh", "По сроку замена не требуется")
+    }
+    LifespanProgress(state, label, min(1.0, max(0.0, elapsedMonths / monthsMax)), monthsMin / monthsMax, monthsMin,
+        monthsMax)
 }

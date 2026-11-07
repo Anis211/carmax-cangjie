@@ -89,6 +89,7 @@ expect "vin lookup" '"make":"Lexus"' -X POST -H "$AUTH" -d '{"vin":"JTJBM7FX5K50
 expect "vin lookup rejects a bad VIN" 'invalid_vin' -X POST -H "$AUTH" -d '{"vin":"nope"}' "$BASE/api/account/vin-lookup"
 expect "conversations" 'Нужны тормозные колодки' -H "$AUTH" "$BASE/api/account/conversations"
 expect "events" '"type":"part_analog_selected"' -H "$AUTH" "$BASE/api/account/events?since=0"
+expect "events carry customer labels" '"label":"Асхат Тлеуов подключился к ремонту"' -H "$AUTH" "$BASE/api/account/events?since=0"
 expect "events since" '"events":[]' -H "$AUTH" "$BASE/api/account/events?since=9"
 expect "events reject bad since" 'since must be' -H "$AUTH" "$BASE/api/account/events?since=abc"
 if curl -s -H "$AUTH" "$BASE/api/account/events" | grep -q admin_note; then
@@ -97,6 +98,19 @@ if curl -s -H "$AUTH" "$BASE/api/account/events" | grep -q admin_note; then
 else
     echo "ok    events hide admin notes"
 fi
+
+expect "overview order total" '"total":62500' -H "$AUTH" "$BASE/api/account/overview"
+expect "overview visit cost" '"cost":42800' -H "$AUTH" "$BASE/api/account/overview"
+expect "overview archive" '"archive":[]' -H "$AUTH" "$BASE/api/account/overview"
+expect "part lifespan state" '"state":"' -X POST -H "$AUTH" -d '{"part_ids":[6]}' "$BASE/api/account/vehicles/1/part-lifespan"
+expect "discount card next step" '"next_step":"До уровня «Серебро»' -H "$AUTH" "$BASE/api/account/discount-card"
+expect "catalog" '"name":"Тормоза"' "$BASE/api/catalog"
+expect "order needs a token" 'You need to sign in' -X POST -d '{"items":[{"part_id":1,"quantity":1}]}' "$BASE/api/account/part-orders"
+expect "order rejects bad lines" 'Invalid order items' -X POST -H "$AUTH" -d '{"items":[{"part_id":1,"quantity":0}]}' "$BASE/api/account/part-orders"
+expect "order rejects duplicate lines" 'Invalid order items' -X POST -H "$AUTH" -d '{"items":[{"part_id":1,"quantity":1},{"part_id":1,"quantity":2}]}' "$BASE/api/account/part-orders"
+expect "order rejects unknown parts" 'Unknown catalog parts' -X POST -H "$AUTH" -d '{"items":[{"part_id":9999,"quantity":1}]}' "$BASE/api/account/part-orders"
+expect "order prices from the catalog" '"total":12600' -X POST -H "$AUTH" -d '{"items":[{"part_id":1,"quantity":3}]}' "$BASE/api/account/part-orders"
+expect "placed order is active" '"order_id":"CM-' -H "$AUTH" "$BASE/api/account/overview"
 
 post -d '{"phone":"+77020000009"}' "$BASE/api/auth/send-code" > /dev/null
 expect "sign-up needs a name" '"code_still_valid":true' -X POST -d "{\"phone\":\"+77020000009\",\"code\":\"$(code_for +77020000009)\"}" "$BASE/api/auth/verify-code"

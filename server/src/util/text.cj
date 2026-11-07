@@ -5,7 +5,6 @@ import std.math.*
 const CYRILLIC_LOOKALIKES = "АAаAВBвBЕEеEКKкKМMмMНHнHОOоOРPрPСCсCТTтTУYуYХXхX"
 const NO_BREAK_SPACE = "\u{A0}"
 const TENGE = "₸"
-const UNKNOWN_PRICE = "Цена уточняется"
 const THOUSAND = 1000
 
 func latinLookalike(c: Rune): ?Rune {
@@ -33,17 +32,6 @@ extend String {
     }
 }
 
-extend Float64 {
-    public func formatMoney(): String {
-        if (this.isNaN() || this.isInf()) {
-            return UNKNOWN_PRICE
-        }
-        let cents = Int64(round(abs(this) * 100.0))
-        let sign = if (this < 0.0 && cents > 0) { "-" } else { "" }
-        let fraction = (cents % 100).toString().padStart(2, padding: "0")
-        "${sign}${groupThousands(cents / 100)},${fraction}${NO_BREAK_SPACE}${TENGE}"
-    }
-}
 
 func groupThousands(whole: Int64): String {
     if (whole < THOUSAND) {
@@ -51,4 +39,20 @@ func groupThousands(whole: Int64): String {
     }
     let rest = (whole % THOUSAND).toString().padStart(3, padding: "0")
     "${groupThousands(whole / THOUSAND)}${NO_BREAK_SPACE}${rest}"
+}
+
+public func wholeTenge(amount: Float64): String {
+    "${groupThousands(Int64(round(max(0.0, amount))))}${NO_BREAK_SPACE}${TENGE}"
+}
+
+public func ruPlural(count: Int64, one: String, few: String, many: String): String {
+    let mod10 = abs(count) % 10
+    let mod100 = abs(count) % 100
+    if (mod10 == 1 && mod100 != 11) {
+        one
+    } else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) {
+        few
+    } else {
+        many
+    }
 }

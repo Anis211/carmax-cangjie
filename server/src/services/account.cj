@@ -19,6 +19,9 @@ const MAX_COLOR = 40
 const MAX_PLATE = 32
 const MAX_EMAIL = 254
 const VEHICLE_NOT_FOUND = "Vehicle was not found"
+const SECONDS_PER_MONTH = 2629746
+const MAX_ORDER_LINES = 20
+const MAX_LINE_QUANTITY = 99
 
 let PARTS_OF_WORK = "coalesce((select jsonb_agg(to_jsonb(p) order by p.id) from reservation_repair_items p " +
     "where p.reservation_repair_work_id = w.id), '[]')"
@@ -26,16 +29,43 @@ let WORKS_OF_VISIT = "coalesce((select jsonb_agg(to_jsonb(w) || jsonb_build_obje
     "order by w.id) from reservation_repair_works w where w.reservation_id = r.id), '[]')"
 let ITEMS_OF_ORDER = "coalesce((select jsonb_agg(to_jsonb(i) order by i.id) from part_order_items i " +
     "where i.part_order_id = o.id), '[]')"
+let ORDER_TOTAL = "coalesce((select sum(i.price * i.quantity) from part_order_items i where i.part_order_id = o.id), 0)"
+let ORDER_ACTIVE = "exists (select 1 from part_order_items i where i.part_order_id = o.id " +
+    "and i.status not in ('received', 'installed'))"
+let VISIT_COST = "coalesce((select sum(w.cost) from reservation_repair_works w where w.reservation_id = r.id " +
+    "and w.cost_status <> 'pending'), 0) + coalesce((select sum(p.total_price) from reservation_repair_items p " +
+    "join reservation_repair_works w on w.id = p.reservation_repair_work_id where w.reservation_id = r.id " +
+    "and p.price_status <> 'pending'), 0)"
 let DELIVERED_ORDER = "exists (select 1 from part_order_items d where d.part_order_id = o.id " +
     "and d.status in ('received', 'installed'))"
 
+let EVENT_LABEL = "case e.type " +
+    "when 'session_started' then 'Сеанс ремонта начат' " +
+    "when 'worker_assigned' then coalesce((e.payload->>'workerName') || ' подключился к ремонту', " +
+    "'Мастер подключился к ремонту') " +
+    "when 'box_assigned' then 'Автомобиль перемещён в ремонтный бокс' " +
+    "when 'parts_proposal_sent' then 'Подготовлено предложение по запчастям' " +
+    "when 'part_marked_reusable' then coalesce(e.payload->>'partName', 'Запчасть') || ': можно использовать повторно' " +
+    "when 'part_marked_must_buy' then coalesce(e.payload->>'partName', 'Запчасть') || ': требуется замена' " +
+    "when 'part_analogs_sent' then 'Отправлены варианты замены: ' || coalesce(e.payload->>'partName', 'запчасть') " +
+    "when 'part_analog_selected' then coalesce(e.payload->>'partName', 'Запчасть на замену') || ': согласовано' " +
+    "when 'part_analogs_declined' then coalesce(e.payload->>'partName', 'Запчасть на замену') || ': отклонено' " +
+    "when 'repair_work_logged' then coalesce(e.payload->>'serviceType', 'Ремонтная работа') || ': добавлено' " +
+    "when 'repair_work_notified' then 'Ход ремонта обновлён' " +
+    "when 'repair_work_cost_corrected' then 'Стоимость ремонта обновлена' " +
+    "when 'part_order_attached' then 'Заказ запчастей привязан к ремонту' " +
+    "when 'part_order_detached' then 'Заказ запчастей отвязан от ремонта' " +
+    "when 'session_ended' then 'Ремонтные работы завершены' " +
+    "when 'pickup_notification_sent' then 'Автомобиль готов к выдаче' end"
+
 func visits(filter: String): String {
-    "coalesce((select jsonb_agg(to_jsonb(r) || jsonb_build_object('works', ${WORKS_OF_VISIT}) " +
+    "coalesce((select jsonb_agg(to_jsonb(r) || jsonb_build_object('works', ${WORKS_OF_VISIT}, 'cost', ${VISIT_COST}) " +
         "order by r.date desc, r.id desc) from reservations r where ${filter}), '[]')"
 }
 
 func orders(filter: String): String {
-    "coalesce((select jsonb_agg(to_jsonb(o) || jsonb_build_object('items', ${ITEMS_OF_ORDER}) " +
+    "coalesce((select jsonb_agg(to_jsonb(o) || jsonb_build_object('items', ${ITEMS_OF_ORDER}, " +
+        "'total', ${ORDER_TOTAL}, 'active', ${ORDER_ACTIVE}) " +
         "order by o.purchase_date desc nulls first, o.id desc) from part_orders o where ${filter}), '[]')"
 }
 
@@ -63,6 +93,7 @@ public class Account {
         router.get("/api/account/notifications", notifications)
         router.post("/api/account/notifications", markNotificationsRead)
         router.get("/api/account/discount-card", discountCard)
+        router.post("/api/account/part-orders", placeOrder)
         router.get("/api/account/part-orders/:orderId/items/:itemId", partOrderItem)
         router.post("/api/account/vin-lookup", vinLookup)
         router.get("/api/account/conversations", conversations)
@@ -74,6 +105,8 @@ public class Account {
         let data = db.json("select jsonb_build_object(" +
             "'garage', coalesce((select jsonb_agg(to_jsonb(c) order by c.id) from cars c " +
             "where c.user_id = $1 and c.unbound_at is null), '[]'), " +
+            "'archive', coalesce((select jsonb_agg(to_jsonb(c) order by c.unbound_at desc) from cars c " +
+            "where c.user_id = $1 and c.unbound_at is not null), '[]'), " +
             "'orders', ${orders("o.user_id = $1")}, 'visits', ${visits("r.client_id = $1")}, " +
             "'sessions', coalesce((select jsonb_agg(to_jsonb(s) order by s.id desc) from live_sessions s " +
             "where s.user_id = $1 and s.status = 'active'), '[]'))::text", [user.id.toString()]).asObject()
@@ -196,7 +229,9 @@ public class Account {
         if (ids.isEmpty()) {
             throw ApiError(400, "No parts requested")
         }
-        let fitted = db.json("select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)::text " +
+        let fitted = db.json("select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'elapsed_months', " +
+            "extract(epoch from now() - coalesce(p.arrival_date, p.purchase_date, r.date)) / ${SECONDS_PER_MONTH}) " +
+            "order by p.id)::text " +
             "from reservation_repair_items p join reservation_repair_works w on w.id = p.reservation_repair_work_id " +
             "join reservations r on r.id = w.reservation_id " +
             "where r.client_id = $1 and r.client_car_vin = $2 and p.id = any($3::int[])",
@@ -208,8 +243,13 @@ public class Account {
         for (part in fitted.asArray().getItems()) {
             let fields = part.asObject()
             let estimate = match (typicalLifespan(fields.get("name").getOrThrow().asString().getValue())) {
-                case Some(km) => jsonOf([("ok", JsonBool(true)), ("min_km", JsonInt(km.minKm)),
-                    ("max_km", JsonInt(km.maxKm)), ("source", JsonString("reference_table"))])
+                case Some(km) =>
+                    let progress = lifespanProgress(km, number(fields, "elapsed_months"))
+                    jsonOf([("ok", JsonBool(true)), ("min_km", JsonInt(km.minKm)), ("max_km", JsonInt(km.maxKm)),
+                        ("source", JsonString("reference_table")), ("state", JsonString(progress.state)),
+                        ("label", JsonString(progress.label)), ("position", JsonFloat(progress.position)),
+                        ("window_start", JsonFloat(progress.windowStart)),
+                        ("months_min", JsonFloat(progress.monthsMin)), ("months_max", JsonFloat(progress.monthsMax))])
                 case None => jsonOf([("ok", JsonBool(false)), ("reason", JsonString("unknown_part"))])
             }
             estimates.add(jsonOf([("part_id", fields.get("id").getOrThrow()), ("estimate", estimate)]))
@@ -269,8 +309,49 @@ public class Account {
         }
         ok(jsonOf([("card", jsonOf([("level", JsonInt(card.tier.level)), ("key", JsonString(card.tier.key)),
             ("name", JsonString(card.tier.name)), ("percent", JsonInt(card.tier.percent)),
-            ("has_card", JsonBool(card.hasCard)), ("progress", JsonFloat(card.progress))])),
+            ("has_card", JsonBool(card.hasCard)), ("progress", JsonFloat(card.progress)),
+            ("next_step", JsonString(describeNextLevel(card)))])),
             ("standing", standing), ("next", next), ("tiers", tiers)]))
+    }
+
+    func placeOrder(request: Request): Response {
+        let user = auth.requireUser(request)
+        let invalid = ApiError(400, "Invalid order items")
+        let lines = match (request.json().get("items")) {
+            case Some(v) where v is JsonArray => v.asArray().getItems()
+            case _ => throw invalid
+        }
+        if (lines.size == 0 || lines.size > MAX_ORDER_LINES) {
+            throw invalid
+        }
+        let parts = HashSet<Int64>()
+        let rows = JsonArray()
+        for (line in lines) {
+            if (!(line is JsonObject)) {
+                throw invalid
+            }
+            let fields = line.asObject()
+            let partId = integer(fields, "part_id") ?? throw invalid
+            let quantity = integer(fields, "quantity") ?? throw invalid
+            if (partId <= 0 || quantity < 1 || quantity > MAX_LINE_QUANTITY || !parts.add(partId)) {
+                throw invalid
+            }
+            rows.add(jsonOf([("part_id", JsonInt(partId)), ("quantity", JsonInt(quantity))]))
+        }
+        let order = db.json("with req as (select (x->>'part_id')::int as part_id, (x->>'quantity')::int as quantity " +
+            "from jsonb_array_elements($2::jsonb) x), ok as (select count(*) = (select count(*) from req) as all_known " +
+            "from req join catalog_parts c on c.id = req.part_id), o as (insert into part_orders " +
+            "(user_id, order_id, purchase_date) select $1, 'CM-' || upper(substr(md5(random()::text), 1, 8)), now() " +
+            "from ok where all_known returning id, order_id), i as (insert into part_order_items " +
+            "(part_order_id, part_id, name, brand, article, quantity, price, source) select o.id, 'CAT-' || c.id, " +
+            "c.name, c.brand, c.article, req.quantity, c.price, 'catalog' from o, req join catalog_parts c " +
+            "on c.id = req.part_id returning price * quantity as line_total) select json_build_object('id', o.id, " +
+            "'order_id', o.order_id, 'total', (select sum(line_total) from i))::text from o",
+            [user.id.toString(), rows.toString()])
+        if (order is JsonNull) {
+            throw ApiError(400, "Unknown catalog parts")
+        }
+        ok(jsonOf([("order", order)]), status: 201)
     }
 
     func partOrderItem(request: Request): Response {
@@ -312,7 +393,8 @@ public class Account {
             }
             case None => 0
         }
-        ok(db.json("select jsonb_build_object('events', coalesce(jsonb_agg(to_jsonb(e) order by e.id), '[]'), " +
+        ok(db.json("select jsonb_build_object('events', coalesce(jsonb_agg(to_jsonb(e) || jsonb_build_object(" +
+            "'label', ${EVENT_LABEL}) order by e.id), '[]'), " +
             "'last_id', coalesce(max(e.id), $2::int), 'unread_notifications', (select count(*) from notifications " +
             "where user_id = $1 and read_at is null))::text from (select e.* from session_events e " +
             "join live_sessions s on s.id = e.session_id where s.user_id = $1 and e.id > $2::int " +

@@ -46,13 +46,4 @@ class UtilTest {
         @Expect("СVКН-133".normalizeArticle(), "CVKH133")
         @Expect("ёжик-1".normalizeArticle(), "K1")
     }
-
-    @TestCase
-    func formatsTenge(): Unit {
-        @Expect(18500.0.formatMoney(), "18\u{A0}500,00\u{A0}₸")
-        @Expect(1234567.891.formatMoney(), "1\u{A0}234\u{A0}567,89\u{A0}₸")
-        @Expect(0.5.formatMoney(), "0,50\u{A0}₸")
-        @Expect((-42.0).formatMoney(), "-42,00\u{A0}₸")
-        @Expect((0.0 / 0.0).formatMoney(), "Цена уточняется")
-    }
 }

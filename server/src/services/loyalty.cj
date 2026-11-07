@@ -1,8 +1,10 @@
 package carmax_server.services
 
+import std.collection.*
 import std.math.*
 import stdx.encoding.json.*
 import carmax_server.http.*
+import carmax_server.util.*
 
 public struct LoyaltyTier {
     public LoyaltyTier(public let level: Int64, public let key: String, public let name: String,
@@ -60,4 +62,21 @@ public func resolveLoyaltyCard(purchases: Int64, spend: Float64): LoyaltyCard {
     }
     LoyaltyCard(tier, next, max(0, next.purchases - counted), next.spend.map { s => max(0.0, s - spent) },
         min(1.0, max(0.0, max(fromPurchases, fromSpend))))
+}
+
+public func describeNextLevel(card: LoyaltyCard): String {
+    let next = card.next ?? return "Максимальный уровень: ${card.tier.percent}% на запчасти и работы."
+    let routes = ArrayList<String>()
+    if (card.purchasesRemaining > 0) {
+        routes.add("${card.purchasesRemaining} ${ruPlural(card.purchasesRemaining, "покупка", "покупки", "покупок")}")
+    }
+    if (let Some(spend) <- card.spendRemaining) {
+        if (spend > 0.0) {
+            routes.add(wholeTenge(spend))
+        }
+    }
+    if (routes.isEmpty()) {
+        return "Уровень «${next.name}» уже доступен"
+    }
+    "До уровня «${next.name}» — ещё ${String.join(routes.toArray(), delimiter: " или ")}"
 }
