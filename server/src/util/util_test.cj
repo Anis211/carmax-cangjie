@@ -46,4 +46,18 @@ class UtilTest {
         @Expect("СVКН-133".normalizeArticle(), "CVKH133")
         @Expect("ёжик-1".normalizeArticle(), "K1")
     }
+
+    @TestCase
+    func normalizesContacts(): Unit {
+        @Expect(normalizeEmail("  Aigul.S@Example.KZ. "), Some("aigul.s@example.kz"))
+        @Expect(normalizeEmail("nope"), None)
+        @Expect(normalizeEmail("a@b"), None)
+        @Expect(normalizeEmail("a b@example.kz"), None)
+        @Expect(maskEmail("aigul@example.kz"), "ai***@example.kz")
+        @Expect(maskEmail("a@example.kz"), "a*@example.kz")
+        @Expect(normalizeIp("127.0.0.1:54321"), "127.0.0.1")
+        @Expect(normalizeIp("[::ffff:10.0.0.7]:80"), "10.0.0.7")
+        @Expect(normalizeIp(" 10.1.2.3 "), "10.1.2.3")
+        @Expect(normalizeIp("fe80::1%eth0"), "fe80::1")
+    }
 }

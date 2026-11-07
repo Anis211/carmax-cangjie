@@ -38,7 +38,7 @@ func repositoryRoundTripsRowsThroughPostgres(): Unit {
     draftBooking.date = "2026-11-06T12:00:00+05:00"
     draftBooking.startTime = "10:30"
     draftBooking.clientId = user.id
-    draftBooking.clientPhone = user.phone
+    draftBooking.clientPhone = user.phone ?? ""
     draftBooking.clientName = user.name
     draftBooking.carVin = "JT2BF22K1W0123456"
     draftBooking.notes = ["Оставил ключ", "Позвонить"]

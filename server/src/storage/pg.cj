@@ -50,6 +50,20 @@ public class Db {
         unsafe { PQfinish(conn) }
     }
 
+    public func transaction<T>(body: () -> T): T {
+        synchronized(lock) {
+            exec("begin")
+            try {
+                let result = body()
+                exec("commit")
+                result
+            } catch (e: Exception) {
+                exec("rollback")
+                throw e
+            }
+        }
+    }
+
     public func exec(script: String): Unit {
         synchronized(lock) {
             unsafe {

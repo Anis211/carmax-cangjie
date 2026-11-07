@@ -9,10 +9,13 @@ import {
 const RESEND_SECONDS = 60;
 const CODE_LENGTH = 6;
 const PHONE_DIGITS = 10;
+const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const NAME_MIN_LENGTH = 2;
 const SUCCESS_DELAY_MS = 900;
 const SIGN_IN = 0;
 const SIGN_UP = 1;
+const BY_PHONE = 0;
+const BY_EMAIL = 1;
 
 @Component
 export struct SignIn {
@@ -23,6 +26,11 @@ export struct SignIn {
     buttons: [{ text: 'Вход' }, { text: 'Регистрация' }] as ItemRestriction<SegmentButtonTextItem>
   });
   @State mode: number[] = [SIGN_IN];
+  @State channels: SegmentButtonOptions = SegmentButtonOptions.tab({
+    buttons: [{ text: 'Телефон' }, { text: 'Email' }] as ItemRestriction<SegmentButtonTextItem>
+  });
+  @State channel: number[] = [BY_PHONE];
+  @State email: string = '';
   @State step: string = 'form';
   @State name: string = '';
   @State phone: string = '';
@@ -47,8 +55,19 @@ export struct SignIn {
     return this.name.trim().length >= NAME_MIN_LENGTH;
   }
 
-  fullPhone(): string {
-    return `+7${this.phone}`;
+  byEmail(): boolean {
+    return this.channel[0] === BY_EMAIL;
+  }
+
+  contact(): Record<string, Object> {
+    return {
+      'channel': this.byEmail() ? 'email' : 'phone',
+      'identifier': this.byEmail() ? this.email.trim() : `+7${this.phone}`
+    };
+  }
+
+  contactReady(): boolean {
+    return this.byEmail() ? EMAIL_SHAPE.test(this.email.trim()) : this.phone.length === PHONE_DIGITS;
   }
 
   startCountdown(seconds: number): void {
@@ -84,7 +103,7 @@ export struct SignIn {
 
   sendCode(): void {
     this.run(async () => {
-      const result = await api<SendCodeResult>('POST', '/api/auth/send-code', { 'phone': this.fullPhone() });
+      const result = await api<SendCodeResult>('POST', '/api/auth/send-code', this.contact());
       this.sentTo = result.sent_to;
       this.code = '';
       this.step = 'verify';
@@ -95,8 +114,10 @@ export struct SignIn {
   verifyCode(): void {
     this.run(async () => {
       try {
-        const result = await api<VerifyResult>('POST', '/api/auth/verify-code',
-          { 'phone': this.fullPhone(), 'code': this.code, 'name': this.name.trim() });
+        const body = this.contact();
+        body['code'] = this.code;
+        body['name'] = this.name.trim();
+        const result = await api<VerifyResult>('POST', '/api/auth/verify-code', body);
         AppStorage.setOrCreate('token', result.token);
         if (result.admin_key_required) {
           AppStorage.setOrCreate('userName', result.user.name);
@@ -180,31 +201,47 @@ export struct SignIn {
       onItemClicked: () => this.selectMode()
     })
     this.heading(this.signingUp() ? 'Создать аккаунт' : 'Войти в аккаунт',
-      this.signingUp() ? 'Укажите имя и номер, на который придёт код.' : 'По номеру телефона. Пароль не нужен.')
+      this.signingUp() ? 'Укажите имя и контакт, на который придёт код.' : 'По номеру телефона или email.')
+    SegmentButton({
+      options: this.channels,
+      selectedIndexes: $channel,
+      onItemClicked: () => this.error = ''
+    })
     if (this.signingUp()) {
       this.nameInput()
     }
-    this.field('Номер телефона')
-    Row({ space: 8 }) {
-      Text('+7').fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
-      TextInput({ text: this.phone, placeholder: '700 000 00 00' })
-        .type(InputType.PhoneNumber)
-        .maxLength(PHONE_DIGITS)
-        .layoutWeight(1)
+    this.field(this.byEmail() ? 'Email' : 'Номер телефона')
+    if (this.byEmail()) {
+      TextInput({ text: this.email, placeholder: 'name@example.com' })
+        .type(InputType.Email)
         .height(CONTROL_HEIGHT)
         .borderRadius(CONTROL_RADIUS)
         .enabled(!this.loading)
-        .onChange((value: string) => this.phone = value.replace(/\D/g, ''))
+        .onChange((value: string) => this.email = value)
         .onSubmit(() => this.sendCode())
+    } else {
+      Row({ space: 8 }) {
+        Text('+7').fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
+        TextInput({ text: this.phone, placeholder: '700 000 00 00' })
+          .type(InputType.PhoneNumber)
+          .maxLength(PHONE_DIGITS)
+          .layoutWeight(1)
+          .height(CONTROL_HEIGHT)
+          .borderRadius(CONTROL_RADIUS)
+          .enabled(!this.loading)
+          .onChange((value: string) => this.phone = value.replace(/\D/g, ''))
+          .onSubmit(() => this.sendCode())
+      }
     }
     this.errorLine()
     AppButton({
       label: this.loading ? 'Отправляем…' : 'Получить код',
       loading: this.loading,
-      ready: this.phone.length === PHONE_DIGITS && (!this.signingUp() || this.nameOk()),
+      ready: this.contactReady() && (!this.signingUp() || this.nameOk()),
       action: () => this.sendCode()
     })
-    Text('Код придёт по SMS. Если аккаунта ещё нет, он будет создан после подтверждения.')
+    Text(`Код придёт ${this.byEmail() ? 'на почту' : 'по SMS'}. Пароль не нужен, а если аккаунта ещё нет, ` +
+      'он будет создан после подтверждения.')
       .fontSize(CAPTION_SIZE)
       .fontColor($r('app.color.muted'))
   }

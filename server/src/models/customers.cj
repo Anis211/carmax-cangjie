@@ -8,7 +8,7 @@ public class User <: Record & Entity<User> {
     public static func table(): String { "users" }
     public static func fromJson(data: JsonObject): User { User(data) }
 
-    public mut prop phone: String { get() { string("phone") } set(v) { set("phone", v) } }
+    public mut prop phone: ?String { get() { optString("phone") } set(v) { set("phone", v) } }
     public mut prop name: String { get() { string("name") } set(v) { set("name", v) } }
     public mut prop email: ?String { get() { optString("email") } set(v) { set("email", v) } }
     public mut prop isVerified: Bool { get() { bool("is_verified") } set(v) { set("is_verified", v) } }

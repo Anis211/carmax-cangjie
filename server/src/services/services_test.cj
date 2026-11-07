@@ -2,7 +2,12 @@ package carmax_server.services
 
 import std.unittest.*
 import std.unittest.testmacro.*
+import stdx.encoding.base64.*
+import stdx.encoding.json.*
+import carmax_server.http.*
 import carmax_server.util.*
+
+const TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFUlEQVR4nGP4z8DQAMIMDAz//4MwADfmBvtNyy9AAAAAAElFTkSuQmCC"
 
 @Test
 class ServicesTest {
@@ -64,4 +69,65 @@ class ServicesTest {
         @Expect(ruPlural(22, "покупка", "покупки", "покупок"), "покупки")
         @Expect(ruPlural(11, "покупка", "покупки", "покупок"), "покупок")
     }
+
+    @TestCase
+    func appliesOtpQuotaWindows(): Unit {
+        let send = QuotaPolicy(3, 60)
+        let row = { expired: Bool, count: Int64, sinceLast: JsonValue, left: Float64 =>
+            jsonOf([("expired", JsonBool(expired)), ("count", JsonInt(count)), ("since_last", sinceLast),
+                ("window_left", JsonFloat(left))])
+        }
+        @Expect(quotaWait(row(false, 1, JsonFloat(20.2), 800.0), send), 40)
+        @Expect(quotaWait(row(false, 3, JsonFloat(120.0), 299.5), send), 300)
+        @Expect(quotaWait(row(false, 2, JsonFloat(61.0), 800.0), send), 0)
+        @Expect(quotaWait(row(true, 3, JsonFloat(1.0), 0.0), send), 0)
+        @Expect(quotaWait(row(false, 0, JsonNull(), 900.0), send), 0)
+    }
+
+    @TestCase
+    func resolvesSignInIdentifiers(): Unit {
+        @Expect(resolveIdentifier("8 701 100 00 01", "").value, "+77011000001")
+        @Expect(resolveIdentifier("Aigul@Example.kz", "").channel, EMAIL)
+        @Expect(resolveIdentifier("aigul@example.kz", "").masked, "ai***@example.kz")
+        @Expect(rejected("12", PHONE), "Enter a valid phone number.")
+        @Expect(rejected("12", ""), "Enter a phone number or an email address.")
+        @Expect(rejected("+77011000001", EMAIL), "Enter a valid email address.")
+        @Expect(rejected("   ", ""), "Enter a phone number or an email address.")
+    }
+
+    func rejected(raw: String, channel: String): String {
+        try {
+            resolveIdentifier(raw, channel)
+            ""
+        } catch (e: ApiError) {
+            e.message
+        }
+    }
+
+    @TestCase
+    func sanitizesUploadedImages(): Unit {
+        let png = fromBase64String(TINY_PNG).getOrThrow()
+        @Expect(sniffImageType(png), Some("PNG"))
+        @Expect(sniffImageType("not an image at all".toArray()), None)
+        let jpeg = sanitizeImage(png)
+        @Expect(sniffImageType(jpeg), Some("JPEG"))
+        @Expect(imageId(JsonString("http://x/api/images/42")), Some(42))
+        @Expect(imageId(JsonInt(7)), Some(7))
+        @Expect(imageId(JsonString("007")), None)
+        @Expect(imageId(JsonString("abc")), None)
+    }
+
+    @TestCase
+    func publishesOnlyKnownEvents(): Unit {
+        let events = Events()
+        events.publish("order.created", 1)
+        var refused = false
+        try {
+            events.publish("order.exploded", 1)
+        } catch (_: IllegalArgumentException) {
+            refused = true
+        }
+        @Expect(refused, true)
+    }
 }
+

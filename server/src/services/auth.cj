@@ -1,40 +1,92 @@
 package carmax_server.services
 
 import std.collection.*
+import std.math.*
 import stdx.crypto.crypto.*
 import stdx.crypto.digest.*
 import stdx.encoding.hex.*
 import stdx.encoding.json.*
 import carmax_server.http.*
+import carmax_server.integrations.*
 import carmax_server.models.*
 import carmax_server.storage.*
 import carmax_server.util.*
 
 const OTP_TTL = "5 minutes"
 const OTP_MAX_ATTEMPTS = 5
-const OTP_RESEND_COOLDOWN = "60 seconds"
-const OTP_MAX_CODES_PER_HOUR = 5
 const OTP_DIGITS = 6
 const OTP_RANGE: UInt32 = 1_000_000
 const SESSION_TTL = "7 days"
 const TOKEN_BYTES: Int32 = 32
 const MIN_ADMIN_KEY_BYTES = 16
 const MAX_ADMIN_KEY_LENGTH = 512
-const MAX_ADMIN_KEY_FAILURES = 5
 const NAME_MIN_LENGTH = 2
 const NAME_MAX_LENGTH = 80
+const COOLDOWN_SECONDS = 60
+const QUOTA_WINDOW_SECONDS = 900
+const QUOTA_RETENTION = "1 day"
+public const PHONE = "phone"
+public const EMAIL = "email"
 
+const NAME_REQUIRED = "Please enter your name."
+const NAME_LENGTH = "Please enter your name (2 to 80 characters)."
+const INVALID_EMAIL = "Enter a valid email address."
 const INVALID_PHONE = "Enter a valid phone number."
+const CONTACT_REQUIRED = "Enter a phone number or an email address."
+const EMAIL_TAKEN = "An account with this email already exists."
+const PHONE_TAKEN = "An account with this phone number already exists."
 const INVALID_CODE = "Incorrect verification code."
 const EXPIRED_CODE = "This verification code has expired."
 const NO_CODE = "Request a new verification code to continue."
 const TOO_MANY_ATTEMPTS = "Too many attempts. Please request another code."
 const RESEND_COOLDOWN = "Please wait before requesting another verification code."
 const RATE_LIMITED = "Too many attempts. Please try again in a few minutes."
+const DELIVERY_FAILED = "We could not send your verification code right now. Please try again shortly."
 const UNAUTHENTICATED = "You need to sign in to access this page."
 
+public struct QuotaPolicy {
+    QuotaPolicy(public let maxRequests: Int64, public let intervalSeconds: Int64) {}
+}
+
+public func quotaPolicies(action: String): (QuotaPolicy, QuotaPolicy) {
+    match (action) {
+        case "send" => (QuotaPolicy(3, 60), QuotaPolicy(10, 5))
+        case "verify" => (QuotaPolicy(10, 0), QuotaPolicy(30, 0))
+        case "admin_key" => (QuotaPolicy(5, 0), QuotaPolicy(20, 0))
+        case _ => throw IllegalArgumentException("unknown quota action ${action}")
+    }
+}
+
+public struct Identifier {
+    Identifier(public let channel: String, public let value: String, public let masked: String) {}
+
+    public prop column: String {
+        get() { if (channel == EMAIL) { "email" } else { "phone" } }
+    }
+}
+
+public func resolveIdentifier(raw: String, channel: String): Identifier {
+    let input = raw.trimAscii()
+    if (input == "") {
+        throw ApiError(400, CONTACT_REQUIRED, data: field("phone"))
+    }
+    if (channel == EMAIL || (channel != PHONE && input.contains("@"))) {
+        let email = normalizeEmail(input) ?? throw ApiError(400, INVALID_EMAIL, data: field("email"))
+        return Identifier(EMAIL, email, maskEmail(email))
+    }
+    match (normalizePhone(input)) {
+        case Some(phone) => Identifier(PHONE, phone, maskPhone(phone))
+        case None where channel == PHONE => throw ApiError(400, INVALID_PHONE, data: field("phone"))
+        case None => throw ApiError(400, CONTACT_REQUIRED, data: field("phone"))
+    }
+}
+
+func field(name: String): JsonObject {
+    jsonOf([("field", JsonString(name))])
+}
+
 public class Session {
-    Session(public let user: User, public let admin: Bool, let tokenHash: String, let adminKeyFailures: Int64) {}
+    Session(public let user: User, public let admin: Bool, let tokenHash: String) {}
 }
 
 public class Auth {
@@ -60,110 +112,195 @@ public class Auth {
         router.get("/api/auth/me", me)
         router.post("/api/auth/logout", logout)
         router.post("/api/auth/admin-key", elevate)
+        router.post("/api/account/verify-contact", verifyContact)
     }
 
     public func session(request: Request): ?Session {
         let token = request.bearerToken() ?? return None
         let tokenHash = sha256(token)
-        let found = db.json("select json_build_object('user', row_to_json(u), 'admin', s.admin, " +
-            "'failures', s.admin_key_failures)::text from auth_sessions s join users u on u.id = s.user_id " +
+        let found = db.json("select json_build_object('user', row_to_json(u), 'admin', s.admin)::text " +
+            "from auth_sessions s join users u on u.id = s.user_id " +
             "where s.token_hash = $1 and s.expires_at > now()", [tokenHash])
         if (found is JsonNull) {
             return None
         }
         let row = found.asObject()
         Session(User(row.get("user").getOrThrow().asObject()), row.get("admin").getOrThrow().asBool().getValue(),
-            tokenHash, row.get("failures").getOrThrow().asInt().getValue())
+            tokenHash)
     }
 
     public func requireUser(request: Request): User {
         (session(request) ?? throw ApiError(401, UNAUTHENTICATED)).user
     }
 
-    public func isAdminPhone(phone: String): Bool {
-        phone != "" && adminPhones.contains(phone)
+    public func isAdminPhone(phone: ?String): Bool {
+        match (phone) {
+            case Some(value) => value != "" && adminPhones.contains(value)
+            case None => false
+        }
+    }
+
+    func identifierOf(body: JsonObject): Identifier {
+        let raw = [text(body, "identifier"), text(body, "phone"), text(body, "email")] |> filter { v: String => v != "" }
+            |> first
+        resolveIdentifier(raw ?? "", text(body, "channel"))
+    }
+
+    func consumeQuota(action: String, key: String, ip: String): Unit {
+        let (byKey, byIp) = quotaPolicies(action)
+        let entries = [("live:${action}:key:${sha256(key)}", byKey), ("live:${action}:ip:${sha256(ip)}", byIp)]
+        let retry = db.transaction<Int64> {
+            db.query("delete from otp_request_limits where updated_at < now() - interval '${QUOTA_RETENTION}'", [])
+            var wait = 0
+            for ((name, policy) in entries) {
+                db.query("insert into otp_request_limits (key) values ($1) on conflict do nothing", [name])
+                let row = db.json("select json_build_object('expired', now() - window_started_at >= " +
+                    "interval '${QUOTA_WINDOW_SECONDS} seconds' or window_started_at > now(), 'count', request_count, " +
+                    "'since_last', extract(epoch from now() - last_requested_at), 'window_left', " +
+                    "${QUOTA_WINDOW_SECONDS} - extract(epoch from now() - window_started_at))::text " +
+                    "from otp_request_limits where key = $1", [name]).asObject()
+                wait = max(wait, quotaWait(row, policy))
+            }
+            if (wait == 0) {
+                for ((name, _) in entries) {
+                    db.query("update otp_request_limits set window_started_at = case when now() - window_started_at >= " +
+                        "interval '${QUOTA_WINDOW_SECONDS} seconds' or window_started_at > now() then now() " +
+                        "else window_started_at end, request_count = case when now() - window_started_at >= " +
+                        "interval '${QUOTA_WINDOW_SECONDS} seconds' or window_started_at > now() then 1 " +
+                        "else request_count + 1 end, last_requested_at = now(), updated_at = now() where key = $1",
+                        [name])
+                }
+            }
+            wait
+        }
+        if (retry > 0) {
+            throw ApiError(429, if (action == "send" && retry <= COOLDOWN_SECONDS) { RESEND_COOLDOWN } else {
+                RATE_LIMITED
+            }, data: jsonOf([("retry_after_seconds", JsonInt(retry))]))
+        }
     }
 
     func sendCode(request: Request): Response {
-        let phone = normalizePhone(text(request.json(), "phone")) ?? throw ApiError(400, INVALID_PHONE)
-        let window = db.json("select json_build_object(" +
-            "'cooldown', coalesce(ceil(extract(epoch from max(created_at) + interval '${OTP_RESEND_COOLDOWN}' - now())), 0)::int, " +
-            "'sent', count(*), 'reopens', coalesce(ceil(extract(epoch from min(created_at) + interval '1 hour' - now())), 0)::int" +
-            ")::text from otp_codes where phone = $1 and created_at > now() - interval '1 hour'", [phone]).asObject()
-        let cooldown = window.get("cooldown").getOrThrow().asInt().getValue()
-        if (cooldown > 0) {
-            throw ApiError(429, RESEND_COOLDOWN, data: jsonOf([("retry_after_seconds", JsonInt(cooldown))]))
-        }
-        if (window.get("sent").getOrThrow().asInt().getValue() >= OTP_MAX_CODES_PER_HOUR) {
-            throw ApiError(429, RATE_LIMITED, data: jsonOf([("retry_after_seconds", window.get("reopens").getOrThrow())]))
-        }
+        let identifier = identifierOf(request.json())
+        consumeQuota("send", identifier.value, request.ip)
         let code = (random.nextUInt32() % OTP_RANGE).toString().padStart(OTP_DIGITS, padding: "0")
-        db.query("delete from otp_codes where expires_at < now() - interval '1 day'", [])
-        let expiresAt = db.json("insert into otp_codes (phone, code_hash, expires_at) " +
-            "values ($1, $2, now() + interval '${OTP_TTL}') returning to_json(expires_at)::text",
-            [phone, sha256("${phone}:${code}")])
-        println("verification code for ${phone}: ${code}")
-        ok(jsonOf([("channel", JsonString("phone")), ("sent_to", JsonString(maskPhone(phone))),
-            ("expires_at", expiresAt)]))
+        let issued = db.transaction<JsonObject> {
+            db.query("delete from otp_codes where phone = $1", [identifier.value])
+            db.json("insert into otp_codes (phone, channel, code_hash, expires_at) values ($1, $2, $3, " +
+                "now() + interval '${OTP_TTL}') returning json_build_object('id', id, 'expires_at', expires_at)::text",
+                [identifier.value, identifier.channel, sha256("${identifier.value}:${code}")]).asObject()
+        }
+        try {
+            if (identifier.channel == EMAIL) {
+                sendVerificationEmail(identifier.value, code)
+            } else {
+                sendVerificationSms(identifier.value, code)
+            }
+        } catch (e: Exception) {
+            db.query("delete from otp_codes where id = $1", [issued.get("id").getOrThrow().toString()])
+            eprintln("verification delivery to ${identifier.masked} failed: ${e.message}")
+            throw ApiError(502, DELIVERY_FAILED)
+        }
+        db.query("delete from otp_codes where expires_at < now() - interval '${OTP_TTL}'", [])
+        ok(jsonOf([("channel", JsonString(identifier.channel)), ("sent_to", JsonString(identifier.masked)),
+            ("expires_at", issued.get("expires_at").getOrThrow())]))
+    }
+
+    func checkCode(identifier: Identifier, code: String, ip: String): String {
+        if (code.size != OTP_DIGITS || !(code.toRuneArray() |> all { c: Rune => c.isAsciiNumber() })) {
+            throw ApiError(400, INVALID_CODE)
+        }
+        consumeQuota("verify", identifier.value, ip)
+        let (otpId, failure, remaining) = db.transaction<(String, String, Int64)> {
+            let latest = db.json("select json_build_object('id', id, 'expired', expires_at <= now(), " +
+                "'attempts', attempts, 'valid', code_hash = $2)::text from otp_codes where phone = $1 " +
+                "order by expires_at desc, id desc limit 1", [identifier.value, sha256("${identifier.value}:${code}")])
+            if (latest is JsonNull) {
+                return ("", NO_CODE, 0)
+            }
+            let row = latest.asObject()
+            let id = row.get("id").getOrThrow().toString()
+            let attempts = row.get("attempts").getOrThrow().asInt().getValue()
+            if (row.get("expired").getOrThrow().asBool().getValue() || attempts >= OTP_MAX_ATTEMPTS) {
+                db.query("delete from otp_codes where id = $1", [id])
+                return ("", if (attempts >= OTP_MAX_ATTEMPTS) { TOO_MANY_ATTEMPTS } else { EXPIRED_CODE }, 0)
+            }
+            if (row.get("valid").getOrThrow().asBool().getValue()) {
+                return (id, "", 0)
+            }
+            if (attempts + 1 >= OTP_MAX_ATTEMPTS) {
+                db.query("delete from otp_codes where id = $1", [id])
+                return ("", TOO_MANY_ATTEMPTS, 0)
+            }
+            db.query("update otp_codes set attempts = attempts + 1 where id = $1", [id])
+            ("", INVALID_CODE, OTP_MAX_ATTEMPTS - attempts - 1)
+        }
+        if (failure == INVALID_CODE) {
+            throw ApiError(400, INVALID_CODE, data: jsonOf([("attempts_remaining", JsonInt(remaining))]))
+        }
+        if (failure != "") {
+            throw ApiError(400, failure)
+        }
+        otpId
+    }
+
+    func finalize(otpId: String): Unit {
+        db.query("delete from otp_codes where id = $1", [otpId])
+    }
+
+    func findAccount(identifier: Identifier): ?User {
+        let found = users.findBy(identifier.column, identifier.value)
+        if (found.isEmpty()) { None } else { found[0] }
     }
 
     func verifyCode(request: Request): Response {
         let body = request.json()
-        let phone = normalizePhone(text(body, "phone")) ?? throw ApiError(400, INVALID_PHONE)
-        let code = text(body, "code")
-        if (code.size != OTP_DIGITS || !(code.toRuneArray() |> all { c: Rune => c.isAsciiNumber() })) {
-            throw ApiError(400, INVALID_CODE)
+        let identifier = identifierOf(body)
+        let otpId = checkCode(identifier, text(body, "code"), request.ip)
+        let (user, created) = match (findAccount(identifier)) {
+            case Some(existing) => (existing, false)
+            case None =>
+                let name = validName(text(body, "name"), message: NAME_REQUIRED,
+                    data: jsonOf([("field", JsonString("name")), ("code_still_valid", JsonBool(true))]))
+                (createUser(identifier, name), true)
         }
-        let attempt = db.json("with latest as (select id from otp_codes where phone = $1 and consumed_at is null " +
-            "order by id desc limit 1) update otp_codes o set attempts = o.attempts + " +
-            "case when o.code_hash = $2 then 0 else 1 end from latest where o.id = latest.id " +
-            "and o.expires_at > now() and o.attempts < ${OTP_MAX_ATTEMPTS} returning json_build_object(" +
-            "'id', o.id, 'valid', o.code_hash = $2, 'attempts', o.attempts)::text", [phone, sha256("${phone}:${code}")])
-        if (attempt is JsonNull) {
-            throw ApiError(400, explainMissingCode(phone))
-        }
-        let result = attempt.asObject()
-        if (!result.get("valid").getOrThrow().asBool().getValue()) {
-            let remaining = OTP_MAX_ATTEMPTS - result.get("attempts").getOrThrow().asInt().getValue()
-            if (remaining <= 0) {
-                throw ApiError(400, TOO_MANY_ATTEMPTS)
-            }
-            throw ApiError(400, INVALID_CODE, data: jsonOf([("attempts_remaining", JsonInt(remaining))]))
-        }
-        let existing = users.findBy("phone", phone)
-        let created = existing.isEmpty()
-        let user = if (created) { createUser(phone, text(body, "name")) } else { existing[0] }
-        db.query("update otp_codes set consumed_at = now() where id = $1",
-            [result.get("id").getOrThrow().asInt().getValue().toString()])
+        finalize(otpId)
         let token = toHexString(random.nextBytes(TOKEN_BYTES))
         db.query("insert into auth_sessions (token_hash, user_id, expires_at) " +
             "values ($1, $2, now() + interval '${SESSION_TTL}')", [sha256(token), user.id.toString()])
-        let admin = isAdminPhone(phone)
+        let admin = isAdminPhone(user.phone)
         ok(jsonOf([("token", JsonString(token)), ("role", JsonString(if (admin) { "admin" } else { "customer" })),
             ("admin_key_required", JsonBool(admin)), ("created", JsonBool(created)), ("user", publicUser(user))]))
     }
 
-    func explainMissingCode(phone: String): String {
-        let latest = db.json("select json_build_object('expired', expires_at <= now())::text from otp_codes " +
-            "where phone = $1 and consumed_at is null order by id desc limit 1", [phone])
-        if (latest is JsonNull) {
-            NO_CODE
-        } else if (latest.asObject().get("expired").getOrThrow().asBool().getValue()) {
-            EXPIRED_CODE
-        } else {
-            TOO_MANY_ATTEMPTS
-        }
-    }
-
-    func createUser(phone: String, rawName: String): User {
-        let name = validName(rawName, data: jsonOf([("field", JsonString("name")), ("code_still_valid", JsonBool(true))]))
+    func createUser(identifier: Identifier, name: String): User {
         let draft = User()
-        draft.phone = phone
+        if (identifier.channel == EMAIL) {
+            draft.email = identifier.value
+        } else {
+            draft.phone = identifier.value
+        }
         draft.name = name
         draft.isVerified = true
         draft.chatSource = "website"
-        draft.chatExternalId = "web:${phone}"
+        draft.chatExternalId = "web:${identifier.value}"
         users.insert(draft)
+    }
+
+    func verifyContact(request: Request): Response {
+        let user = requireUser(request)
+        let body = request.json()
+        let identifier = identifierOf(body)
+        let otpId = checkCode(identifier, text(body, "code"), request.ip)
+        if (let Some(owner) <- findAccount(identifier)) {
+            if (owner.id != user.id) {
+                throw ApiError(409, if (identifier.channel == EMAIL) { EMAIL_TAKEN } else { PHONE_TAKEN })
+            }
+        }
+        let updated = db.json("update users set ${identifier.column} = $1, is_verified = true, updated_at = now() " +
+            "where id = $2 returning row_to_json(users)::text", [identifier.value, user.id.toString()])
+        finalize(otpId)
+        ok(jsonOf([("user", publicUser(User(updated.asObject())))]))
     }
 
     func me(request: Request): Response {
@@ -197,13 +334,13 @@ public class Auth {
         if (key.size == 0 || key.size > MAX_ADMIN_KEY_LENGTH) {
             throw ApiError(400, "Admin key is required")
         }
-        let expected = adminKey ?? throw ApiError(503, "Authorization unavailable")
-        if (current.adminKeyFailures >= MAX_ADMIN_KEY_FAILURES) {
-            throw ApiError(429, "Too many attempts. Sign in again.")
+        try {
+            consumeQuota("admin_key", current.user.phone ?? "", request.ip)
+        } catch (e: ApiError) {
+            throw ApiError(429, "Too many attempts. Try again later.", data: e.data)
         }
+        let expected = adminKey ?? throw ApiError(503, "Authorization unavailable")
         if (!constantTimeEquals(sha256(key), sha256(expected))) {
-            db.query("update auth_sessions set admin_key_failures = admin_key_failures + 1 where token_hash = $1",
-                [current.tokenHash])
             throw ApiError(401, "Invalid admin key")
         }
         db.query("update auth_sessions set admin = true where token_hash = $1", [current.tokenHash])
@@ -211,8 +348,26 @@ public class Auth {
     }
 }
 
+public func quotaWait(row: JsonObject, policy: QuotaPolicy): Int64 {
+    if (row.get("expired").getOrThrow().asBool().getValue()) {
+        return 0
+    }
+    let sinceLast = row.get("since_last").getOrThrow()
+    if (!(sinceLast is JsonNull)) {
+        let cooldown = Float64(policy.intervalSeconds) - number(row, "since_last")
+        if (cooldown > 0.0) {
+            return max(1, Int64(ceil(cooldown)))
+        }
+    }
+    if (row.get("count").getOrThrow().asInt().getValue() >= policy.maxRequests) {
+        return max(1, Int64(ceil(number(row, "window_left"))))
+    }
+    0
+}
+
 public func publicUser(user: User): JsonValue {
-    jsonOf([("id", JsonInt(user.id)), ("name", JsonString(user.name)), ("phone", JsonString(user.phone)),
+    jsonOf([("id", JsonInt(user.id)), ("name", JsonString(user.name)),
+        ("phone", user.phone.map { p => JsonString(p) } ?? JsonNull()),
         ("email", user.email.map { e => JsonString(e) } ?? JsonNull()), ("phone_verified", JsonBool(user.isVerified))])
 }
 
@@ -232,11 +387,13 @@ func constantTimeEquals(left: String, right: String): Bool {
     difference == 0
 }
 
-public func validName(raw: String, data!: JsonObject = jsonOf([("field", JsonString("name"))])): String {
+public func validName(raw: String,
+    message!: String = NAME_LENGTH,
+    data!: JsonObject = jsonOf([("field", JsonString("name"))])): String {
     let name = normalizeName(raw)
     let length = name.toRuneArray().size
     if (length < NAME_MIN_LENGTH || length > NAME_MAX_LENGTH) {
-        throw ApiError(400, "Please enter your name (${NAME_MIN_LENGTH} to ${NAME_MAX_LENGTH} characters).", data: data)
+        throw ApiError(400, message, data: data)
     }
     name
 }
