@@ -8,20 +8,24 @@ ADMIN_PHONE=+77011000004
 ADMIN_KEY=smoke-admin-key-0123456789
 failures=0
 
-ADMIN_PHONES=$ADMIN_PHONE ADMIN_KEY=$ADMIN_KEY ./target/release/bin/main --reset > "$LOG" 2>&1 &
+AUTH_TRUST_PROXY=1 ADMIN_PHONES=$ADMIN_PHONE ADMIN_KEY=$ADMIN_KEY ./target/release/bin/main --reset > "$LOG" 2>&1 &
 SERVER=$!
-trap 'kill $SERVER 2>/dev/null; rm -f "$LOG"' EXIT
+STREAM=$(mktemp)
+trap 'kill $SERVER 2>/dev/null; rm -f "$LOG" "$STREAM"' EXIT
 for _ in $(seq 1 30); do
     curl -s "$BASE/api/health" > /dev/null && break
     sleep 1
 done
 
-expect() {
+fake_ip() {
+    echo "10.$(od -An -N1 -tu1 /dev/urandom | tr -d ' ').$(od -An -N1 -tu1 /dev/urandom | tr -d ' ').$(od -An -N1 -tu1 /dev/urandom | tr -d ' ')"
+}
+
+check() {
     name=$1
     pattern=$2
-    shift 2
-    out=$(curl -s "$@")
-    if printf '%s' "$out" | grep -qF -- "$pattern"; then
+    out=$3
+    if printf '%s' "$out" | grep -qiF -- "$pattern"; then
         echo "ok    $name"
     else
         echo "FAIL  $name"
@@ -31,8 +35,15 @@ expect() {
     fi
 }
 
+expect() {
+    name=$1
+    pattern=$2
+    shift 2
+    check "$name" "$pattern" "$(curl -s -H "X-Forwarded-For: $(fake_ip)" "$@")"
+}
+
 post() {
-    curl -s -X POST -H 'Content-Type: application/json' "$@"
+    curl -s -X POST -H 'Content-Type: application/json' -H "X-Forwarded-For: $(fake_ip)" "$@"
 }
 
 code_for() {
@@ -46,7 +57,8 @@ login() {
 }
 
 expect "health" '"success":true' "$BASE/api/health"
-expect "send-code rejects a bad phone" 'Enter a valid phone number.' -X POST -d '{"phone":"12"}' "$BASE/api/auth/send-code"
+expect "send-code rejects an unknown contact" 'Enter a phone number or an email address.' -X POST -d '{"phone":"12"}' "$BASE/api/auth/send-code"
+expect "send-code rejects a bad phone" 'Enter a valid phone number.' -X POST -d '{"channel":"phone","identifier":"12"}' "$BASE/api/auth/send-code"
 expect "send-code masks the phone" '"sent_to":"+7******0001"' -X POST -d '{"phone":"8 701 100 00 01"}' "$BASE/api/auth/send-code"
 expect "send-code enforces the cooldown" '"retry_after_seconds"' -X POST -d '{"phone":"+77011000001"}' "$BASE/api/auth/send-code"
 expect "verify-code counts wrong codes" '"attempts_remaining":4' -X POST -d '{"phone":"+77011000001","code":"000000"}' "$BASE/api/auth/verify-code"
@@ -116,11 +128,46 @@ post -d '{"phone":"+77020000009"}' "$BASE/api/auth/send-code" > /dev/null
 expect "sign-up needs a name" '"code_still_valid":true' -X POST -d "{\"phone\":\"+77020000009\",\"code\":\"$(code_for +77020000009)\"}" "$BASE/api/auth/verify-code"
 expect "sign-up creates the account" '"created":true' -X POST -d "{\"phone\":\"+77020000009\",\"code\":\"$(code_for +77020000009)\",\"name\":\"  Новый   Клиент \"}" "$BASE/api/auth/verify-code"
 
+expect "send-code takes an email" '"sent_to":"ne********@example.kz"' -X POST -d '{"email":"New.Client@Example.kz"}' "$BASE/api/auth/send-code"
+expect "email sign-up creates an account without a phone" '"phone":null' -X POST -d "{\"email\":\"new.client@example.kz\",\"code\":\"$(code_for new.client@example.kz)\",\"name\":\"Почтовый Клиент\"}" "$BASE/api/auth/verify-code"
+expect "channel email rejects a phone" 'Enter a valid email address.' -X POST -d '{"channel":"email","identifier":"+77011000001"}' "$BASE/api/auth/send-code"
+check "send-code limits one address" '"success":true' "$(curl -s -X POST -H 'X-Forwarded-For: 10.250.0.1' -d '{"phone":"+77011000006"}' "$BASE/api/auth/send-code")"
+check "send-code limits one address" 'Please wait before requesting' "$(curl -s -X POST -H 'X-Forwarded-For: 10.250.0.1' -d '{"phone":"+77011000007"}' "$BASE/api/auth/send-code")"
+check "rate limit sets Retry-After" 'Retry-After:' "$(curl -s -i -X POST -H 'X-Forwarded-For: 10.250.0.1' -d '{"phone":"+77011000008"}' "$BASE/api/auth/send-code")"
+
+post -d '{"email":"aigul.work@example.kz"}' "$BASE/api/auth/send-code" > /dev/null
+expect "verify-contact rejects a wrong code" '"attempts_remaining":4' -X POST -H "$AUTH" -d '{"email":"aigul.work@example.kz","code":"000000"}' "$BASE/api/account/verify-contact"
+expect "verify-contact attaches the email" '"email":"aigul.work@example.kz"' -X POST -H "$AUTH" -d "{\"email\":\"aigul.work@example.kz\",\"code\":\"$(code_for aigul.work@example.kz)\"}" "$BASE/api/account/verify-contact"
+post -d '{"phone":"+77011000002"}' "$BASE/api/auth/send-code" > /dev/null
+expect "verify-contact refuses a taken phone" 'An account with this phone number already exists.' -X POST -H "$AUTH" -d "{\"phone\":\"+77011000002\",\"code\":\"$(code_for +77011000002)\"}" "$BASE/api/account/verify-contact"
+expect "verify-contact needs a token" 'You need to sign in' -X POST -d '{"phone":"+77011000002","code":"123456"}' "$BASE/api/account/verify-contact"
+
+PNG='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFUlEQVR4nGP4z8DQAMIMDAz//4MwADfmBvtNyy9AAAAAAElFTkSuQmCC'
+UPLOAD=$(post -d "{\"images\":[\"$PNG\",\"bm90IGFuIGltYWdl\"]}" "$BASE/api/images/bulk-upload")
+check "image upload keeps only real images" '"urls":["http://localhost:8080/api/images/' "$UPLOAD"
+IMAGE=$(printf '%s' "$UPLOAD" | grep -o 'http://[^"]*' | head -n 1)
+check "image is re-encoded as JPEG" 'Content-Type: image/jpeg' "$(curl -s -D - -o /dev/null "$IMAGE")"
+check "image is served without sniffing" 'X-Content-Type-Options: nosniff' "$(curl -s -D - -o /dev/null "$IMAGE")"
+expect "image bulk delete" '"deleted":1,"failed":1' -X POST -d "{\"ids\":[\"$IMAGE\",\"abc\"]}" "$BASE/api/images/bulk-delete"
+expect "deleted image is gone" 'Not found' "$IMAGE"
+expect "image upload needs images" 'images must be a non-empty array' -X POST -d '{"images":[]}' "$BASE/api/images/bulk-upload"
+expect "database health" '"status":"ok"' "$BASE/api/health/db"
+check "account stream opens" 'retry: 15000' "$(curl -s -N -m 2 -H "$AUTH" "$BASE/api/account/events/stream")"
+expect "account stream needs a token" 'You need to sign in' "$BASE/api/account/events/stream"
+
 expect "admin key is admin-only" 'Forbidden' -X POST -H "$AUTH" -d '{"key":"x"}' "$BASE/api/auth/admin-key"
 ADMIN="Authorization: Bearer $(login $ADMIN_PHONE)"
 expect "admin key rejects a wrong key" 'Invalid admin key' -X POST -H "$ADMIN" -d '{"key":"wrong"}' "$BASE/api/auth/admin-key"
 expect "admin key elevates" '"success":true' -X POST -H "$ADMIN" -d "{\"key\":\"$ADMIN_KEY\"}" "$BASE/api/auth/admin-key"
 expect "me shows the elevation" '"admin_elevated":true' -H "$ADMIN" "$BASE/api/auth/me"
+expect "admin stream is admin-only" 'Forbidden' -H "$AUTH" "$BASE/api/admin/events/stream"
+curl -s -N -m 4 -H "$ADMIN" "$BASE/api/admin/events/stream" > "$STREAM" &
+sleep 1
+post -H "$AUTH" -d '{"items":[{"part_id":2,"quantity":1}]}' "$BASE/api/account/part-orders" > /dev/null
+sleep 1
+check "admin stream sees a new order" '"type":"order.created"' "$(cat "$STREAM")"
+expect "calendar top-up is admin-only" 'Admin key required' -X POST -H "$AUTH" "$BASE/api/add"
+expect "calendar top-up" '"success":true' -X POST -H "$ADMIN" "$BASE/api/add"
 
 expect "logout" '"success":true' -X POST -H "$AUTH" "$BASE/api/auth/logout"
 expect "logout ends the session" '"authenticated":false' -H "$AUTH" "$BASE/api/auth/me"
