@@ -1,5 +1,6 @@
 import { http } from '@kit.NetworkKit';
 import { mockRequest } from './MockApi';
+import { CartLine } from './Models';
 
 export const DEFAULT_SERVER_URL = 'http://10.0.2.2:8080';
 const TIMEOUT_MS = 8000;
@@ -40,9 +41,11 @@ export function setupStorage(): void {
   PersistentStorage.persistProp('serverUrl', DEFAULT_SERVER_URL);
   PersistentStorage.persistProp('mockApi', false);
   PersistentStorage.persistProp('token', '');
+  PersistentStorage.persistProp('colorMode', -1);
+  AppStorage.setOrCreate('cart', [] as CartLine[]);
 }
 
-async function send(method: string, path: string, body: Record<string, string>): Promise<string> {
+async function send(method: string, path: string, body: Record<string, Object>): Promise<string> {
   const token = AppStorage.get<string>('token') ?? '';
   if (AppStorage.get<boolean>('mockApi')) {
     return mockRequest(method, path, body, token);
@@ -54,7 +57,7 @@ async function send(method: string, path: string, body: Record<string, string>):
   const client = http.createHttp();
   try {
     const response = await client.request(`${AppStorage.get<string>('serverUrl')}${path}`, {
-      method: method === 'GET' ? http.RequestMethod.GET : http.RequestMethod.POST,
+      method: method as http.RequestMethod,
       header: headers,
       extraData: method === 'GET' ? undefined : JSON.stringify(body),
       expectDataType: http.HttpDataType.STRING,
@@ -69,7 +72,7 @@ async function send(method: string, path: string, body: Record<string, string>):
   }
 }
 
-export async function api<T>(method: string, path: string, body: Record<string, string> = {}): Promise<T> {
+export async function api<T>(method: string, path: string, body: Record<string, Object> = {}): Promise<T> {
   let parsed: Record<string, Object>;
   try {
     parsed = JSON.parse(await send(method, path, body)) as Record<string, Object>;
@@ -93,5 +96,5 @@ export async function signOut(): Promise<void> {
   } catch (e) {
   }
   AppStorage.setOrCreate('token', '');
-  AppStorage.setOrCreate('home', 'SignIn');
+  AppStorage.setOrCreate('home', 'Landing');
 }

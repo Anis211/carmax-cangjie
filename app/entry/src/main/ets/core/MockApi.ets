@@ -1,3 +1,5 @@
+import { util } from '@kit.ArkTS';
+import { resourceManager } from '@kit.LocalizationKit';
 import { User } from './ApiClient';
 
 export const MOCK_CODE = '123456';
@@ -29,15 +31,15 @@ function reply(body: Reply): string {
   return JSON.stringify(body);
 }
 
-function verify(body: Record<string, string>): string {
-  const phone = body['phone'] ?? '';
+function verify(body: Record<string, Object>): string {
+  const phone = (body['phone'] as string) ?? '';
   if (body['code'] !== MOCK_CODE) {
     return reply({ success: false, error: 'Неверный код.' });
   }
   let user = knownUsers.get(phone);
   const created = user === undefined;
   if (user === undefined) {
-    const name = (body['name'] ?? '').trim();
+    const name = ((body['name'] as string) ?? '').trim();
     if (name.length < 2) {
       return reply({ success: false, error: 'Укажите имя.', field: 'name', code_still_valid: true });
     }
@@ -52,10 +54,20 @@ function verify(body: Record<string, string>): string {
   });
 }
 
-export function mockRequest(method: string, path: string, body: Record<string, string>, token: string): string {
+function fixture(path: string): string | undefined {
+  const name = path.split('?')[0].replace(/^\/api\//, '').replace(/\//g, '_');
+  try {
+    const resources = AppStorage.get<resourceManager.ResourceManager>('resources') as resourceManager.ResourceManager;
+    return util.TextDecoder.create('utf-8').decodeToString(resources.getRawFileContentSync(`mock/${name}.json`));
+  } catch (e) {
+    return undefined;
+  }
+}
+
+export function mockRequest(method: string, path: string, body: Record<string, Object>, token: string): string {
   const session = token === MOCK_TOKEN ? signedIn : null;
   if (path === '/api/auth/send-code') {
-    const phone = body['phone'] ?? '';
+    const phone = (body['phone'] as string) ?? '';
     return reply({ success: true, sent_to: `${phone.slice(0, 2)}******${phone.slice(-4)}` });
   }
   if (path === '/api/auth/verify-code') {
@@ -66,12 +78,17 @@ export function mockRequest(method: string, path: string, body: Record<string, s
       { success: true, authenticated: true, user: session, admin_elevated: elevated });
   }
   if (path === '/api/auth/admin-key') {
-    elevated = session !== null && session.phone === ADMIN_PHONE && (body['key'] ?? '') !== '';
+    elevated = session !== null && session.phone === ADMIN_PHONE && ((body['key'] as string) ?? '') !== '';
     return elevated ? reply({ success: true }) : reply({ success: false, error: 'Неверный ключ.' });
   }
   if (path === '/api/auth/logout') {
     signedIn = null;
     return reply({ success: true });
   }
-  return reply({ success: false, error: `${method} ${path} нет в MockApi.` });
+  const canned = fixture(path);
+  if (canned !== undefined) {
+    return canned;
+  }
+  return method === 'GET' ? reply({ success: false, error: `${method} ${path} нет в MockApi.` }) :
+    reply({ success: true });
 }
