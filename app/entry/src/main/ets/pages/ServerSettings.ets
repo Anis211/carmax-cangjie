@@ -25,7 +25,8 @@ export struct ServerSettings {
         }
         .width('100%')
         .height(CONTROL_HEIGHT)
-        Text(`В MockApi подходит код ${MOCK_CODE}. Номер 701 100 00 04 входит как администратор с любым ключом.`)
+        Text(`В MockApi подходит код ${MOCK_CODE}. Номер 701 100 00 04 входит как администратор с любым ключом. ` +
+          'Кабинет показывает записанные ответы демо-сервера.')
           .fontSize(CAPTION_SIZE)
           .fontColor($r('app.color.muted'))
       }

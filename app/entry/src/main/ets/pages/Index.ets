@@ -1,7 +1,17 @@
+import { ConfigurationConstant } from '@kit.AbilityKit';
 import { api, enter, MeResult, setupStorage } from '../core/ApiClient';
+import { CatalogPart, PartOrder } from '../core/Models';
 import { SignIn } from './SignIn';
 import { ServerSettings } from './ServerSettings';
+import { Landing } from './Landing';
 import { Account } from './customer/Account';
+import { CarPage } from './customer/CarPage';
+import { CarParts } from './customer/CarParts';
+import { OrderDetails } from './customer/OrderDetails';
+import { Catalog } from './customer/Catalog';
+import { PartPage } from './customer/PartPage';
+import { Vin } from './customer/Vin';
+import { Order } from './customer/Order';
 import { AdminShell } from './admin/AdminShell';
 import { CommandCenter } from './repair/CommandCenter';
 
@@ -11,32 +21,52 @@ setupStorage();
 @Component
 struct Index {
   @Provide('nav') nav: NavPathStack = new NavPathStack();
-  @StorageLink('home') home: string = '';
+  @StorageLink('home') @Watch('homeChanged') home: string = '';
+  @StorageProp('colorMode') colorMode: number = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
 
   aboutToAppear(): void {
+    getContext(this).getApplicationContext().setColorMode(this.colorMode);
     this.resume();
   }
 
+  homeChanged(): void {
+    this.nav.clear(false);
+  }
+
   async resume(): Promise<void> {
-    if ((AppStorage.get<string>('token') ?? '') === '') {
-      this.home = 'SignIn';
-      return;
-    }
-    try {
-      const me = await api<MeResult>('GET', '/api/auth/me');
-      if (me.user !== null) {
-        enter(me.admin_elevated ? 'Admin' : 'Account', me.user);
-        return;
+    if ((AppStorage.get<string>('token') ?? '') !== '') {
+      try {
+        const me = await api<MeResult>('GET', '/api/auth/me');
+        if (me.user !== null) {
+          enter(me.admin_elevated ? 'Admin' : 'Account', me.user);
+          return;
+        }
+      } catch (e) {
       }
-    } catch (e) {
     }
-    this.home = 'SignIn';
+    this.home = 'Landing';
   }
 
   @Builder
-  destination(name: string) {
-    if (name === 'ServerSettings') {
+  destination(name: string, param: Object) {
+    if (name === 'SignIn') {
+      SignIn()
+    } else if (name === 'ServerSettings') {
       ServerSettings()
+    } else if (name === 'CarPage') {
+      CarPage({ carId: param as number })
+    } else if (name === 'CarParts') {
+      CarParts({ carId: param as number })
+    } else if (name === 'OrderDetails') {
+      OrderDetails({ order: param as PartOrder })
+    } else if (name === 'Catalog') {
+      Catalog()
+    } else if (name === 'PartPage') {
+      PartPage({ part: param as CatalogPart })
+    } else if (name === 'Vin') {
+      Vin()
+    } else if (name === 'Order') {
+      Order()
     } else if (name === 'Repair') {
       CommandCenter()
     }
@@ -44,8 +74,8 @@ struct Index {
 
   build() {
     Navigation(this.nav) {
-      if (this.home === 'SignIn') {
-        SignIn()
+      if (this.home === 'Landing') {
+        Landing()
       } else if (this.home === 'Account') {
         Account()
       } else if (this.home === 'Admin') {

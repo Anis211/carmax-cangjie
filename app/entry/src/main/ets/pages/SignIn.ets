@@ -302,41 +302,44 @@ export struct SignIn {
   }
 
   build() {
-    Scroll() {
-      Column({ space: GAP }) {
-        Text('CARMAX').fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent_text'))
+    NavDestination() {
+      Scroll() {
         Column({ space: GAP }) {
-          if (this.step === 'form') {
-            this.form()
-          } else if (this.step === 'verify') {
-            this.verify()
-          } else if (this.step === 'name') {
-            this.askName()
-          } else if (this.step === 'admin-key') {
-            this.askAdminKey()
-          } else {
-            this.success()
+          Text('CARMAX').fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent_text'))
+          Column({ space: GAP }) {
+            if (this.step === 'form') {
+              this.form()
+            } else if (this.step === 'verify') {
+              this.verify()
+            } else if (this.step === 'name') {
+              this.askName()
+            } else if (this.step === 'admin-key') {
+              this.askAdminKey()
+            } else {
+              this.success()
+            }
           }
-        }
-        .alignItems(HorizontalAlign.Start)
-        .padding(PAGE_PADDING)
-        .borderRadius(PANEL_RADIUS)
-        .backgroundColor($r('app.color.panel'))
-        .border({ width: 1, color: $r('app.color.line') })
+          .alignItems(HorizontalAlign.Start)
+          .padding(PAGE_PADDING)
+          .borderRadius(PANEL_RADIUS)
+          .backgroundColor($r('app.color.panel'))
+          .border({ width: 1, color: $r('app.color.line') })
 
-        Button(this.mockApi ? 'Сервер: MockApi' : `Сервер: ${this.serverUrl}`, { type: ButtonType.Normal })
-          .backgroundColor(Color.Transparent)
-          .fontSize(CAPTION_SIZE)
-          .fontColor($r('app.color.muted'))
-          .height(CONTROL_HEIGHT)
-          .onClick(() => this.nav.pushPath({ name: 'ServerSettings' }))
+          Button(this.mockApi ? 'Сервер: MockApi' : `Сервер: ${this.serverUrl}`, { type: ButtonType.Normal })
+            .backgroundColor(Color.Transparent)
+            .fontSize(CAPTION_SIZE)
+            .fontColor($r('app.color.muted'))
+            .height(CONTROL_HEIGHT)
+            .onClick(() => this.nav.pushPath({ name: 'ServerSettings' }))
+        }
+        .padding(PAGE_PADDING)
+        .alignItems(HorizontalAlign.Start)
       }
-      .padding(PAGE_PADDING)
-      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .height('100%')
+      .align(Alignment.Top)
     }
-    .width('100%')
-    .height('100%')
-    .align(Alignment.Top)
+    .title(this.signingUp() ? 'Регистрация' : 'Вход')
     .backgroundColor($r('app.color.ground'))
   }
 }
