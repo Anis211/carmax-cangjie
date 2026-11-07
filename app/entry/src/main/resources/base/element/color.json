@@ -1,0 +1,56 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#FAF8F8"
+    },
+    {
+      "name": "accent",
+      "value": "#CF1734"
+    },
+    {
+      "name": "accent_text",
+      "value": "#B81330"
+    },
+    {
+      "name": "on_accent",
+      "value": "#FFFAFA"
+    },
+    {
+      "name": "ground",
+      "value": "#FAF8F8"
+    },
+    {
+      "name": "panel",
+      "value": "#FDFCFC"
+    },
+    {
+      "name": "panel_soft",
+      "value": "#F7F5F6"
+    },
+    {
+      "name": "copy",
+      "value": "#1A1416"
+    },
+    {
+      "name": "muted",
+      "value": "#6F6569"
+    },
+    {
+      "name": "line",
+      "value": "#1F1A1416"
+    },
+    {
+      "name": "danger_text",
+      "value": "#BE123C"
+    },
+    {
+      "name": "success_text",
+      "value": "#15803D"
+    },
+    {
+      "name": "success_wash",
+      "value": "#F0FDF4"
+    }
+  ]
+}

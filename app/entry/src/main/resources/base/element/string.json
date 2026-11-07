@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "CarMax customer, admin and repair app"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "CarMax"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "CarMax"
+    }
+  ]
+}
