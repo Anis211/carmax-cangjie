@@ -1,6 +1,7 @@
 package carmax_server
 
 import std.env.*
+import std.collection.*
 import std.fs.*
 import std.io.*
 import stdx.encoding.json.*
@@ -8,6 +9,7 @@ import stdx.net.http.*
 import carmax_server.http.*
 import carmax_server.services.*
 import carmax_server.storage.*
+import carmax_server.util.*
 
 const PORT: UInt16 = 8080
 const DEFAULT_DATABASE_URL = "postgresql://carmax:carmax@localhost:5432/carmax_cj"
@@ -18,7 +20,11 @@ main(args: Array<String>): Unit {
         db.exec("set client_min_messages = warning; drop schema public cascade; create schema public;")
     }
     prepare(db)
-    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(routes(db))).build()
+    startCalendarTopUp(db)
+    let auth = Auth(db, getVariable("ADMIN_PHONES") ?? "", getVariable("ADMIN_KEY"))
+    let events = Events()
+    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, events), auth, events))
+        .build()
     println("carmax-server listening on 0.0.0.0:${PORT}")
     server.serve()
 }
@@ -31,11 +37,12 @@ func prepare(db: Db): Unit {
     }
 }
 
-func routes(db: Db): Router {
+func routes(db: Db, auth: Auth, events: Events): Router {
     let router = Router()
-    let auth = Auth(db, getVariable("ADMIN_PHONES") ?? "", getVariable("ADMIN_KEY"))
     auth.register(router)
-    Account(db, auth).register(router)
+    Account(db, auth, events).register(router)
+    Images(db).register(router)
+    Platform(db, auth).register(router)
     router.get("/api/catalog", { _ => catalogTree(db) })
     router.get("/api/health", { _ =>
         let data = JsonObject()
@@ -48,12 +55,22 @@ func routes(db: Db): Router {
 class Api <: HttpRequestDistributor {
     let handler: HttpRequestHandler
 
-    init(router: Router) {
+    init(db: Db, router: Router, auth: Auth, events: Events) {
         handler = FuncHandler({ ctx =>
             let request = ctx.request
-            let response = router.handle(request.method, request.url.path, StringReader(request.body).readToEnd(),
-                query: request.url.rawQuery ?? "", authorization: request.headers.getFirst("authorization") ?? "")
-            ctx.responseBuilder.status(response.status).header("Content-Type", "application/json").body(response.body)
+            let path = request.url.path
+            let ip = clientIp(request)
+            let authorization = request.headers.getFirst("authorization") ?? ""
+            if (request.method == "GET" && (path == ACCOUNT_STREAM || path == ADMIN_STREAM)) {
+                let stream = Request("GET", path, "", HashMap<String, String>(), request.url.rawQuery ?? "",
+                    authorization, ip)
+                if (let Some(refused) <- events.stream(ctx, stream, auth, db)) {
+                    respond(ctx, refused)
+                }
+                return
+            }
+            respond(ctx, router.handle(request.method, path, StringReader(request.body).readToEnd(),
+                query: request.url.rawQuery ?? "", authorization: authorization, ip: ip, baseUrl: baseUrl(request)))
         })
     }
 
@@ -62,4 +79,39 @@ class Api <: HttpRequestDistributor {
     public func distribute(_: String): HttpRequestHandler {
         handler
     }
+}
+
+func respond(ctx: HttpContext, response: Response): Unit {
+    ctx.responseBuilder.status(response.status)
+    for ((name, value) in response.headers) {
+        ctx.responseBuilder.header(name, value)
+    }
+    match (response.bytes) {
+        case Some(bytes) => ctx.responseBuilder.body(bytes)
+        case None => ctx.responseBuilder.header("Content-Type", "application/json").body(response.body)
+    }
+}
+
+func baseUrl(request: HttpRequest): String {
+    if (let Some(configured) <- getVariable("PUBLIC_BASE_URL")) {
+        return configured
+    }
+    let proto = if (getVariable("AUTH_TRUST_PROXY") == "1") {
+        request.headers.getFirst("x-forwarded-proto") ?? "http"
+    } else {
+        "http"
+    }
+    "${proto}://${request.headers.getFirst("host") ?? "localhost:${PORT}"}"
+}
+
+func clientIp(request: HttpRequest): String {
+    if (getVariable("AUTH_TRUST_PROXY") == "1") {
+        if (let Some(forwarded) <- request.headers.getFirst("x-forwarded-for")) {
+            let first = forwarded.split(",")[0].trimAscii()
+            if (first != "") {
+                return normalizeIp(first)
+            }
+        }
+    }
+    normalizeIp(request.remoteAddr.toString())
 }

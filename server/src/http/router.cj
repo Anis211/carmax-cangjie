@@ -25,15 +25,19 @@ public class Request {
     let params: HashMap<String, String>
     let queryForm: Form
     let authorization: String
+    public let ip: String
+    public let baseUrl: String
 
-    init(method: String, path: String, body: String, params: HashMap<String, String>, query: String,
-        authorization: String) {
+    public init(method: String, path: String, body: String, params: HashMap<String, String>, query: String,
+        authorization: String, ip: String, baseUrl!: String = "") {
         this.method = method
         this.path = path
         this.body = body
         this.params = params
         this.queryForm = Form(query)
         this.authorization = authorization
+        this.ip = ip
+        this.baseUrl = baseUrl
     }
 
     public func param(name: String): String {
@@ -68,10 +72,21 @@ public class Request {
 public class Response {
     public let status: UInt16
     public let body: String
+    public let bytes: ?Array<Byte>
+    public let headers: Array<(String, String)>
 
-    public init(status: UInt16, body: String) {
+    public init(status: UInt16, body: String, headers!: Array<(String, String)> = []) {
         this.status = status
         this.body = body
+        this.bytes = None
+        this.headers = headers
+    }
+
+    public init(status: UInt16, bytes: Array<Byte>, headers: Array<(String, String)>) {
+        this.status = status
+        this.body = ""
+        this.bytes = bytes
+        this.headers = headers
     }
 }
 
@@ -99,7 +114,9 @@ public func ok(): Response {
 }
 
 public func fail(status: UInt16, error: String, data!: JsonObject = JsonObject()): Response {
-    Response(status, merged(jsonOf([("success", JsonBool(false)), ("error", JsonString(error))]), data))
+    let retry = data.get("retry_after_seconds")
+    Response(status, merged(jsonOf([("success", JsonBool(false)), ("error", JsonString(error))]), data),
+        headers: if (status == 429 && retry.isSome()) { [("Retry-After", retry.getOrThrow().toString())] } else { [] })
 }
 
 public type Handler = (Request) -> Response
@@ -143,7 +160,7 @@ public class Router {
     }
 
     public func handle(method: String, path: String, body: String, query!: String = "",
-        authorization!: String = ""): Response {
+        authorization!: String = "", ip!: String = "", baseUrl!: String = ""): Response {
         let segments = splitPath(path)
         var pathExists = false
         for (route in routes) {
@@ -152,7 +169,7 @@ public class Router {
                     pathExists = true
                     continue
                 }
-                return run(route.handler, Request(method, path, body, params, query, authorization))
+                return run(route.handler, Request(method, path, body, params, query, authorization, ip, baseUrl: baseUrl))
             }
         }
         if (pathExists) {

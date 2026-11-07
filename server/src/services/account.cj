@@ -72,12 +72,14 @@ func orders(filter: String): String {
 public class Account {
     let db: Db
     let auth: Auth
+    let bus: Events
     let cars: PgRepository<Car>
     let users: PgRepository<User>
 
-    public init(db: Db, auth: Auth) {
+    public init(db: Db, auth: Auth, events: Events) {
         this.db = db
         this.auth = auth
+        this.bus = events
         this.cars = PgRepository<Car>(db)
         this.users = PgRepository<User>(db)
     }
@@ -351,6 +353,7 @@ public class Account {
         if (order is JsonNull) {
             throw ApiError(400, "Unknown catalog parts")
         }
+        bus.publish("order.created", order.asObject().get("id").getOrThrow().asInt().getValue())
         ok(jsonOf([("order", order)]), status: 201)
     }
 

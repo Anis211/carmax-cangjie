@@ -1,5 +1,5 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
-import { api, ApiError, signOut } from '../../core/ApiClient';
+import { api, ApiError, openStream, signOut } from '../../core/ApiClient';
 import {
   AppNotification, DiscountCardResult, EventPage, NotificationList, Overview, SessionEvent
 } from '../../core/Models';
@@ -14,7 +14,8 @@ import { OrdersTab } from './OrdersTab';
 import { VisitsTab } from './VisitsTab';
 import { SessionsTab } from './SessionsTab';
 
-const POLL_MS = 5000;
+const RECONNECT_MS = 15000;
+const STREAM_PATH = '/api/account/events/stream';
 const SIDEBAR_WIDTH = 280;
 const ICON_SIZE = 22;
 
@@ -58,6 +59,8 @@ export struct Account {
   @State showNotifications: boolean = false;
   private lastEventId: number = 0;
   private timer: number = -1;
+  private closeStream: () => void = () => {
+  };
   private vehicleDialog: CustomDialogController = new CustomDialogController({
     builder: AddVehicleDialog({ added: () => this.load() }),
     autoCancel: true
@@ -65,11 +68,22 @@ export struct Account {
 
   aboutToAppear(): void {
     this.load();
-    this.timer = setInterval(() => this.poll(), POLL_MS);
+    this.catchUp();
+    this.listen();
   }
 
   aboutToDisappear(): void {
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
+    this.closeStream();
+  }
+
+  listen(): void {
+    this.closeStream = openStream(STREAM_PATH, () => this.catchUp(), () => {
+      this.timer = setTimeout(() => {
+        this.catchUp();
+        this.listen();
+      }, RECONNECT_MS);
+    });
   }
 
   async load(): Promise<void> {
@@ -82,7 +96,7 @@ export struct Account {
     }
   }
 
-  async poll(): Promise<void> {
+  async catchUp(): Promise<void> {
     try {
       const page = await api<EventPage>('GET', `/api/account/events?since=${this.lastEventId}`);
       this.unread = page.unread_notifications;

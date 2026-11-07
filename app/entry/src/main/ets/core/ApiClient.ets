@@ -1,9 +1,11 @@
 import { http } from '@kit.NetworkKit';
+import { util } from '@kit.ArkTS';
 import { mockRequest } from './MockApi';
 import { CartLine } from './Models';
 
 export const DEFAULT_SERVER_URL = 'http://10.0.2.2:8080';
 const TIMEOUT_MS = 8000;
+const STREAM_IDLE_MS = 60000;
 const UNREACHABLE = 'Сервер недоступен. Проверьте адрес в настройках сервера.';
 
 export interface User {
@@ -97,4 +99,44 @@ export async function signOut(): Promise<void> {
   }
   AppStorage.setOrCreate('token', '');
   AppStorage.setOrCreate('home', 'Landing');
+}
+
+export function openStream(path: string, onEvent: (name: string) => void, onEnd: () => void): () => void {
+  if (AppStorage.get<boolean>('mockApi')) {
+    return () => {
+    };
+  }
+  const client = http.createHttp();
+  const decoder = util.TextDecoder.create('utf-8');
+  let pending = '';
+  let closed = false;
+  const finish = () => {
+    if (!closed) {
+      closed = true;
+      client.destroy();
+      onEnd();
+    }
+  };
+  client.on('dataReceive', (chunk: ArrayBuffer) => {
+    pending += decoder.decodeToString(new Uint8Array(chunk), { stream: true });
+    const frames = pending.split('\n\n');
+    pending = frames.pop() ?? '';
+    frames.forEach((frame: string) => {
+      const line = frame.split('\n').find((part: string) => part.startsWith('event: '));
+      if (line !== undefined) {
+        onEvent(line.slice('event: '.length));
+      }
+    });
+  });
+  client.on('dataEnd', finish);
+  client.requestInStream(`${AppStorage.get<string>('serverUrl')}${path}`, {
+    method: http.RequestMethod.GET,
+    header: { 'Authorization': `Bearer ${AppStorage.get<string>('token') ?? ''}`, 'Accept': 'text/event-stream' },
+    readTimeout: STREAM_IDLE_MS,
+    connectTimeout: TIMEOUT_MS
+  }).catch(finish);
+  return () => {
+    closed = true;
+    client.destroy();
+  };
 }
