@@ -1,19 +1,291 @@
-import { signOut } from '../../core/ApiClient';
+import { ConfigurationConstant } from '@kit.AbilityKit';
+import { api, ApiError, signOut } from '../../core/ApiClient';
+import {
+  AppNotification, DiscountCardResult, EventPage, NotificationList, Overview, SessionEvent
+} from '../../core/Models';
+import { formatDateTime } from '../../core/Format';
+import { BODY_SIZE, CAPTION_SIZE, CONTROL_HEIGHT, GAP, HEADING_SIZE, PAGE_PADDING } from '../../core/Theme';
 import { AppButton } from '../../components/AppButton';
-import { BODY_SIZE, GAP, PAGE_PADDING, TITLE_SIZE } from '../../core/Theme';
+import { EmptyState } from '../../components/EmptyState';
+import { AddVehicleDialog } from './AddVehicleDialog';
+import { HomeTab } from './HomeTab';
+import { GarageTab } from './GarageTab';
+import { OrdersTab } from './OrdersTab';
+import { VisitsTab } from './VisitsTab';
+import { SessionsTab } from './SessionsTab';
+
+const POLL_MS = 5000;
+const SIDEBAR_WIDTH = 280;
+const ICON_SIZE = 22;
+
+interface Section {
+  id: string;
+  label: string;
+}
+
+const SECTIONS: Section[] = [
+  { id: 'home', label: 'Главная' },
+  { id: 'garage', label: 'Гараж' },
+  { id: 'orders', label: 'Заказы' },
+  { id: 'visits', label: 'Визиты' },
+  { id: 'sessions', label: 'Ремонт онлайн' }
+];
+
+interface Shortcut {
+  target: string;
+  label: string;
+}
+
+const SHORTCUTS: Shortcut[] = [
+  { target: 'Catalog', label: 'Каталог запчастей' },
+  { target: 'Vin', label: 'Поиск по VIN' },
+  { target: 'Order', label: 'Корзина' }
+];
 
 @Component
 export struct Account {
+  @Consume('nav') nav: NavPathStack;
   @StorageProp('userName') userName: string = '';
+  @StorageLink('colorMode') colorMode: number = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+  @State tab: string = 'home';
+  @State overview: Overview | null = null;
+  @State card: DiscountCardResult | null = null;
+  @State events: SessionEvent[] = [];
+  @State error: string = '';
+  @State unread: number = 0;
+  @State notifications: AppNotification[] = [];
+  @State showSidebar: boolean = false;
+  @State showNotifications: boolean = false;
+  private lastEventId: number = 0;
+  private timer: number = -1;
+  private vehicleDialog: CustomDialogController = new CustomDialogController({
+    builder: AddVehicleDialog({ added: () => this.load() }),
+    autoCancel: true
+  });
+
+  aboutToAppear(): void {
+    this.load();
+    this.timer = setInterval(() => this.poll(), POLL_MS);
+  }
+
+  aboutToDisappear(): void {
+    clearInterval(this.timer);
+  }
+
+  async load(): Promise<void> {
+    try {
+      this.overview = await api<Overview>('GET', '/api/account/overview');
+      this.card = await api<DiscountCardResult>('GET', '/api/account/discount-card');
+      this.error = '';
+    } catch (e) {
+      this.error = (e as ApiError).message;
+    }
+  }
+
+  async poll(): Promise<void> {
+    try {
+      const page = await api<EventPage>('GET', `/api/account/events?since=${this.lastEventId}`);
+      this.unread = page.unread_notifications;
+      if (page.events.length > 0 && page.last_id !== this.lastEventId) {
+        const fresh = this.lastEventId > 0;
+        this.events = this.events.concat(page.events);
+        this.lastEventId = page.last_id;
+        if (fresh) {
+          this.load();
+        }
+      }
+    } catch (e) {
+    }
+  }
+
+  async openNotifications(): Promise<void> {
+    this.showNotifications = true;
+    try {
+      const list = await api<NotificationList>('GET', '/api/account/notifications');
+      this.notifications = list.items;
+      this.unread = list.unread_count;
+    } catch (e) {
+    }
+  }
+
+  async markAllRead(): Promise<void> {
+    try {
+      const result = await api<NotificationList>('POST', '/api/account/notifications', {});
+      this.unread = result.unread_count;
+      this.openNotifications();
+    } catch (e) {
+    }
+  }
+
+  toggleTheme(): void {
+    const dark = this.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    this.colorMode = dark ? ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT :
+      ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    getContext(this).getApplicationContext().setColorMode(this.colorMode);
+  }
+
+  selectTab(id: string): void {
+    this.tab = id;
+    this.showSidebar = false;
+  }
+
+  @Builder
+  iconButton(symbol: Resource, label: string, action: () => void) {
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph(symbol).fontSize(ICON_SIZE).fontColor([$r('app.color.copy')])
+    }
+    .width(CONTROL_HEIGHT)
+    .height(CONTROL_HEIGHT)
+    .backgroundColor(Color.Transparent)
+    .accessibilityText(label)
+    .onClick(action)
+  }
+
+  @Builder
+  sidebar() {
+    Column({ space: 4 }) {
+      Text('Разделы').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+        .margin({ bottom: GAP })
+      ForEach(SECTIONS, (section: Section) => {
+        Text(section.label)
+          .width('100%')
+          .height(CONTROL_HEIGHT)
+          .padding({ left: 12 })
+          .borderRadius(10)
+          .fontSize(BODY_SIZE)
+          .fontColor(this.tab === section.id ? $r('app.color.accent_text') : $r('app.color.copy'))
+          .backgroundColor(this.tab === section.id ? $r('app.color.accent_wash') : Color.Transparent)
+          .onClick(() => this.selectTab(section.id))
+      }, (section: Section) => section.id)
+      Divider().margin({ top: GAP, bottom: GAP })
+      ForEach(SHORTCUTS, (shortcut: Shortcut) => {
+        Text(shortcut.label)
+          .width('100%')
+          .height(CONTROL_HEIGHT)
+          .padding({ left: 12 })
+          .fontSize(BODY_SIZE)
+          .fontColor($r('app.color.copy'))
+          .onClick(() => {
+            this.showSidebar = false;
+            this.nav.pushPath({ name: shortcut.target });
+          })
+      }, (shortcut: Shortcut) => shortcut.target)
+      Blank()
+      AppButton({ label: 'Выйти из аккаунта', secondary: true, action: () => signOut() })
+    }
+    .padding(PAGE_PADDING)
+    .height('100%')
+    .alignItems(HorizontalAlign.Start)
+    .backgroundColor($r('app.color.panel'))
+  }
+
+  @Builder
+  notificationSheet() {
+    Column({ space: GAP }) {
+      Row() {
+        Text('Уведомления').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+          .layoutWeight(1)
+        if (this.unread > 0) {
+          Button('Прочитать все', { type: ButtonType.Normal })
+            .backgroundColor(Color.Transparent)
+            .fontColor($r('app.color.accent_text'))
+            .onClick(() => this.markAllRead())
+        }
+      }
+      .width('100%')
+      if (this.notifications.length === 0) {
+        EmptyState({ title: 'Уведомлений нет', text: 'Здесь появятся новости о заказах и ремонте.' })
+      }
+      List({ space: GAP }) {
+        ForEach(this.notifications, (item: AppNotification) => {
+          ListItem() {
+            Column({ space: 4 }) {
+              Text(item.title).fontSize(BODY_SIZE).fontWeight(item.read_at === null ? FontWeight.Bold : FontWeight.Normal)
+                .fontColor($r('app.color.copy'))
+              Text(item.body).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
+              Text(formatDateTime(item.created_at)).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .width('100%')
+            .onClick(() => {
+              this.showNotifications = false;
+              this.selectTab(item.tab === 'parts' ? 'orders' : item.tab === 'repairs' ? 'sessions' : 'home');
+            })
+          }
+        }, (item: AppNotification) => `${item.id}`)
+      }
+      .layoutWeight(1)
+    }
+    .padding(PAGE_PADDING)
+    .height('100%')
+  }
+
+  @Builder
+  header() {
+    Row() {
+      this.iconButton($r('sys.symbol.line_3_horizontal'), 'Открыть боковое меню', () => this.showSidebar = true)
+      Text('CARMAX').fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent_text'))
+        .layoutWeight(1)
+      Badge({ count: this.unread, position: BadgePosition.RightTop, style: { badgeSize: 16 } }) {
+        this.iconButton($r('sys.symbol.bell'), `Уведомления: ${this.unread}`, () => this.openNotifications())
+      }
+      .bindSheet($$this.showNotifications, this.notificationSheet(), { detents: [SheetSize.MEDIUM, SheetSize.LARGE] })
+      this.iconButton(this.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ?
+        $r('sys.symbol.sun_max') : $r('sys.symbol.moon'), 'Сменить тему', () => this.toggleTheme())
+    }
+    .width('100%')
+    .padding({ left: 8, right: 8 })
+  }
+
+  @Builder
+  content() {
+    if (this.overview === null) {
+      if (this.error === '') {
+        LoadingProgress().width(48).height(48).color($r('app.color.accent'))
+      } else {
+        EmptyState({ title: 'Не удалось загрузить кабинет', text: this.error, actionLabel: 'Повторить',
+          action: () => this.load() })
+      }
+    } else if (this.tab === 'home') {
+      HomeTab({
+        overview: this.overview, card: this.card, name: this.userName,
+        selectTab: (id: string): void => this.selectTab(id), addVehicle: (): void => this.vehicleDialog.open()
+      })
+    } else if (this.tab === 'garage') {
+      GarageTab({
+        overview: this.overview, changed: (): void => {
+          this.load();
+        }, addVehicle: (): void => this.vehicleDialog.open()
+      })
+    } else if (this.tab === 'orders') {
+      OrdersTab({ orders: this.overview.orders })
+    } else if (this.tab === 'visits') {
+      VisitsTab({ visits: this.overview.visits })
+    } else {
+      SessionsTab({ sessions: this.overview.sessions, garage: this.overview.garage, events: this.events })
+    }
+  }
 
   build() {
-    Column({ space: GAP }) {
-      Text(`Здравствуйте, ${this.userName}`).fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-      Text('Личный кабинет Carmax').fontSize(BODY_SIZE).fontColor($r('app.color.muted'))
-      AppButton({ label: 'Выйти', secondary: true, action: () => signOut() })
+    SideBarContainer(SideBarContainerType.Overlay) {
+      this.sidebar()
+      Column() {
+        this.header()
+        Scroll() {
+          Column({ space: GAP }) {
+            this.content()
+          }
+          .padding(PAGE_PADDING)
+        }
+        .layoutWeight(1)
+        .align(Alignment.Top)
+      }
+      .backgroundColor($r('app.color.ground'))
     }
-    .alignItems(HorizontalAlign.Start)
-    .padding(PAGE_PADDING)
-    .width('100%')
+    .showSideBar($$this.showSidebar)
+    .showControlButton(false)
+    .sideBarWidth(SIDEBAR_WIDTH)
+    .minSideBarWidth(SIDEBAR_WIDTH)
+    .autoHide(false)
   }
 }
