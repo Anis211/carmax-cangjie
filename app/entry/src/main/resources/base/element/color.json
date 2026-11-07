@@ -51,6 +51,34 @@
     {
       "name": "success_wash",
       "value": "#F0FDF4"
+    },
+    {
+      "name": "info_text",
+      "value": "#0369A1"
+    },
+    {
+      "name": "info_wash",
+      "value": "#F0F9FF"
+    },
+    {
+      "name": "warning_text",
+      "value": "#A16207"
+    },
+    {
+      "name": "warning_wash",
+      "value": "#FFFBEB"
+    },
+    {
+      "name": "danger_wash",
+      "value": "#FFF1F2"
+    },
+    {
+      "name": "accent_wash",
+      "value": "#12CF1734"
+    },
+    {
+      "name": "copy_soft",
+      "value": "#4A4145"
     }
   ]
 }

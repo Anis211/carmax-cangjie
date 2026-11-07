@@ -8,3 +8,5 @@ export const BODY_SIZE = 15;
 export const CAPTION_SIZE = 13;
 export const CODE_SIZE = 28;
 export const CODE_LETTER_SPACING = 10;
+export const HEADING_SIZE = 18;
+export const KICKER_SIZE = 12;
