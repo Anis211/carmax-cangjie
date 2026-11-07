@@ -1,0 +1,77 @@
+import { User } from './ApiClient';
+
+export const MOCK_CODE = '123456';
+const MOCK_TOKEN = 'mock-token';
+const ADMIN_PHONE = '+77011000004';
+
+const knownUsers: Map<string, User> = new Map<string, User>([
+  ['+77011000001', { name: 'Айгүл Смагулова', phone: '+77011000001' }],
+  [ADMIN_PHONE, { name: 'Администратор', phone: ADMIN_PHONE }]
+]);
+let signedIn: User | null = null;
+let elevated = false;
+
+interface Reply {
+  success: boolean;
+  error?: string;
+  field?: string;
+  code_still_valid?: boolean;
+  sent_to?: string;
+  token?: string;
+  admin_key_required?: boolean;
+  created?: boolean;
+  authenticated?: boolean;
+  user?: User | null;
+  admin_elevated?: boolean;
+}
+
+function reply(body: Reply): string {
+  return JSON.stringify(body);
+}
+
+function verify(body: Record<string, string>): string {
+  const phone = body['phone'] ?? '';
+  if (body['code'] !== MOCK_CODE) {
+    return reply({ success: false, error: 'Неверный код.' });
+  }
+  let user = knownUsers.get(phone);
+  const created = user === undefined;
+  if (user === undefined) {
+    const name = (body['name'] ?? '').trim();
+    if (name.length < 2) {
+      return reply({ success: false, error: 'Укажите имя.', field: 'name', code_still_valid: true });
+    }
+    user = { name: name, phone: phone };
+    knownUsers.set(phone, user);
+  }
+  signedIn = user;
+  elevated = false;
+  const admin = phone === ADMIN_PHONE;
+  return reply({
+    success: true, token: MOCK_TOKEN, admin_key_required: admin, created: created, user: user
+  });
+}
+
+export function mockRequest(method: string, path: string, body: Record<string, string>, token: string): string {
+  const session = token === MOCK_TOKEN ? signedIn : null;
+  if (path === '/api/auth/send-code') {
+    const phone = body['phone'] ?? '';
+    return reply({ success: true, sent_to: `${phone.slice(0, 2)}******${phone.slice(-4)}` });
+  }
+  if (path === '/api/auth/verify-code') {
+    return verify(body);
+  }
+  if (path === '/api/auth/me') {
+    return reply(session === null ? { success: true, authenticated: false, user: null } :
+      { success: true, authenticated: true, user: session, admin_elevated: elevated });
+  }
+  if (path === '/api/auth/admin-key') {
+    elevated = session !== null && session.phone === ADMIN_PHONE && (body['key'] ?? '') !== '';
+    return elevated ? reply({ success: true }) : reply({ success: false, error: 'Неверный ключ.' });
+  }
+  if (path === '/api/auth/logout') {
+    signedIn = null;
+    return reply({ success: true });
+  }
+  return reply({ success: false, error: `${method} ${path} нет в MockApi.` });
+}
