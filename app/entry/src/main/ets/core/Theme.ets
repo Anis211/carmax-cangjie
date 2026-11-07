@@ -1,0 +1,10 @@
+export const CONTROL_HEIGHT = 44;
+export const CONTROL_RADIUS = 10;
+export const PANEL_RADIUS = 16;
+export const PAGE_PADDING = 20;
+export const GAP = 12;
+export const TITLE_SIZE = 26;
+export const BODY_SIZE = 15;
+export const CAPTION_SIZE = 13;
+export const CODE_SIZE = 28;
+export const CODE_LETTER_SPACING = 10;
