@@ -15,6 +15,7 @@ public const MAX_STDOUT_BYTES = 8 * 1024 * 1024
 public const MAX_STDERR_BYTES = 256 * 1024
 public const MAX_STDIN_BYTES = 1024 * 1024
 const DIAGNOSTIC_TAIL_BYTES = 512
+const STDERR_REPORT_BYTES = 8 * 1024
 const READ_CHUNK_BYTES = 64 * 1024
 const MIN_REDACTED_SECRET = 6
 const STDIN_VERSION: Int64 = 1
@@ -127,7 +128,10 @@ public func runPython(script: String, deadline!: MonoTime = deadlineIn(DEFAULT_D
     }
     let code = child.wait()
     killer.cancel()
-    let diagnostic = redactDiagnostic(stderrTail.get(), secrets: redact)
+    let stderr = stderrTail.get()
+    let stderrRunes = stderr.toRuneArray()
+    let diagnostic = redactDiagnostic(String(stderrRunes[max(0, stderrRunes.size - DIAGNOSTIC_TAIL_BYTES)..]),
+        secrets: redact)
     let finished = outcome.load()
     if (finished == TIMED_OUT) {
         throw if (remaining(deadline) <= Duration.Zero) {
@@ -140,7 +144,7 @@ public func runPython(script: String, deadline!: MonoTime = deadlineIn(DEFAULT_D
         throw VendorError("output_too_large", false)
     }
     if (code != 0) {
-        throw VendorError("nonzero_exit", false, diagnostic: diagnostic)
+        throw VendorError("nonzero_exit", false, payload: lastJsonLine(stderr), diagnostic: diagnostic)
     }
     try {
         String.fromUtf8(stdout.toArray()).trimAscii()
@@ -207,7 +211,7 @@ func drainStderr(child: SubProcess): String {
         total += read
         if (total <= MAX_STDERR_BYTES) {
             let combined = tail.concat(chunk[..read])
-            tail = combined[max(0, combined.size - DIAGNOSTIC_TAIL_BYTES)..]
+            tail = combined[max(0, combined.size - STDERR_REPORT_BYTES)..]
         }
     }
     var start = 0
@@ -215,6 +219,19 @@ func drainStderr(child: SubProcess): String {
         start++
     }
     try { String.fromUtf8(tail[start..]) } catch (_: Exception) { "" }
+}
+
+func lastJsonLine(text: String): JsonValue {
+    let lines = text.split("\n")
+    for (i in lines.size - 1..=0 : -1) {
+        let line = lines[i].trimAscii()
+        if (line.startsWith("{")) {
+            try {
+                return JsonValue.fromStr(line).asObject()
+            } catch (_: Exception) {}
+        }
+    }
+    JsonNull()
 }
 
 func killTree(pid: Int64): Unit {

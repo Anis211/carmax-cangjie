@@ -319,3 +319,44 @@ create table if not exists auth_sessions (
     created_at timestamptz not null default now()
 );
 alter table auth_sessions drop column if exists admin_key_failures;
+
+create table if not exists rossko_auth (
+    id integer generated always as identity primary key,
+    auth_value text not null,
+    auth_expires timestamptz not null,
+    last_refreshed timestamptz not null default now(),
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+);
+
+create table if not exists alatrade (
+    id integer generated always as identity primary key,
+    ci_session_value text not null default '',
+    ci_session_expires timestamptz,
+    rem_id_value text not null default '',
+    rem_id_expires timestamptz,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+);
+
+create table if not exists autotrade_auth (
+    id integer generated always as identity primary key,
+    cookie_jar_value text not null default '',
+    cookie_jar_expires timestamptz,
+    last_refreshed timestamptz not null default now(),
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+);
+
+create table if not exists shatem_auth (
+    id integer generated always as identity primary key,
+    antiforgery_value text not null default '',
+    antiforgery_expires timestamptz,
+    x_access_token_value text not null default '',
+    x_access_token_expires timestamptz,
+    x_refresh_token_value text not null default '',
+    x_refresh_token_expires timestamptz,
+    last_refreshed timestamptz not null default now(),
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+);
