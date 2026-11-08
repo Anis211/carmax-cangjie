@@ -100,7 +100,8 @@ public class OemCandidate {
 }
 
 public class FitmentVerdict {
-    public FitmentVerdict(public let matched: Bool, public let reason: String, public let detail!: String = "") {}
+    public FitmentVerdict(public let matched: Bool, public let reason: String, public let detail!: String = "",
+        public let engine!: CarTypesMatch = CarTypesMatch(false, "")) {}
 }
 
 public class CarDetailsNeeded <: Exception {
@@ -237,7 +238,7 @@ public func verifyOemFitment(oemCode: String, clientCar: ?ClientCar, guid: Strin
         case _ => return FitmentVerdict(false, "productcard_malformed")
     }
     let fit = matchCarTypesDetailed(carTypes, car)
-    if (fit.matched) { FitmentVerdict(true, "cartypes_confirmed") } else { FitmentVerdict(false, "cartypes_${fit.reason}") }
+    FitmentVerdict(fit.matched, if (fit.matched) { "cartypes_confirmed" } else { "cartypes_${fit.reason}" }, engine: fit)
 }
 
 public func buildPartNotOnVehicleMessage(explanation: String): String {

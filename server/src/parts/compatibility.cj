@@ -110,7 +110,9 @@ public struct ClientCar {
 }
 
 public struct CarTypesMatch {
-    CarTypesMatch(public let matched: Bool, public let reason: String) {}
+    CarTypesMatch(public let matched: Bool, public let reason: String, public let yearMatched!: Bool = false,
+        public let engineChecked!: Bool = false, public let engineMatched!: ?Bool = None,
+        public let engineListed!: Array<String> = []) {}
 }
 
 public class CrossListResult {
@@ -319,9 +321,10 @@ public func matchCarTypesDetailed(carTypes: ArrayList<JsonObject>, clientCar: Cl
             match (yearRange(model)) {
                 case Some((begin, end)) where clientCar.year >= begin && (end.isNone() || clientCar.year <= end.getOrThrow()) =>
                     for (engine in model.get("engines").flatMap { value: JsonValue => value as JsonArray }?.getItems() ?? ArrayList<JsonValue>()) {
-                        let text = jsonScalar(Some(engine))
-                        if (text != "" && (engine is JsonString)) {
-                            listed.add(text)
+                        if (let Some(text) <- (engine as JsonString)) {
+                            if (text.getValue().trimAscii() != "") {
+                                listed.add(text.getValue().trimAscii())
+                            }
                         }
                     }
                 case _ => ()
@@ -329,13 +332,11 @@ public func matchCarTypesDetailed(carTypes: ArrayList<JsonObject>, clientCar: Cl
         }
     }
     if ((displacements.isEmpty() && codes.isEmpty()) || listed.isEmpty()) {
-        return CarTypesMatch(true, "confirmed")
+        return CarTypesMatch(true, "confirmed", yearMatched: true, engineListed: listed.toArray())
     }
-    if (listed |> any { candidate: String => engineStringsMatch(requested, candidate) }) {
-        CarTypesMatch(true, "confirmed")
-    } else {
-        CarTypesMatch(false, "engine_not_listed")
-    }
+    let found = listed |> any { candidate: String => engineStringsMatch(requested, candidate) }
+    CarTypesMatch(found, if (found) { "confirmed" } else { "engine_not_listed" }, yearMatched: true, engineChecked: true,
+        engineMatched: found, engineListed: listed.toArray())
 }
 
 public func confirmAgainst(offers: Array<Offer>, brand: String, partNumber: String): String {
