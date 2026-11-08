@@ -6,3 +6,5 @@ oh_modules/
 local.properties
 *.hap
 .env
+.venv/
+__pycache__/

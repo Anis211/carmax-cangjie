@@ -1,0 +1,54 @@
+# Python dependencies for the vendor scrapers under python/.
+# Target interpreter: Python 3.13 (what the Docker image builds on).
+#
+# These are the *direct* dependencies only -- everything the scripts in
+# python/ actually import. pip resolves the transitive set. The versions that
+# matter are pinned exactly; the rest are left to the resolver so it can pick
+# a self-consistent tree per platform.
+#
+# History, so this does not regress again:
+#
+# 1. This file used to be a `pip freeze` dump that could not be installed from
+#    scratch. It pinned lxml==5.4.0 while scrapling 0.4.11 requires
+#    lxml>=6.1.1, so a clean `pip install -r` failed on the resolver. The
+#    local venv only worked because packages had been upgraded in place over
+#    time and the pins were never refreshed.
+#
+# 2. A straight re-freeze of that venv was worse: it carried easyocr, which
+#    nothing in this repo imports, and easyocr drags in torch (888 MB),
+#    torchvision, scipy, scikit-image and two copies of OpenCV -- roughly 2 GB
+#    of image for code that is never called. easyocr, opencv-python and nltk
+#    were all top-level installs with no dependents, left over from
+#    experiments.
+#
+# The full import surface of python/*.py is: argparse, base64, ctypes,
+# datetime, dotenv, email, hashlib, http, json, logging, os, pathlib,
+# playwright, random, re, requests, scrapling, scrapy, socket, sys, threading,
+# time, traceback, twisted, urllib, warnings, zeep -- plus the local
+# bridge_input module. Everything below maps to that list.
+
+# --- browser automation ---
+# Pinned exactly. scrapling's resolver has bumped playwright before
+# (1.53.0 -> 1.61.0), which invalidates the cached browser revision and leaves
+# rossko_auth.py launching a Chromium that is no longer on disk. If you change
+# this, re-run `playwright install chromium`.
+playwright==1.61.0
+
+# --- scraping ---
+# Keep Scrapy in the 2.13.x band: rossko_analogs.py needs async start(), while
+# rossko_link.py still uses start_requests(), removed in 2.14.
+scrapy==2.13.3
+Twisted==25.5.0
+# [fetchers] is the extra providing scrapling's browser-backed fetchers,
+# which rossko_auth.py relies on.
+scrapling[fetchers]==0.4.11
+# Pinned to satisfy scrapling (>=6.1.1) and Scrapy (>=4.6.0) at once.
+lxml==6.1.1
+
+# --- HTTP and SOAP ---
+requests==2.32.4
+# Rossko's catalog API is SOAP.
+zeep==4.3.3
+
+# --- configuration ---
+python-dotenv==1.1.1
