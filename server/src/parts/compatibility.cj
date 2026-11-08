@@ -44,6 +44,11 @@ public class AnalogCandidate {
     public var cardGuid = ""
     public var productCard: ?JsonObject = None
     public var productCardFailure: ?String = None
+    public var name = ""
+    public var features: JsonValue = JsonNull()
+    public var sourceVendor = ""
+    public var geminiArticle = ""
+    public var geminiConfirmed = false
 
     public init() {}
 
@@ -71,6 +76,11 @@ public class AnalogCandidate {
         other.cardGuid = cardGuid
         other.productCard = productCard
         other.productCardFailure = productCardFailure
+        other.name = name
+        other.features = features
+        other.sourceVendor = sourceVendor
+        other.geminiArticle = geminiArticle
+        other.geminiConfirmed = geminiConfirmed
         other
     }
 
