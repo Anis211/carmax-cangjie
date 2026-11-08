@@ -360,3 +360,10 @@ create table if not exists shatem_auth (
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
 );
+
+create table if not exists ai_cache (
+    key text primary key,
+    value jsonb not null,
+    expires_at timestamptz not null
+);
+create index if not exists ai_cache_expires_at_idx on ai_cache (expires_at);

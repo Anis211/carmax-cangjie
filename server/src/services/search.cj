@@ -4,6 +4,7 @@ import std.collection.*
 import std.sync.*
 import std.time.*
 import stdx.encoding.json.*
+import carmax_server.ai.*
 import carmax_server.http.*
 import carmax_server.parts.*
 import carmax_server.storage.*
@@ -11,6 +12,8 @@ import carmax_server.util.*
 import carmax_server.vendors.*
 
 const MAX_PART_NAME = 200
+const MAX_NOTES = 500
+const MAX_SCANNED_CANDIDATES = 4
 const VIN_LENGTH = 17
 const MAX_SSD_LENGTH = 8192
 const MAX_IDENTIFIER_LENGTH = 128
@@ -134,20 +137,60 @@ public class Search {
         if (article != "" && !looksLikeArticle(article)) {
             throw ApiError(400, "That article is not a part-number shape.")
         }
-        if (article == "") {
-            throw ApiError(503,
-                "OEM resolution is unavailable (GEMINI_API_KEY is not set). Send an article/oem directly to scan for it.")
-        }
         let started = MonoTime.now()
-        let candidate = jsonOf([("oem", JsonString(article)), ("superseded", JsonBool(false)), ("grounded", JsonBool(false)),
-            ("reason", JsonNull()), ("source", JsonString("supplied"))])
-        let report = buildAvailabilityReport(article, scanArticle(db, article, partName: partName))
+        let candidates = ArrayList<OemCandidate>()
+        var source = "supplied"
+        var diagnostics: JsonValue = JsonNull()
+        var neededInfo: JsonValue = JsonNull()
+        if (article != "") {
+            candidates.add(OemCandidate(article, "", partName, false, "", false, 0, "supplied"))
+        } else {
+            if (!geminiConfigured()) {
+                throw ApiError(503,
+                    "OEM resolution is unavailable (GEMINI_API_KEY is not set). Send an article/oem directly to scan for it.")
+            }
+            let savedCars = match (body.get("car")) {
+                case Some(car: JsonObject) => [car]
+                case _ => Array<JsonObject>()
+            }
+            let context = try {
+                resolveCarContext(None, savedCars, vin)
+            } catch (_: CarDetailsNeeded) {
+                return fail(422, "needs_car_details", data: jsonOf([("message", JsonString(
+                    "Which car is this for? Send car: { make, model, year } (engine helps) or an article/oem to scan directly."))]))
+            }
+            let notes = clip(text(body, "notes"), MAX_NOTES) ?? ""
+            let (found, searched) = searchOemCandidates(db, context, vin, partName, genaiClient(), extraInfo: notes,
+                maxCandidates: MAX_SCANNED_CANDIDATES)
+            source = "gemini"
+            diagnostics = searched
+            neededInfo = match (searched.get("neededInfo")) {
+                case Some(text: JsonString) where text.getValue() != "" => text
+                case _ => JsonNull()
+            }
+            if (found.isEmpty()) {
+                let reason = match (searched.get("rejected")) {
+                    case Some(text: JsonString) => text.getValue()
+                    case _ => "no_candidates"
+                }
+                return ok(jsonOf([("ok", JsonBool(true)), ("resolved", JsonBool(false)), ("reason", JsonString(reason)),
+                    ("neededInfo", neededInfo),
+                    ("message", JsonString("No OEM number could be resolved for that part and car, so there was nothing to scan for.")),
+                    ("elapsedMs", JsonInt((MonoTime.now() - started).toMilliseconds()))]))
+            }
+            candidates.add(all: found)
+        }
+        let reports = candidates.toArray() |> map { candidate: OemCandidate =>
+            buildAvailabilityReport(candidate.oem, scanArticle(db, candidate.oem, partName: partName))
+        } |> collectArray
         ok(jsonOf([("ok", JsonBool(true)), ("resolved", JsonBool(true)),
             ("partName", if (partName == "") { JsonNull() } else { JsonString(partName) }),
             ("vin", if (vin == "") { JsonNull() } else { JsonString(vin) }),
-            ("resolution", jsonOf([("source", JsonString("supplied")), ("candidates", JsonArray([candidate])),
-                ("diagnostics", JsonNull()), ("neededInfo", JsonNull())])),
-            ("reports", JsonArray([report.toJson()])), ("summary", summarizeScan([report])),
+            ("resolution", jsonOf([("source", JsonString(source)),
+                ("candidates", JsonArray(candidates |> map { candidate: OemCandidate => (candidate.toJson() as JsonValue).getOrThrow() } |> collectArrayList)),
+                ("diagnostics", diagnostics), ("neededInfo", neededInfo)])),
+            ("reports", JsonArray(reports |> map { report: AvailabilityReport => (report.toJson() as JsonValue).getOrThrow() } |> collectArrayList)),
+            ("summary", summarizeScan(reports)),
             ("vendorsScanned", JsonArray(SCAN_VENDORS |> map { vendor: String => (JsonString(vendor) as JsonValue).getOrThrow() } |> collectArrayList)),
             ("elapsedMs", JsonInt((MonoTime.now() - started).toMilliseconds()))]))
     }
