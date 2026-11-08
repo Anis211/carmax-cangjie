@@ -14,9 +14,6 @@ import carmax_server.storage.*
 import carmax_server.util.*
 
 let CATALOG_ATTEMPT_TIMEOUT = Duration.second * 15
-let CATALOG_RETRY_DELAY = Duration.millisecond * 700
-const CATALOG_BACKOFF = 1.7
-const CATALOG_ATTEMPTS = 3
 let PAGE_TIMEOUT = Duration.second * 30
 let LINK_TIMEOUT = Duration.second * 75
 let PRODUCT_CARD_TIMEOUT = Duration.second * 45
@@ -55,7 +52,7 @@ public func rosskoCatalog(db: Db, vin: String, includeCategories!: Bool = true, 
     lookupInput.put("vin", JsonString(cleanVin))
     lookupInput.put("auth_session", JsonString(session))
     let vinResult = try {
-        withCatalogRetries { =>
+        withVendorRetries(stopCatalogRetries) { =>
             callPython(scraper("rossko_vin.py"), deadline: deadlineIn(CATALOG_ATTEMPT_TIMEOUT), stdin: lookupInput,
                 redact: [session])
         }
@@ -305,29 +302,13 @@ public func articleCandidates(raw: String): Array<String> {
     found.toArray()
 }
 
-func withCatalogRetries(body: () -> JsonObject): JsonObject {
-    var delay = CATALOG_RETRY_DELAY
-    var failure = VendorError("catalog_failed", true)
-    for (attempt in 1..=CATALOG_ATTEMPTS) {
-        try {
-            return body()
-        } catch (e: VendorError) {
-            failure = e
-            if (!e.retryable && e.code != "deadline_exceeded") {
-                throw e
-            }
-        }
-        if (attempt < CATALOG_ATTEMPTS) {
-            sleep(delay)
-            delay = Duration.millisecond * Int64(ceil(Float64(delay.toMilliseconds()) * CATALOG_BACKOFF))
-        }
-    }
-    throw failure
+func stopCatalogRetries(error: VendorError): Bool {
+    !error.retryable && error.code != "deadline_exceeded"
 }
 
 func optionalPage(script: String, input: JsonObject, session: String): JsonValue {
     try {
-        let page = withCatalogRetries { =>
+        let page = withVendorRetries(stopCatalogRetries) { =>
             callPython(scraper(script), deadline: deadlineIn(CATALOG_ATTEMPT_TIMEOUT), stdin: input, redact: [session])
         }
         match (page.get("data")) {
@@ -533,7 +514,7 @@ func firstWithId(products: ArrayList<JsonObject>): ?JsonObject {
     None
 }
 
-func sortPartsByName(parts: ArrayList<JsonObject>, requestedName: String): ArrayList<JsonObject> {
+func sortPartsByName(parts: ArrayList<JsonObject>, requestedName: String, dropUnrelated!: Bool = false): ArrayList<JsonObject> {
     let sorted = ArrayList<JsonObject>(parts)
     if (requestedName.trimAscii() == "") {
         return sorted
@@ -557,7 +538,7 @@ func sortPartsByName(parts: ArrayList<JsonObject>, requestedName: String): Array
     let ordered = scored.toArray()
     sort(ordered, by: { a: (Int64, JsonObject), b: (Int64, JsonObject) => b[0].compare(a[0]) }, stable: true)
     sorted.clear()
-    for ((_, part) in ordered) {
+    for ((score, part) in ordered where score > 0 || !dropUnrelated) {
         sorted.add(part)
     }
     sorted

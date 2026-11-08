@@ -3,6 +3,7 @@ package carmax_server.vendors
 import std.collection.*
 import std.env.*
 import std.fs.*
+import std.math.*
 import std.process.*
 import std.regex.*
 import std.sync.*
@@ -28,6 +29,9 @@ const SCRAPERS_DIR = "../scrapers"
 const STDIN_THEN_EOF = "head -c \"$0\" | exec \"$@\""
 let KILL_ESCALATION = Duration.second * 2
 public let DEFAULT_DEADLINE = Duration.second * 30
+const LADDER_ATTEMPTS = 3
+const LADDER_BACKOFF = 1.7
+let LADDER_FIRST_DELAY = Duration.millisecond * 700
 let SSD_PATTERN = Regex("\\$\\*[^$\\s]{16,}\\$")
 let TOKEN_PATTERN = Regex("\\b[A-Za-z0-9_-]{40,}\\b")
 
@@ -151,6 +155,26 @@ public func runPython(script: String, deadline!: MonoTime = deadlineIn(DEFAULT_D
     } catch (_: Exception) {
         throw VendorError("contract_violation", false)
     }
+}
+
+public func withVendorRetries<T>(stopWhen: (VendorError) -> Bool, body: () -> T): T {
+    var delay = LADDER_FIRST_DELAY
+    var failure = VendorError("retries_exhausted", true)
+    for (attempt in 1..=LADDER_ATTEMPTS) {
+        try {
+            return body()
+        } catch (e: VendorError) {
+            failure = e
+            if (stopWhen(e)) {
+                throw e
+            }
+        }
+        if (attempt < LADDER_ATTEMPTS) {
+            sleep(delay)
+            delay = Duration.millisecond * Int64(ceil(Float64(delay.toMilliseconds()) * LADDER_BACKOFF))
+        }
+    }
+    throw failure
 }
 
 public func callPython(script: String, deadline!: MonoTime = deadlineIn(DEFAULT_DEADLINE), timeout!: ?Duration = None,

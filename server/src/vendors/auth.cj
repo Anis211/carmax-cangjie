@@ -49,7 +49,7 @@ public func rosskoAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration = 
             return auth
         }
     }
-    let auth = runLogin(ROSSKO_LOGIN, budget) { stdout: String =>
+    let auth = runLogin(ROSSKO_LOGIN, budget, []) { stdout: String =>
         let parsed = objectOf(stdout)
         let direct = text(parsed, "auth")
         if (direct != "") { direct } else { text(objectOf(parsed.get("auth_data")?.toString() ?? ""), "auth") }
@@ -72,7 +72,7 @@ public func shatemAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration = 
             return ShatemAuth(text(fields, "antiforgery"), text(fields, "access"), text(fields, "refresh"))
         }
     }
-    let cookies = runLogin(SHATEM_LOGIN, budget) { stdout: String => cookieList(stdout) }
+    let cookies = runLogin(SHATEM_LOGIN, budget, shatemProxyEnv()) { stdout: String => cookieList(stdout) }
     let antiforgery = cookieNamed(cookies, SHATEM_ANTIFORGERY)
     let access = cookieNamed(cookies, "X-Access-Token")
     let refresh = cookieNamed(cookies, "X-Refresh-Token")
@@ -98,7 +98,7 @@ public func alatradeAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration 
             return AlatradeAuth(text(fields, "ci"), text(fields, "rem"))
         }
     }
-    let cookies = runLogin(ALATRADE_LOGIN, budget) { stdout: String => cookieList(stdout) }
+    let cookies = runLogin(ALATRADE_LOGIN, budget, []) { stdout: String => cookieList(stdout) }
     let ci = cookieNamed(cookies, "ci_sessions")
     let rem = cookieNamed(cookies, "REMMEID")
     if (cookieValue(ci) == "") {
@@ -122,7 +122,7 @@ public func autotradeAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration
             }
         }
     }
-    let jar = runLogin(AUTOTRADE_LOGIN, budget) { stdout: String =>
+    let jar = runLogin(AUTOTRADE_LOGIN, budget, []) { stdout: String =>
         let parsed = objectOf(stdout)
         if (let Some(failure) <- pythonFailure(parsed)) {
             throw failure
@@ -169,7 +169,7 @@ func mentions(haystack: String, markers: Array<String>): Bool {
     false
 }
 
-func runLogin<T>(login: Login, budget: Duration, parse: (String) -> T): T {
+func runLogin<T>(login: Login, budget: Duration, env: Array<(String, String)>, parse: (String) -> T): T {
     synchronized(pausedLock) {
         if (let Some((until, cause)) <- pausedLogins.get(login.vendor)) {
             if (until > MonoTime.now()) {
@@ -183,7 +183,8 @@ func runLogin<T>(login: Login, budget: Duration, parse: (String) -> T): T {
     var failure = VendorError("auth_failed", true)
     for (attempt in 1..=login.attempts) {
         try {
-            let result = parse(runPython(scraper(login.script), deadline: deadline, timeout: login.attemptTimeout))
+            let result = parse(runPython(scraper(login.script), deadline: deadline, timeout: login.attemptTimeout,
+                env: env))
             synchronized(pausedLock) {
                 pausedLogins.remove(login.vendor)
             }
