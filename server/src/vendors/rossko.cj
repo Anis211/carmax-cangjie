@@ -323,11 +323,11 @@ func optionalPage(script: String, input: JsonObject, session: String): JsonValue
 }
 
 func scraperWithRetries(script: String, args: Array<String>, attempts: Int64, deadline: MonoTime,
-    env: Array<(String, String)>): JsonObject {
+    env: Array<(String, String)>, attemptTimeout!: Duration = SCRAPER_ATTEMPT_TIMEOUT): JsonObject {
     let secrets = env |> map { pair: (String, String) => pair[1] } |> collectArray
     for (attempt in 1..=attempts) {
         try {
-            return callPython(scraper(script), deadline: deadline, timeout: SCRAPER_ATTEMPT_TIMEOUT, args: args,
+            return callPython(scraper(script), deadline: deadline, timeout: attemptTimeout, args: args,
                 env: env, redact: secrets)
         } catch (e: VendorError) {
             if (!e.retryable || attempt == attempts) {
