@@ -12,7 +12,7 @@ const OFFER_ATTEMPTS = 2
 const OFFERS_LIMIT = 5000
 
 public struct Offer {
-    Offer(public let brand: String, public let partNumber: String, public let price: ?Float64, public let name: String) {}
+    public Offer(public let brand: String, public let partNumber: String, public let price: ?Float64, public let name: String) {}
 }
 
 public func carretaOffers(oemCode: String, deadline!: MonoTime = deadlineIn(CARRETA_TIMEOUT)): Array<Offer> {

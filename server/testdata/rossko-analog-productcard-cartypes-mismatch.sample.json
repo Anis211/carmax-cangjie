@@ -1,0 +1,76 @@
+{
+  "_meta": {
+    "source": "productcard.rossko.ru/api/Product/Card/NSII0020693864 + Product/CarTypes/NSII0020693864 (live capture, sanitized: no Authorization-Session/cookies present in this endpoint response shape)",
+    "capturedFor": "Phase 10 Plan 10-06 (AVC-06) -- Tier-3 analog-specific OEM/CarTypes fixture",
+    "guid": "NSII0020693864",
+    "catalogId": "KIA202404",
+    "originalOemCode": "94750-37000",
+    "capturedAt": "2026-07-25",
+    "note": "carTypes trimmed to the KIA make entry only, with its real RIO carModels entry plus up to 2 other real carModels entries for context; characteristics/mainPart content unmodified No hash of the unsanitized raw capture is retained (W0.2): it is derived from a private source document."
+  },
+  "card": {
+    "mainPart": {
+      "crossType": "Replacement",
+      "brandName": "Meat&Doria",
+      "partNumber": "72078",
+      "guid": "NSII0020693864",
+      "marketGroupName": "Датчик давления масла",
+      "images": [
+        "https://imgs.rossko.ru/54/92/NSII0020693864/1.JPG"
+      ],
+      "characteristics": [
+        {
+          "name": "OEM",
+          "value": "GM 10179510\nHyundai/Kia 94750-37000\nHyundai/Kia 94750-37100\nHyundai/Kia 9475031000\nHyundai/Kia 9475035010\nHyundai/Kia 9475035020\nHyundai/Kia 9475035030\nMitsubishi 1258A003\nMitsubishi 1258A005\nMitsubishi MD138994\nMitsubishi MD355645\nStandard 50811"
+        },
+        {
+          "name": "Ширина зева гаечного ключа",
+          "value": "24"
+        },
+        {
+          "name": "Давление открытия (21) [бар]",
+          "value": "0,4"
+        },
+        {
+          "name": "Цвет",
+          "value": "красный"
+        },
+        {
+          "name": "Размер резьбы",
+          "value": "1/8 GAS"
+        }
+      ]
+    }
+  },
+  "carTypes": [
+    {
+      "name": "KIA",
+      "carModels": [
+        {
+          "name": "RIO",
+          "beginDate": "2000-09-01T00:00:00Z",
+          "endDate": "2005-02-01T00:00:00Z",
+          "engines": [
+            "1.3",
+            "1.5 16V"
+          ]
+        },
+        {
+          "name": "CARNIVAL II",
+          "beginDate": "2001-10-01T00:00:00Z",
+          "engines": [
+            "2.5 V6"
+          ]
+        },
+        {
+          "name": "SHUMA",
+          "beginDate": "1997-10-01T00:00:00Z",
+          "endDate": "2001-03-01T00:00:00Z",
+          "engines": [
+            "1.5 i 16V"
+          ]
+        }
+      ]
+    }
+  ]
+}

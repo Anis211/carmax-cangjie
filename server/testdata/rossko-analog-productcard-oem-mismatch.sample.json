@@ -1,0 +1,75 @@
+{
+  "_meta": {
+    "source": "productcard.rossko.ru/api/Product/Card/NSIN0000628943 + Product/CarTypes/NSIN0000628943 (live capture, sanitized: no Authorization-Session/cookies present in this endpoint response shape)",
+    "capturedFor": "Phase 10 Plan 10-06 (AVC-06) -- Tier-3 analog-specific OEM/CarTypes fixture",
+    "guid": "NSIN0000628943",
+    "catalogId": "KIA202404",
+    "originalOemCode": "94750-37000",
+    "capturedAt": "2026-07-25",
+    "note": "carTypes trimmed to the KIA make entry only, with its real RIO carModels entry plus up to 2 other real carModels entries for context; characteristics/mainPart content unmodified No hash of the unsanitized raw capture is retained (W0.2): it is derived from a private source document."
+  },
+  "card": {
+    "mainPart": {
+      "crossType": "Replacement",
+      "brandName": "Bosch",
+      "partNumber": "0 986 345 008",
+      "guid": "NSIN0000628943",
+      "marketGroupName": "Датчик давления масла",
+      "images": [
+        "https://imgs.rossko.ru/94/C8/NSIN0000628943/1.jpg"
+      ],
+      "characteristics": [
+        {
+          "name": "Длина упаковки [мм]",
+          "value": "60"
+        },
+        {
+          "name": "Ширина упаковки [мм]",
+          "value": "35"
+        },
+        {
+          "name": "Высота упаковки [мм]",
+          "value": "35"
+        },
+        {
+          "name": "OEM",
+          "value": "Acura 37240-P13-014\nBedford 25240-KA050\nChery/Exeed MD138993\nChrysler MD021566\nDaewoo 37830A82010-000\nDaihatsu 8353087201000\nFiat/Alfa/Lancia 83530-10020\nFord 04132108\nGM 91 112 377\nHino 835301080\nHolden 9827202092\nHonda 3782073002\nHyundai/Kia 9475035030\nIsuzu 1252567\nPontiac 94021127\nProton MD138993\nStandard OPS2030\nToyota 83530-12040\nVAG J8353014030\nVauxhall 94841821"
+        }
+      ]
+    }
+  },
+  "carTypes": [
+    {
+      "name": "KIA",
+      "carModels": [
+        {
+          "name": "RIO",
+          "beginDate": "2000-09-01T00:00:00Z",
+          "endDate": "2005-02-01T00:00:00Z",
+          "engines": [
+            "1.3",
+            "1.4 16V",
+            "1.5 16V",
+            "1.6 16V",
+            "1.6 CVVT"
+          ]
+        },
+        {
+          "name": "CARENS",
+          "beginDate": "2004-08-01T00:00:00Z",
+          "engines": [
+            "2.0 CVVT"
+          ]
+        },
+        {
+          "name": "CARNIVAL I",
+          "beginDate": "1999-08-01T00:00:00Z",
+          "endDate": "2001-10-01T00:00:00Z",
+          "engines": [
+            "2.9 TD"
+          ]
+        }
+      ]
+    }
+  ]
+}

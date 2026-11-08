@@ -18,6 +18,11 @@ const MAX_IMAGE_COORDINATE = 20_000.0
 const CATALOG_REQUESTS_PER_WINDOW = 30
 const MAX_CONCURRENT_CATALOG_JOBS = 4
 const CAPACITY_RETRY_SECONDS = 5
+const MAX_VIN_ATTRIBUTES = 64
+const MAX_ATTRIBUTE_VALUE = 512
+const MAX_ATTRIBUTE_NAME = 256
+const MAX_DROPPED_IN_RESPONSE = 200
+let VERIFY_TIMEOUT = Duration.minute
 let CATALOG_WINDOW = Duration.minute
 
 class CatalogGuard {
@@ -53,6 +58,46 @@ public class Search {
     public func register(router: Router): Unit {
         router.post("/api/search/warehouse-availability", warehouseAvailability)
         router.post("/api/search/resolveCatalogPart", resolveCatalogPart)
+        router.post("/api/search/verifyAnalogCompatibility", verifyAnalogCompatibility)
+    }
+
+    func verifyAnalogCompatibility(request: Request): Response {
+        let session = auth.requireAdmin(request)
+        let body = request.json()
+        if (body.containsKey("oemCode") || body.containsKey("nsiPartId")) {
+            throw ApiError(400, "caller_target_rejected")
+        }
+        let (context, selector) = catalogSelectionRequest(body) ?? throw ApiError(400, "invalid_request")
+        let vinCar = validVinCar(body.get("vinCar")) ?? throw ApiError(400, "invalid_request")
+        let principal = session.user.phone ?? session.user.id.toString()
+        if (let Some((refusal, retryAfter)) <- catalogGuard.acquire(principal)) {
+            return fail(429, refusal, data: jsonOf([("retryable", JsonBool(true)), ("retry_after_seconds", JsonInt(retryAfter))]))
+        }
+        let deadline = deadlineIn(VERIFY_TIMEOUT)
+        try {
+            let (_, target) = fetchRosskoCatalogSelection(context, selector, rosskoAuth(db), deadline: deadline)
+            let bundle = rosskoProductCard(db, target.nsiPartId, deadline: deadline)
+            let crosses = match (bundle.get("crosses")) {
+                case Some(found: JsonObject) => found
+                case _ => JsonObject()
+            }
+            let result = runVerification(db, target.oemCode, flattenAnalogCandidates(crosses), mapVinCarToClientCar(vinCar),
+                deadline)
+            let shown = result.dropped.toArray()[..min(result.dropped.size, MAX_DROPPED_IN_RESPONSE)]
+            ok(jsonOf([("target", jsonOf([("oemCode", JsonString(target.oemCode)), ("nsiPartId", JsonString(target.nsiPartId))])),
+                ("verified", JsonArray(result.kept |> map { candidate: AnalogCandidate => (candidate.toJson() as JsonValue).getOrThrow() } |> collectArrayList)),
+                ("dropped", JsonArray(shown |> map { candidate: AnalogCandidate => (candidate.toJson() as JsonValue).getOrThrow() } |> collectArrayList)),
+                ("droppedTotal", JsonInt(result.dropped.size)),
+                ("droppedTruncated", JsonBool(result.dropped.size > MAX_DROPPED_IN_RESPONSE))]))
+        } catch (e: SelectionError) {
+            fail(e.status, e.code)
+        } catch (e: VendorError) {
+            println("[VerifyAnalogCompatibility] failed error_class=${e.code}")
+            fail(502, "Compatibility verification failed", data: jsonOf([("error_class", JsonString(e.code)),
+                ("retryable", JsonBool(e.retryable))]))
+        } finally {
+            catalogGuard.release()
+        }
     }
 
     func resolveCatalogPart(request: Request): Response {
@@ -176,5 +221,42 @@ func coordinate(value: ?JsonValue): ?Float64 {
         None
     } else {
         number
+    }
+}
+
+func validVinCar(value: ?JsonValue): ?JsonObject {
+    let car = match (value) {
+        case Some(found: JsonObject) => found
+        case _ => return None
+    }
+    let brand = boundedTrim(car.get("brand"), MAX_IDENTIFIER_LENGTH) ?? return None
+    let name = boundedTrim(car.get("name"), MAX_IDENTIFIER_LENGTH) ?? return None
+    let clean = JsonObject()
+    clean.put("brand", JsonString(brand))
+    clean.put("name", JsonString(name))
+    match (car.get("attributes")) {
+        case None => ()
+        case Some(list: JsonArray) where list.size() <= MAX_VIN_ATTRIBUTES =>
+            let attributes = ArrayList<JsonValue>()
+            for (item in list.getItems()) {
+                let attribute = (item as JsonObject) ?? return None
+                if (!fitsText(attribute.get("key"), MAX_IDENTIFIER_LENGTH, required: true) ||
+                    !fitsText(attribute.get("value"), MAX_ATTRIBUTE_VALUE, required: false) ||
+                    !fitsText(attribute.get("name"), MAX_ATTRIBUTE_NAME, required: false)) {
+                    return None
+                }
+                attributes.add(attribute)
+            }
+            clean.put("attributes", JsonArray(attributes))
+        case _ => return None
+    }
+    clean
+}
+
+func fitsText(value: ?JsonValue, limit: Int64, required!: Bool): Bool {
+    match (value) {
+        case None => !required
+        case Some(found: JsonString) => found.getValue().toRuneArray().size <= limit
+        case _ => false
     }
 }

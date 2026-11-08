@@ -1,0 +1,90 @@
+{
+  "_meta": {
+    "source": "productcard.rossko.ru/api/Product/Card/NSII0016040074 + Product/CarTypes/NSII0016040074 (live capture, sanitized: no Authorization-Session/cookies present in this endpoint response shape)",
+    "capturedFor": "Phase 10 Plan 10-06 (AVC-06) -- Tier-3 analog-specific OEM/CarTypes fixture",
+    "guid": "NSII0016040074",
+    "catalogId": "KIA202404",
+    "originalOemCode": "94750-37000",
+    "capturedAt": "2026-07-25",
+    "note": "carTypes trimmed to the KIA make entry only, with its real RIO carModels entry plus up to 2 other real carModels entries for context; characteristics/mainPart content unmodified No hash of the unsanitized raw capture is retained (W0.2): it is derived from a private source document."
+  },
+  "card": {
+    "mainPart": {
+      "crossType": "Replacement",
+      "brandName": "Meat&Doria",
+      "partNumber": "72053",
+      "guid": "NSII0016040074",
+      "marketGroupName": "Датчик давления масла",
+      "images": [
+        "https://imgs.rossko.ru/84/A5/NSII0016040074/1.jpg"
+      ],
+      "characteristics": [
+        {
+          "name": "OEM",
+          "value": "GM 10106210\nHyundai/Kia 94750-37000\nHyundai/Kia 94750-37100"
+        },
+        {
+          "name": "Размер резьбы",
+          "value": "1/8x28h'' BSP"
+        },
+        {
+          "name": "Давление переключения [бар]",
+          "value": "0.3"
+        },
+        {
+          "name": "Количество полюсов",
+          "value": "1"
+        },
+        {
+          "name": "Цвет корпуса",
+          "value": "черный"
+        }
+      ]
+    }
+  },
+  "carTypes": [
+    {
+      "name": "KIA",
+      "carModels": [
+        {
+          "name": "RIO",
+          "beginDate": "2005-03-01T00:00:00Z",
+          "engines": [
+            "1.4 CVVT ",
+            "1.5 CRDi",
+            "1.5 CRDi ",
+            "1.6 ",
+            "1.6 CVVT"
+          ]
+        },
+        {
+          "name": "BONGO c бортовой платформой/ходовая часть",
+          "beginDate": "2003-10-01T00:00:00Z",
+          "engines": [
+            "2.4 TDCi",
+            "2.5 CRDi",
+            "2.9 TDiC",
+            "2.9 TDiC 4WD"
+          ]
+        },
+        {
+          "name": "CARENS",
+          "beginDate": "2002-07-01T00:00:00Z",
+          "engines": [
+            "1.6 CRDi 110 ",
+            "1.6 CRDi 128",
+            "1.6 CVVT",
+            "1.6 GDi ",
+            "1.7 CRDi ",
+            "2.0 CRDi",
+            "2.0 CRDi 115",
+            "2.0 CRDi 135",
+            "2.0 CRDi 140",
+            "2.0 CVVT",
+            "2.0 GDi "
+          ]
+        }
+      ]
+    }
+  ]
+}

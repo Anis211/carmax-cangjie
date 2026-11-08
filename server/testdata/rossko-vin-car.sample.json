@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "source": "oem-catalog.rossko.ru/api/Search?query=<vin> -> response_text.car -- rebuilt under a strict field allowlist (W0.2). Only the exact fields mapVinCarToClientCar reads are retained: brand, name, and the model_year/date attributes. The VIN, the per-vehicle numeric id, ssd, build/options/market/plant/colour metadata, and the raw-capture hash are all removed.",
+    "capturedFor": "Phase 10 Plan 10-08 (AVC-06) -- VIN/CarTypes paired contract",
+    "guidUsedForCarTypes": "NSIN0013737839",
+    "catalogId": "KIA202404",
+    "capturedAt": "2026-07-25T11:08:47.587Z",
+    "allowlist": {
+      "car": [
+        "brand",
+        "name",
+        "attributes"
+      ],
+      "attributeKeys": [
+        "model_year",
+        "date"
+      ]
+    }
+  },
+  "data": {
+    "brand": "KIA",
+    "name": "Rio",
+    "attributes": [
+      {
+        "key": "date",
+        "value": "12.10.2007",
+        "name": "Дата выпуска"
+      },
+      {
+        "key": "model_year",
+        "value": "2008",
+        "name": "Модельный год"
+      }
+    ]
+  }
+}
