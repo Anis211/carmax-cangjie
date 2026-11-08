@@ -133,6 +133,14 @@ public class Auth {
         (session(request) ?? throw ApiError(401, UNAUTHENTICATED)).user
     }
 
+    public func requireAdmin(request: Request): Session {
+        let current = session(request) ?? throw ApiError(401, "Authentication required")
+        if (!current.admin) {
+            throw ApiError(403, "Admin key required")
+        }
+        current
+    }
+
     public func isAdminPhone(phone: ?String): Bool {
         match (phone) {
             case Some(value) => value != "" && adminPhones.contains(value)

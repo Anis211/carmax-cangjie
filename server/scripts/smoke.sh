@@ -171,6 +171,8 @@ sleep 1
 post -H "$AUTH" -d '{"items":[{"part_id":2,"quantity":1}]}' "$BASE/api/account/part-orders" > /dev/null
 sleep 1
 check "admin stream sees a new order" '"type":"order.created"' "$(cat "$STREAM")"
+expect "catalog part lookup is admin-only" 'Admin key required' -X POST -H "$AUTH" -d '{}' "$BASE/api/search/resolveCatalogPart"
+expect "catalog part lookup validates its request" 'invalid_request' -X POST -H "$ADMIN" -d '{"ssd":"x","unitId":"1"}' "$BASE/api/search/resolveCatalogPart"
 expect "calendar top-up is admin-only" 'Admin key required' -X POST -H "$AUTH" "$BASE/api/add"
 expect "calendar top-up" '"success":true' -X POST -H "$ADMIN" "$BASE/api/add"
 

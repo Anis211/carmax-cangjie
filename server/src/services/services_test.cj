@@ -129,5 +129,40 @@ class ServicesTest {
         }
         @Expect(refused, true)
     }
-}
 
+    @TestCase
+    func validatesCatalogSelectionRequests(): Unit {
+        let valid = "{\"ssd\": \" $*abc$ \", \"vehicleId\": \"12\", \"catalogId\": \"KIA202404\", \"groupId\": \"g.1\", \"unitId\": \"2006259759\""
+        @Expect(catalogSelectionRequest(JsonValue.fromStr(valid + ", \"codeOnImage\": \" 12 \"}").asObject()).isSome(), true)
+        let (context, _) = catalogSelectionRequest(JsonValue.fromStr(valid + ", \"position\": {\"x\": 10, \"y\": 2.5}}").asObject()).getOrThrow()
+        @Expect(context.ssd, "$*abc$")
+        for (broken in [valid + "}", valid + ", \"codeOnImage\": \"1\", \"position\": {\"x\": 1, \"y\": 1}}",
+            valid + ", \"position\": {\"x\": 1}}", valid + ", \"position\": {\"x\": 1, \"y\": 1, \"z\": 1}}",
+            valid + ", \"position\": {\"x\": 30000, \"y\": 1}}", valid + ", \"codeOnImage\": \"1\", \"parentGroupId\": null}",
+            valid.replace("\"g.1\"", "\"g 1\"") + ", \"codeOnImage\": \"1\"}",
+            valid.replace("\" $*abc$ \"", "\"a b\"") + ", \"codeOnImage\": \"1\"}",
+            valid.replace("\"12\"", "12") + ", \"codeOnImage\": \"1\"}"]) {
+            @Expect(catalogSelectionRequest(JsonValue.fromStr(broken).asObject()).isNone(), true)
+        }
+    }
+
+    @TestCase
+    func limitsCatalogJobsPerAdminAndAcrossTheServer(): Unit {
+        let guard = CatalogGuard()
+        for (_ in 0..4) {
+            @Expect(guard.acquire("+77011000001").isNone(), true)
+        }
+        @Expect(guard.acquire("+77011000001")?[0], Some("capacity_exhausted"))
+        for (_ in 0..5) {
+            guard.release()
+        }
+        for (_ in 0..25) {
+            guard.acquire("+77011000001")
+            guard.release()
+        }
+        let refusal = guard.acquire("+77011000001").getOrThrow()
+        @Expect(refusal[0], "rate_limited")
+        @Expect(refusal[1] >= 1 && refusal[1] <= 60, true)
+        @Expect(guard.acquire("+77011000002").isNone(), true)
+    }
+}

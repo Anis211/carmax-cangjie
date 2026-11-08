@@ -1,0 +1,450 @@
+{
+  "_meta": {
+    "source": "oem-catalog.rossko.ru/api/unit/info -- rebuilt under a strict field allowlist (W0.2). Only unit.{id,imageUrl} and parts[].{name,oemCode,nsiPartId,codeOnImage,unitId,imagePositions} are retained; VIN, vehicleId, and every per-part ssd blob were removed.",
+    "capturedFor": "Phase 10 Plan 10-01 (AVC-00/AVC-01/AVC-02) -- D-01/D-02 selector fixture",
+    "catalogId": "KIA202404",
+    "allowlist": {
+      "unit": [
+        "id",
+        "imageUrl"
+      ],
+      "part": [
+        "name",
+        "oemCode",
+        "nsiPartId",
+        "codeOnImage",
+        "unitId",
+        "imagePositions"
+      ],
+      "imagePosition": [
+        "x1",
+        "x2",
+        "y1",
+        "y2",
+        "type",
+        "code"
+      ]
+    }
+  },
+  "unit": {
+    "id": "2006259759",
+    "imageUrl": "https://img.laximo.ru/KIA202404/%size%/cat/1/K/KEURPTC05/20213B11.gif?s=7227&k=c44c6ad59733cc8b1afac6922d6fa128"
+  },
+  "parts": [
+    {
+      "name": "БОЛТ",
+      "oemCode": "1140308256K",
+      "nsiPartId": "NSIN0020218150",
+      "codeOnImage": "1140EB",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 22,
+          "x2": 77,
+          "y1": 484,
+          "y2": 499,
+          "type": 0,
+          "code": "1140EB"
+        }
+      ]
+    },
+    {
+      "name": "БОЛТ",
+      "oemCode": "1140308186K",
+      "nsiPartId": "NSIN0020218142",
+      "codeOnImage": "1140FE",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 111,
+          "x2": 165,
+          "y1": 155,
+          "y2": 169,
+          "type": 0,
+          "code": "1140FE"
+        }
+      ]
+    },
+    {
+      "name": "БОЛТ",
+      "oemCode": "1140306146K",
+      "nsiPartId": "NSII0007140682",
+      "codeOnImage": "1140FY",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 174,
+          "x2": 228,
+          "y1": 34,
+          "y2": 49,
+          "type": 0,
+          "code": "1140FY"
+        }
+      ]
+    },
+    {
+      "name": "БОЛТ",
+      "oemCode": "1140306353",
+      "nsiPartId": "NSIN0020218113",
+      "codeOnImage": "1140FZ",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 177,
+          "x2": 230,
+          "y1": 807,
+          "y2": 822,
+          "type": 0,
+          "code": "1140FZ"
+        }
+      ]
+    },
+    {
+      "name": "БОЛТ С БУРТИКОМ",
+      "oemCode": "1140308323",
+      "nsiPartId": "NSIN0020218161",
+      "codeOnImage": "1140GA",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 175,
+          "x2": 232,
+          "y1": 765,
+          "y2": 780,
+          "type": 0,
+          "code": "1140GA"
+        }
+      ]
+    },
+    {
+      "name": "ВТУЛКА",
+      "oemCode": "1433108090",
+      "nsiPartId": "NSIN0002451816",
+      "codeOnImage": "1433CA",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 101,
+          "x2": 158,
+          "y1": 247,
+          "y2": 262,
+          "type": 0,
+          "code": "1433CA"
+        },
+        {
+          "x1": 93,
+          "x2": 151,
+          "y1": 228,
+          "y2": 243,
+          "type": 0,
+          "code": "1433CA"
+        },
+        {
+          "x1": 91,
+          "x2": 148,
+          "y1": 206,
+          "y2": 221,
+          "type": 0,
+          "code": "1433CA"
+        }
+      ]
+    },
+    {
+      "name": "БОЛТ КРЕПЛЕНИЯ БАШМАКА ЦЕПИ",
+      "oemCode": "213152A001",
+      "nsiPartId": "NSII0012837298",
+      "codeOnImage": "21315B",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 175,
+          "x2": 231,
+          "y1": 786,
+          "y2": 801,
+          "type": 0,
+          "code": "21315B"
+        }
+      ]
+    },
+    {
+      "name": "ПРОКЛАДКА НИЖ. КРЫШКИ ГРМ",
+      "oemCode": "213412A001",
+      "nsiPartId": "NSII0008168550",
+      "codeOnImage": "21341A",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 411,
+          "x2": 467,
+          "y1": 216,
+          "y2": 231,
+          "type": 0,
+          "code": "21341A"
+        }
+      ]
+    },
+    {
+      "name": "ПРОКЛАДКА-КОРПУС ЦЕПИ ГРМ,ВЕРХН.",
+      "oemCode": "213312A010",
+      "nsiPartId": "NSII0007102701",
+      "codeOnImage": "21341E",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 409,
+          "x2": 465,
+          "y1": 174,
+          "y2": 189,
+          "type": 0,
+          "code": "21341E"
+        }
+      ]
+    },
+    {
+      "name": "БОЛТ-ФЛАНЕЦ",
+      "oemCode": "213182A000",
+      "nsiPartId": "NSIN0020218370",
+      "codeOnImage": "21411",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 180,
+          "x2": 223,
+          "y1": 744,
+          "y2": 759,
+          "type": 0,
+          "code": "21411"
+        }
+      ]
+    },
+    {
+      "name": "ДЕРЖАТЕЛЬ-ДВИГАТЕЛЬ,ПЕРЕДН. ЧАСТЬ",
+      "oemCode": "223412A001",
+      "nsiPartId": "NSIN0020227176",
+      "codeOnImage": "22341C",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 154,
+          "x2": 210,
+          "y1": 72,
+          "y2": 87,
+          "type": 0,
+          "code": "22341C"
+        }
+      ]
+    },
+    {
+      "name": "ФИЛЬТР В СБОРЕ-МАСЛ.",
+      "oemCode": "263102A002",
+      "nsiPartId": "NSIN0019728240",
+      "codeOnImage": "26310F",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 15,
+          "x2": 70,
+          "y1": 436,
+          "y2": 451,
+          "type": 0,
+          "code": "26310F"
+        }
+      ]
+    },
+    {
+      "name": "O-RING WATER PIPE",
+      "oemCode": "263122A000",
+      "nsiPartId": "NSII0006971469",
+      "codeOnImage": "26312W",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 221,
+          "x2": 281,
+          "y1": 432,
+          "y2": 446,
+          "type": 0,
+          "code": "26312W"
+        }
+      ]
+    },
+    {
+      "name": "КОЛЬЦО ПРЯМОУГОЛЬН. СЕЧЕНИЯ",
+      "oemCode": "263172A000",
+      "nsiPartId": "NSIN0020240814",
+      "codeOnImage": "26317A",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 280,
+          "x2": 337,
+          "y1": 461,
+          "y2": 476,
+          "type": 0,
+          "code": "26317A"
+        }
+      ]
+    },
+    {
+      "name": "КОЛЬЦО ПРЯМОУГОЛЬН. СЕЧЕНИЯ",
+      "oemCode": "263182A000",
+      "nsiPartId": "NSIN0020240815",
+      "codeOnImage": "26318A",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 256,
+          "x2": 312,
+          "y1": 565,
+          "y2": 580,
+          "type": 0,
+          "code": "26318A"
+        }
+      ]
+    },
+    {
+      "name": "КОЛЬЦО ПРЯМОУГОЛЬН. СЕЧЕНИЯ",
+      "oemCode": "263192A000",
+      "nsiPartId": "NSII0013971207",
+      "codeOnImage": "26319A",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 328,
+          "x2": 384,
+          "y1": 525,
+          "y2": 540,
+          "type": 0,
+          "code": "26319A"
+        }
+      ]
+    },
+    {
+      "name": "КОМПЛ. ОБСЛУЖ. МАСЛ. ФИЛЬТРА",
+      "oemCode": "263202A001",
+      "nsiPartId": "NSIN0013734692",
+      "codeOnImage": "26320A",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 479,
+          "x2": 535,
+          "y1": 801,
+          "y2": 816,
+          "type": 0,
+          "code": "26320A"
+        },
+        {
+          "x1": 427,
+          "x2": 484,
+          "y1": 662,
+          "y2": 677,
+          "type": 0,
+          "code": "26320A"
+        }
+      ]
+    },
+    {
+      "name": "КРОНШТЕЙН МАСЛЯНОГО ФИЛЬТРА",
+      "oemCode": "263112A001",
+      "nsiPartId": "NSIN0020233999",
+      "codeOnImage": "26331B",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 281,
+          "x2": 336,
+          "y1": 365,
+          "y2": 380,
+          "type": 0,
+          "code": "26331B"
+        }
+      ]
+    },
+    {
+      "name": "КРЫШКА-МАСЛЯНЫЙ ФИЛЬТР",
+      "oemCode": "263502A000",
+      "nsiPartId": "NSIN0020228430",
+      "codeOnImage": "26351D",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 160,
+          "x2": 217,
+          "y1": 309,
+          "y2": 324,
+          "type": 0,
+          "code": "26351D"
+        }
+      ]
+    },
+    {
+      "name": "ОХЛАДИТЕЛЬ МАСЛА",
+      "oemCode": "264102A150",
+      "nsiPartId": "NSII0005010052",
+      "codeOnImage": "26410B",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 453,
+          "x2": 509,
+          "y1": 92,
+          "y2": 107,
+          "type": 0,
+          "code": "26410B"
+        }
+      ]
+    },
+    {
+      "name": "КРОНШТЕЙ ПРОВОДКИ",
+      "oemCode": "919312F250",
+      "nsiPartId": "NSII0014023494",
+      "codeOnImage": "91931",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 232,
+          "x2": 276,
+          "y1": 38,
+          "y2": 52,
+          "type": 0,
+          "code": "91931"
+        }
+      ]
+    },
+    {
+      "name": "КРОНШТЕЙ ПРОВОДКИ",
+      "oemCode": "9193117300",
+      "nsiPartId": "NSIN0020227746",
+      "codeOnImage": "91931B",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 496,
+          "x2": 552,
+          "y1": 127,
+          "y2": 141,
+          "type": 0,
+          "code": "91931B"
+        }
+      ]
+    },
+    {
+      "name": "ДАТЧИК ДАВЛЕНИЯ МАСЛА",
+      "oemCode": "9475037000",
+      "nsiPartId": "NSIN0013737839",
+      "codeOnImage": "94750",
+      "unitId": "2006259759",
+      "imagePositions": [
+        {
+          "x1": 15,
+          "x2": 61,
+          "y1": 305,
+          "y2": 320,
+          "type": 0,
+          "code": "94750"
+        }
+      ]
+    }
+  ]
+}

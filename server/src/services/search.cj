@@ -1,21 +1,84 @@
 package carmax_server.services
 
 import std.collection.*
+import std.sync.*
 import std.time.*
 import stdx.encoding.json.*
 import carmax_server.http.*
 import carmax_server.parts.*
 import carmax_server.storage.*
 import carmax_server.util.*
+import carmax_server.vendors.*
 
 const MAX_PART_NAME = 200
 const VIN_LENGTH = 17
+const MAX_SSD_LENGTH = 8192
+const MAX_IDENTIFIER_LENGTH = 128
+const MAX_IMAGE_COORDINATE = 20_000.0
+const CATALOG_REQUESTS_PER_WINDOW = 30
+const MAX_CONCURRENT_CATALOG_JOBS = 4
+const CAPACITY_RETRY_SECONDS = 5
+let CATALOG_WINDOW = Duration.minute
+
+class CatalogGuard {
+    let lock = Mutex()
+    let windows = HashMap<String, (MonoTime, Int64)>()
+    var jobs = 0
+
+    func acquire(principal: String): ?(String, Int64) {
+        synchronized(lock) {
+            let now = MonoTime.now()
+            windows.removeIf { _: String, window: (MonoTime, Int64) => now - window[0] >= CATALOG_WINDOW }
+            let (started, count) = windows.get(principal) ?? (now, 0)
+            if (count >= CATALOG_REQUESTS_PER_WINDOW) {
+                return ("rate_limited", max(1, ((CATALOG_WINDOW - (now - started)).toMilliseconds() + 999) / 1000))
+            }
+            windows[principal] = (started, count + 1)
+            if (jobs >= MAX_CONCURRENT_CATALOG_JOBS) {
+                return ("capacity_exhausted", CAPACITY_RETRY_SECONDS)
+            }
+            jobs++
+            None
+        }
+    }
+
+    func release(): Unit {
+        synchronized(lock) {
+            jobs = max(0, jobs - 1)
+        }
+    }
+}
 
 public class Search {
+    let catalogGuard = CatalogGuard()
+
     public Search(let db: Db, let auth: Auth) {}
 
     public func register(router: Router): Unit {
         router.post("/api/search/warehouse-availability", warehouseAvailability)
+        router.post("/api/search/resolveCatalogPart", resolveCatalogPart)
+    }
+
+    func resolveCatalogPart(request: Request): Response {
+        let session = auth.requireAdmin(request)
+        let (context, selector) = catalogSelectionRequest(request.json()) ?? throw ApiError(400, "invalid_request")
+        let principal = session.user.phone ?? session.user.id.toString()
+        if (let Some((refusal, retryAfter)) <- catalogGuard.acquire(principal)) {
+            return fail(429, refusal, data: jsonOf([("retryable", JsonBool(true)), ("retry_after_seconds", JsonInt(retryAfter))]))
+        }
+        try {
+            let (imageUrl, target) = fetchRosskoCatalogSelection(context, selector, rosskoAuth(db))
+            ok(jsonOf([("imageUrl", JsonString(imageUrl)), ("target", jsonOf([("oemCode", JsonString(target.oemCode)),
+                ("nsiPartId", JsonString(target.nsiPartId))]))]))
+        } catch (e: SelectionError) {
+            fail(e.status, e.code)
+        } catch (e: VendorError) {
+            println("[ResolveCatalogPart] failed error_class=${e.code}")
+            fail(502, "Catalog selection failed", data: jsonOf([("error_class", JsonString(e.code)),
+                ("retryable", JsonBool(e.retryable))]))
+        } finally {
+            catalogGuard.release()
+        }
     }
 
     func warehouseAvailability(request: Request): Response {
@@ -46,5 +109,76 @@ public class Search {
             ("reports", JsonArray([report.toJson()])), ("summary", summarizeScan([report])),
             ("vendorsScanned", JsonArray(SCAN_VENDORS |> map { vendor: String => (JsonString(vendor) as JsonValue).getOrThrow() } |> collectArrayList)),
             ("elapsedMs", JsonInt((MonoTime.now() - started).toMilliseconds()))]))
+    }
+}
+
+func catalogSelectionRequest(body: JsonObject): ?(CatalogContext, PartSelector) {
+    let ssd = opaqueToken(body.get("ssd")) ?? return None
+    let unitSsd = optionalField(body, "unitSsd", opaqueToken) ?? return None
+    let vehicleId = identifier(body.get("vehicleId")) ?? return None
+    let catalogId = identifier(body.get("catalogId")) ?? return None
+    let groupId = identifier(body.get("groupId")) ?? return None
+    let parentGroupId = optionalField(body, "parentGroupId", identifier) ?? return None
+    let unitId = identifier(body.get("unitId")) ?? return None
+    let code = optionalField(body, "codeOnImage", { value: ?JsonValue => boundedTrim(value, MAX_IDENTIFIER_LENGTH) }) ?? return None
+    let position = match (body.get("position")) {
+        case None => Some(None<PartSelector>)
+        case Some(found: JsonObject) where found.getFields().size == 2 =>
+            match ((coordinate(found.get("x")), coordinate(found.get("y")))) {
+                case (Some(x), Some(y)) => Some(Some(Position(x, y)))
+                case _ => None<?PartSelector>
+            }
+        case _ => None<?PartSelector>
+    }
+    let selector = match ((code, position ?? return None)) {
+        case (Some(text), None) => CodeOnImage(text)
+        case (None, Some(point)) => point
+        case _ => return None
+    }
+    (CatalogContext(ssd, unitSsd ?? "", vehicleId, catalogId, groupId, parentGroupId ?? "", unitId), selector)
+}
+
+func optionalField(body: JsonObject, key: String, parse: (?JsonValue) -> ?String): ??String {
+    match (body.get(key)) {
+        case None => Some(None<String>)
+        case found => parse(found).map { value: String => Some(value) }
+    }
+}
+
+func boundedTrim(value: ?JsonValue, limit: Int64): ?String {
+    match (value) {
+        case Some(found: JsonString) =>
+            let trimmed = found.getValue().trimAscii()
+            if (trimmed.size >= 1 && trimmed.toRuneArray().size <= limit) { trimmed } else { None }
+        case _ => None
+    }
+}
+
+func opaqueToken(value: ?JsonValue): ?String {
+    boundedTrim(value, MAX_SSD_LENGTH).flatMap { token: String =>
+        if (token.toArray() |> all { b: Byte => b >= 0x21 && b <= 0x7E }) { token } else { None }
+    }
+}
+
+func identifier(value: ?JsonValue): ?String {
+    boundedTrim(value, MAX_IDENTIFIER_LENGTH).flatMap { id: String =>
+        if (id.toRuneArray() |> all { r: Rune => r.isAsciiLetter() || r.isAsciiNumber() || r == r'.' || r == r'_' || r == r'-' }) {
+            id
+        } else {
+            None
+        }
+    }
+}
+
+func coordinate(value: ?JsonValue): ?Float64 {
+    let number = match (value) {
+        case Some(found: JsonInt) => Float64(found.getValue())
+        case Some(found: JsonFloat) => found.getValue()
+        case _ => return None
+    }
+    if (number.isNaN() || number.isInf() || number < -MAX_IMAGE_COORDINATE || number > MAX_IMAGE_COORDINATE) {
+        None
+    } else {
+        number
     }
 }

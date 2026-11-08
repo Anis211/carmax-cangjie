@@ -38,10 +38,7 @@ public class Platform {
 
     public func register(router: Router): Unit {
         router.post("/api/add", { request =>
-            let session = auth.session(request) ?? throw ApiError(401, "Authentication required")
-            if (!session.admin) {
-                throw ApiError(403, "Admin key required")
-            }
+            auth.requireAdmin(request)
             topUpCalendar(db, CALENDAR_MANUAL_DAYS)
             ok()
         })
