@@ -1,11 +1,14 @@
 package carmax_server.util
 
+import std.collection.*
 import std.math.*
 
 const CYRILLIC_LOOKALIKES = "АAаAВBвBЕEеEКKкKМMмMНHнHОOоOРPрPСCсCТTтTУYуYХXхX"
 const NO_BREAK_SPACE = "\u{A0}"
 const TENGE = "₸"
 const THOUSAND = 1000
+const MIN_ARTICLE_LENGTH = 5
+const MAX_ARTICLE_LENGTH = 25
 
 func latinLookalike(c: Rune): ?Rune {
     let pairs = CYRILLIC_LOOKALIKES.toRuneArray()
@@ -59,4 +62,14 @@ public func ruPlural(count: Int64, one: String, few: String, many: String): Stri
     } else {
         many
     }
+}
+
+public func looksLikeArticle(input: String): Bool {
+    let normalized = normalizeArticle(input)
+    let words = input.trimAscii().split(" ", removeEmpty: true)
+    let interiorWord = words.size > 2 && (words[1..words.size - 1] |> any { word: String =>
+        word.toRuneArray() |> all { r: Rune => r.isAsciiLetter() || (r >= r'а' && r <= r'я') || (r >= r'А' && r <= r'Я') }
+    })
+    normalized.size >= MIN_ARTICLE_LENGTH && normalized.size <= MAX_ARTICLE_LENGTH && (normalized.toRuneArray() |> any { r: Rune => r.isAsciiNumber() }) &&
+        !interiorWord
 }

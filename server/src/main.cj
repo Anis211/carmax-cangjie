@@ -43,6 +43,7 @@ func routes(db: Db, auth: Auth, events: Events): Router {
     Account(db, auth, events).register(router)
     Images(db).register(router)
     Platform(db, auth).register(router)
+    Search(db, auth).register(router)
     router.get("/api/catalog", { _ => catalogTree(db) })
     router.get("/api/health", { _ =>
         let data = JsonObject()

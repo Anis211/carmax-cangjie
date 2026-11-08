@@ -155,6 +155,11 @@ expect "database health" '"status":"ok"' "$BASE/api/health/db"
 check "account stream opens" 'retry: 15000' "$(curl -s -N -m 2 -H "$AUTH" "$BASE/api/account/events/stream")"
 expect "account stream needs a token" 'You need to sign in' "$BASE/api/account/events/stream"
 
+expect "stock check needs a session" 'You need to sign in' -X POST -d '{"article":"04465-02220"}' "$BASE/api/search/warehouse-availability"
+expect "stock check needs an article or a name" 'Provide an article/oem' -X POST -H "$AUTH" -d '{}' "$BASE/api/search/warehouse-availability"
+expect "stock check rejects a non-article" 'not a part-number shape' -X POST -H "$AUTH" -d '{"article":"brake pads"}' "$BASE/api/search/warehouse-availability"
+expect "stock check by name waits for Gemini" 'OEM resolution is unavailable' -X POST -H "$AUTH" -d '{"partName":"тормозные колодки"}' "$BASE/api/search/warehouse-availability"
+
 expect "admin key is admin-only" 'Forbidden' -X POST -H "$AUTH" -d '{"key":"x"}' "$BASE/api/auth/admin-key"
 ADMIN="Authorization: Bearer $(login $ADMIN_PHONE)"
 expect "admin key rejects a wrong key" 'Invalid admin key' -X POST -H "$ADMIN" -d '{"key":"wrong"}' "$BASE/api/auth/admin-key"
