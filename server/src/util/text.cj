@@ -33,6 +33,10 @@ extend String {
 }
 
 
+public func normalizeArticle(raw: String): String {
+    raw.normalizeArticle()
+}
+
 func groupThousands(whole: Int64): String {
     if (whole < THOUSAND) {
         return whole.toString()
