@@ -144,8 +144,8 @@ public func autotradeAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration
 
 public func isPermanentVendorError(error: VendorError): Bool {
     let haystack = failureText(error)
-    if (mentions(haystack, BLOCK_MARKERS) ||
-        mentions(haystack, TLS_TEARDOWN_MARKERS)) {
+    if ((BLOCK_MARKERS |> any { marker: String => haystack.contains(marker) }) ||
+        (TLS_TEARDOWN_MARKERS |> any { marker: String => haystack.contains(marker) })) {
         return true
     }
     let status = match (error.payload) {
@@ -155,18 +155,11 @@ public func isPermanentVendorError(error: VendorError): Bool {
         }
         case _ => 0
     }
-    status == FORBIDDEN_STATUS && mentions(haystack, FORBIDDEN_MARKERS)
+    status == FORBIDDEN_STATUS && (FORBIDDEN_MARKERS |> any { marker: String => haystack.contains(marker) })
 }
 
 func failureText(error: VendorError): String {
     "${error.code} | ${error.diagnostic} | ${error.payload.toString()}".toAsciiLower()
-}
-
-func mentions(haystack: String, markers: Array<String>): Bool {
-    for (marker in markers where haystack.contains(marker)) {
-        return true
-    }
-    false
 }
 
 func runLogin<T>(login: Login, budget: Duration, env: Array<(String, String)>, parse: (String) -> T): T {
@@ -216,7 +209,7 @@ func worthRetrying(login: Login, error: VendorError): Bool {
 }
 
 func pause(vendor: String, error: VendorError): Unit {
-    let blocked = isPermanentVendorError(error) || mentions(failureText(error), UNREACHABLE_MARKERS)
+    let blocked = isPermanentVendorError(error) || (UNREACHABLE_MARKERS |> any { marker: String => failureText(error).contains(marker) })
     let cooldown = if (blocked) { BLOCKED_COOLDOWN } else { TRANSIENT_COOLDOWN }
     synchronized(pausedLock) {
         pausedLogins[vendor] = (MonoTime.now() + cooldown, error)
