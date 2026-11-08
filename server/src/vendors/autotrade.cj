@@ -2,6 +2,7 @@ package carmax_server.vendors
 
 import std.collection.*
 import stdx.encoding.json.*
+import carmax_server.util.*
 
 let AUTOTRADE_ATTEMPT_TIMEOUT = Duration.second * 120
 const AUTOTRADE_AUTH_KEY = ":auth_key"
@@ -21,16 +22,16 @@ public func autotradeSearch(jar: JsonObject, query: String): JsonObject {
     let items = JsonObject()
     match (search.get("items")) {
         case Some(list: JsonArray) =>
-            for (item in objectsIn(list)) {
-                let article = text(item, "article")
-                let brand = text(item, "brand_name")
+            for (item in jsonObjects(list)) {
+                let article = jsonText(item, "article")
+                let brand = jsonText(item, "brand_name")
                 if (article != "" && brand != "") {
                     let brands = JsonObject()
                     brands.put(brand, JsonInt(1))
                     items.put(article, brands)
                 }
             }
-        case Some(found) where truthy(found) => ()
+        case Some(found) where jsonTruthy(found) => ()
         case _ =>
             let empty = JsonObject()
             empty.put("error", JsonString("No items found in search step"))
@@ -50,7 +51,7 @@ public func autotradeSearch(jar: JsonObject, query: String): JsonObject {
 func autotradeCookies(jar: JsonObject): Array<String> {
     let cookies = ArrayList<String>()
     for ((key, fallback) in AUTOTRADE_COOKIE_DEFAULTS) {
-        let provided = text(jar, key)
+        let provided = jsonText(jar, key)
         cookies.add(if (provided != "") { provided } else { fallback })
     }
     cookies.toArray()
@@ -68,7 +69,7 @@ func autotradeScript(script: String, args: Array<String>, secrets: Array<String>
         }
         if (let Some(failed: JsonBool) <- parsed.get("ok")) {
             if (!failed.getValue()) {
-                let stage = text(parsed, "stage")
+                let stage = jsonText(parsed, "stage")
                 throw VendorError("autotrade_${if (stage == "") { "request" } else { stage }}_failed", true,
                     payload: parsed)
             }

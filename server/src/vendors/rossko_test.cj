@@ -5,6 +5,7 @@ import std.env.*
 import std.unittest.*
 import std.unittest.testmacro.*
 import stdx.encoding.json.*
+import carmax_server.util.*
 import carmax_server.storage.*
 
 const ROSSKO_SESSION = "K-session-for-tests"
@@ -63,12 +64,12 @@ class RosskoTest {
         @Expect(result.get("groups")?.asArray().size(), Some(1))
         @Expect(result.get("vinLookup").isSome(), true)
         let lookup = JsonValue.fromStr(python.stdinOf("rossko_vin")).asObject()
-        @Expect(text(lookup, "vin"), CAMRY_VIN)
-        @Expect(text(lookup, "auth_session"), ROSSKO_SESSION)
+        @Expect(jsonText(lookup, "vin"), CAMRY_VIN)
+        @Expect(jsonText(lookup, "auth_session"), ROSSKO_SESSION)
         @Expect(lookup.get("v")?.toString(), Some("1"))
         let groupsInput = JsonValue.fromStr(python.stdinOf("rossko_groups")).asObject()
-        @Expect(text(groupsInput, "vehicle_id"), "123")
-        @Expect(text(groupsInput, "catalog_aggregator"), "agg")
+        @Expect(jsonText(groupsInput, "vehicle_id"), "123")
+        @Expect(jsonText(groupsInput, "catalog_aggregator"), "agg")
     }
 
     @TestCase
@@ -145,7 +146,7 @@ class RosskoTest {
         let names = ["Фильтр воздушный", "Фильтр масляный двигателя", "Масляный фильтр", "Колодки тормозные задние",
             "Фильтр масляный", "фильтр масл."]
         let parts = ArrayList<JsonObject>(names |> map { name: String => namedObject([("name", name)]) } |> collectArray)
-        let ranked = sortPartsByName(parts, "фильтр масляный") |> map { part: JsonObject => text(part, "name") } |> collectArray
+        let ranked = sortPartsByName(parts, "фильтр масляный") |> map { part: JsonObject => jsonText(part, "name") } |> collectArray
         @Expect(ranked, ["Фильтр масляный", "Фильтр масляный двигателя", "фильтр масл.", "Масляный фильтр",
             "Фильтр воздушный", "Колодки тормозные задние"])
         let target = normalizeName("фильтр масляный")

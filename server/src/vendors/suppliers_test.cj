@@ -4,6 +4,7 @@ import std.env.*
 import std.unittest.*
 import std.unittest.testmacro.*
 import stdx.encoding.json.*
+import carmax_server.util.*
 
 const SHATEM_SELECTION = "{\"selected_part\": {\"partId\": 7, \"article\": \"A1\", \"tradeMark\": \"TRW\"}, \"selection_reason\": \"exact\"}"
 const SHATEM_PRICES = "{\"original_prices\": [{\"prices\": [{\"price\": 100, \"currencyCode\": \"KZT\", \"city\": \" Алматы \", \"deliveryInfo\": {\"deliveryDateTimes\": [{\"deliveryDate\": \"2026-11-10\"}]}}]}], \"analogs_prices\": [{\"partInfo\": {\"description\": \"Колодки\", \"article\": \"B2\", \"tradeMarkName\": \"ATE\", \"id\": \"g9\"}, \"prices\": [{\"price\": 90}]}]}"
@@ -43,13 +44,13 @@ class SuppliersTest {
         python.answer("shatem_analogs", stdout: SHATEM_PRICES)
         let result = shatemSearch(shatem, "A1")
         let analog = offer(result, "analogs")
-        @Expect(text(analog, "name"), "Колодки")
-        @Expect(text(analog, "guid"), "g9")
+        @Expect(jsonText(analog, "name"), "Колодки")
+        @Expect(jsonText(analog, "guid"), "g9")
         @Expect(analog.get("deliveryDate")?.toString(), Some("null"))
         let original = offer(result, "original_offers")
-        @Expect(text(original, "city"), "Алматы")
-        @Expect(text(original, "article"), "A1")
-        @Expect(text(original, "deliveryDate"), "2026-11-10")
+        @Expect(jsonText(original, "city"), "Алматы")
+        @Expect(jsonText(original, "article"), "A1")
+        @Expect(jsonText(original, "deliveryDate"), "2026-11-10")
         @Expect(original.get("isOriginal")?.toString(), Some("true"))
         @Expect(python.calls(), ["shatem_part_selector A1", "shatem_analogs 7"])
     }

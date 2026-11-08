@@ -4,6 +4,7 @@ import std.collection.*
 import std.env.*
 import std.regex.*
 import stdx.encoding.json.*
+import carmax_server.util.*
 
 let SHATEM_ATTEMPT_TIMEOUT = Duration.second * 120
 let AUTH_FAILURE = Regex("(?:HTTP|required)\\s*(?:401|403)|auth", [IgnoreCase])
@@ -21,7 +22,7 @@ public func shatemSearch(auth: ShatemAuth, partNumber: String, agreement!: Strin
     let tokens = [auth.antiforgery, auth.accessToken, auth.refreshToken]
     let selection = shatemScript("shatem_part_selector.py",
         [partNumber, if (carData == "") { "{}" } else { carData }].concat(tokens), tokens)
-    let selectionError = text(selection, "error")
+    let selectionError = jsonText(selection, "error")
     if (selectionError != "") {
         if (AUTH_FAILURE.find(selectionError).isSome()) {
             throw VendorError("auth_expired", true, payload: selection)
@@ -29,7 +30,7 @@ public func shatemSearch(auth: ShatemAuth, partNumber: String, agreement!: Strin
         throw VendorError("selection_failed", false, payload: selection)
     }
     let selected = match (selection.get("selected_part")) {
-        case Some(part: JsonObject) where truthy(part.get("partId")) => part
+        case Some(part: JsonObject) where jsonTruthy(part.get("partId")) => part
         case _ =>
             let details = JsonObject()
             details.put("query", JsonString(partNumber))
@@ -37,20 +38,20 @@ public func shatemSearch(auth: ShatemAuth, partNumber: String, agreement!: Strin
             throw VendorError("no_suitable_part", false, payload: details)
     }
     let analogs = shatemScript("shatem_analogs.py",
-        [scalarText(selected.get("partId")), agreement].concat(tokens).concat(
-            [scalarText(selected.get("article")), scalarText(selected.get("tradeMark"))]), tokens)
-    if (text(analogs, "error") != "") {
+        [jsonScalar(selected.get("partId")), agreement].concat(tokens).concat(
+            [jsonScalar(selected.get("article")), jsonScalar(selected.get("tradeMark"))]), tokens)
+    if (jsonText(analogs, "error") != "") {
         throw VendorError("analogs_failed", false, payload: analogs)
     }
     for (key in ["original_prices", "analogs_prices"]) {
         if (let Some(prices: JsonObject) <- analogs.get(key)) {
-            if (AUTH_REQUIRED.find(text(prices, "error")).isSome()) {
+            if (AUTH_REQUIRED.find(jsonText(prices, "error")).isSome()) {
                 throw VendorError("auth_expired", true, payload: prices)
             }
         }
     }
-    let analogRows = objectsIn(analogs.get("analogs_prices"))
-    let originalRows = objectsIn(analogs.get("original_prices"))
+    let analogRows = jsonObjects(analogs.get("analogs_prices"))
+    let originalRows = jsonObjects(analogs.get("original_prices"))
     let result = JsonObject()
     result.put("searched_number", JsonString(partNumber))
     result.put("selected_part", selected)
@@ -86,9 +87,9 @@ func flattenShatemRows(rows: ArrayList<JsonObject>, selected: JsonObject, isOrig
             case Some(found: JsonObject) => found
             case _ => selected
         }
-        for (price in objectsIn(row.get("prices"))) {
+        for (price in jsonObjects(row.get("prices"))) {
             let firstDelivery = match ((price.get("deliveryInfo") ?? JsonNull())) {
-                case delivery: JsonObject => objectsIn(delivery.get("deliveryDateTimes")).iterator().next()
+                case delivery: JsonObject => jsonObjects(delivery.get("deliveryDateTimes")).iterator().next()
                 case _ => None<JsonObject>
             }
             let offer = JsonObject()
@@ -98,7 +99,7 @@ func flattenShatemRows(rows: ArrayList<JsonObject>, selected: JsonObject, isOrig
             copyPresent(info, "id", offer, "guid")
             copyPresent(price, "price", offer, "price")
             copyPresent(price, "currencyCode", offer, "currency")
-            offer.put("city", JsonString(text(price, "city").trimAscii()))
+            offer.put("city", JsonString(jsonText(price, "city").trimAscii()))
             copyPresent(price, "availability", offer, "availability")
             copyPresent(price, "inventory", offer, "inventory")
             copyPresent(price, "location", offer, "location")
@@ -113,7 +114,7 @@ func flattenShatemRows(rows: ArrayList<JsonObject>, selected: JsonObject, isOrig
 }
 
 func firstTruthy(source: JsonObject, keys: Array<String>, fallback!: JsonValue = JsonString("")): JsonValue {
-    for (key in keys where truthy(source.get(key))) {
+    for (key in keys where jsonTruthy(source.get(key))) {
         return source.get(key).getOrThrow()
     }
     fallback

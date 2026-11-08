@@ -57,15 +57,15 @@ public func rosskoCatalog(db: Db, vin: String, includeCategories!: Bool = true, 
                 redact: [session])
         }
     } catch (e: VendorError) {
-        if (text((e.payload as JsonObject) ?? JsonObject(), "reason") == "vin_not_found") {
+        if (jsonText((e.payload as JsonObject) ?? JsonObject(), "reason") == "vin_not_found") {
             throw VendorError("vin_not_found", false, payload: e.payload)
         }
         throw e
     }
     let response = match (vinResult.get("data")) {
         case Some(data) => data
-        case None where text(vinResult, "response_text") != "" =>
-            try { JsonValue.fromStr(text(vinResult, "response_text")) } catch (_: Exception) {
+        case None where jsonText(vinResult, "response_text") != "" =>
+            try { JsonValue.fromStr(jsonText(vinResult, "response_text")) } catch (_: Exception) {
                 throw VendorError("vin_invalid_response_text", false)
             }
         case None => throw VendorError("vin_missing_response_data", false)
@@ -78,9 +78,9 @@ public func rosskoCatalog(db: Db, vin: String, includeCategories!: Bool = true, 
         case _ => throw VendorError("vin_not_found", false)
     }
     let vehicleId = vehicleIdOf(car, response.asObject())
-    let ssd = text(car, "ssd")
-    let catalog = scalarText(car.get("catalog"))
-    let aggregator = scalarText(car.get("catalogAggregator"))
+    let ssd = jsonText(car, "ssd")
+    let catalog = jsonScalar(car.get("catalog"))
+    let aggregator = jsonScalar(car.get("catalogAggregator"))
     let ready = ssd != "" && catalog != "" && vehicleId != ""
     let pageInput = { extra: Array<(String, String)> =>
         let input = JsonObject()
@@ -103,7 +103,7 @@ public func rosskoCatalog(db: Db, vin: String, includeCategories!: Bool = true, 
     } else {
         JsonNull()
     }
-    let lookup = copyOf(vinResult)
+    let lookup = jsonCopy(vinResult)
     if (let Some(raw: JsonString) <- vinResult.get("response_text")) {
         try { lookup.put("response_text", JsonValue.fromStr(raw.getValue())) } catch (_: Exception) {}
     }
@@ -149,7 +149,9 @@ public func rosskoUnit(db: Db, ssd: String, catalogId: String, unitId: String): 
         redact: [session, ssd.trimAscii()]), meta, requireText: false)
 }
 
-public func rosskoLink(db: Db, partNumber: String, partName!: String = "", candidates!: Array<String> = []): JsonObject {
+public func rosskoLink(db: Db, partNumber: String, partName!: String = "", candidates!: Array<String> = [],
+    session!: String = ""): JsonObject {
+    let supplied = session
     let provided = if (candidates.isEmpty()) { articleCandidates(partNumber) } else { candidates }
     let candidateList = ArrayList<String>()
     for (candidate in provided[..min(provided.size, MAX_CANDIDATES)]) {
@@ -164,7 +166,7 @@ public func rosskoLink(db: Db, partNumber: String, partName!: String = "", candi
     let joined = String.join(candidateList.toArray(), delimiter: "|")
     let deadline = deadlineIn(LINK_TIMEOUT)
     let keysPresent = (getVariable("ROSSKO_KEY1") ?? "") != "" && (getVariable("ROSSKO_KEY2") ?? "") != ""
-    var session = if (keysPresent) { "" } else { rosskoAuth(db) }
+    var activeSession = if (keysPresent || supplied != "") { supplied } else { rosskoAuth(db) }
     var payload: ?JsonObject = None
     if (keysPresent) {
         try {
@@ -180,25 +182,25 @@ public func rosskoLink(db: Db, partNumber: String, partName!: String = "", candi
         }
     }
     let fromScraper = payload.isNone()
-    if (fromScraper && session == "") {
-        session = rosskoAuth(db)
+    if (fromScraper && activeSession == "") {
+        activeSession = rosskoAuth(db)
     }
     let found = payload ?? scraperWithRetries("rossko_link.py", [joined], if (keysPresent) { 1 } else { 2 }, deadline,
-        [("ROSSKO_AUTH_SESSION", session)])
+        [("ROSSKO_AUTH_SESSION", activeSession)])
     let wanted = HashSet<String>()
     for (candidate in candidateList where normalizeArticle(candidate) != "") {
         wanted.add(normalizeArticle(candidate))
     }
     let matched = ArrayList<JsonObject>()
     let others = ArrayList<JsonObject>()
-    for (product in objectsIn(found.get("products"))) {
-        let article = normalizeArticle(scalarText(product.get("article") ?? product.get("ARTICLE")))
+    for (product in jsonObjects(found.get("products"))) {
+        let article = normalizeArticle(jsonScalar(product.get("article") ?? product.get("ARTICLE")))
         if (article != "" && wanted.contains(article)) { matched.add(product) } else { others.add(product) }
     }
     let ranked = ArrayList<JsonObject>()
     ranked.add(all: sortPartsByName(matched, partName))
     ranked.add(all: sortPartsByName(others, partName))
-    var analogs = objectsIn(found.get("analogs"))
+    var analogs = jsonObjects(found.get("analogs"))
     let seed = match (firstWithId(matched)) {
         case Some(product) => Some(product)
         case None => firstWithId(ranked)
@@ -206,8 +208,8 @@ public func rosskoLink(db: Db, partNumber: String, partName!: String = "", candi
     if (fromScraper) {
         if (let Some(product) <- seed) {
             analogs = try {
-                objectsIn(scraperWithRetries("rossko_analogs.py", [scalarText(product.get("id"))], 1, deadline,
-                    [("ROSSKO_AUTH_SESSION", session)]).get("analogs"))
+                jsonObjects(scraperWithRetries("rossko_analogs.py", [jsonScalar(product.get("id"))], 1, deadline,
+                    [("ROSSKO_AUTH_SESSION", activeSession)]).get("analogs"))
             } catch (e: VendorError) {
                 println("[Rossko] analogs error_class=${e.code}")
                 ArrayList<JsonObject>()
@@ -269,7 +271,7 @@ public func recognizeVin(db: Db, vin: String, deadline!: MonoTime = deadlineIn(V
     let envelope = try {
         parseContract(stdout)
     } catch (e: VendorError) {
-        let reason = text((e.payload as JsonObject) ?? JsonObject(), "reason")
+        let reason = jsonText((e.payload as JsonObject) ?? JsonObject(), "reason")
         throw VendorError(if (reason == "vin_not_found") {
             "unknown_vin"
         } else if (e.code == "contract_violation") {
@@ -313,7 +315,7 @@ func optionalPage(script: String, input: JsonObject, session: String): JsonValue
         }
         match (page.get("data")) {
             case Some(data) => data
-            case None where text(page, "response_text") != "" => JsonValue.fromStr(text(page, "response_text"))
+            case None where jsonText(page, "response_text") != "" => JsonValue.fromStr(jsonText(page, "response_text"))
             case None => JsonNull()
         }
     } catch (e: Exception) {
@@ -351,18 +353,18 @@ func productCardOnce(db: Db, guid: String, deadline: MonoTime): JsonObject {
 }
 
 func vehicleIdOf(car: JsonObject, response: JsonObject): String {
-    let direct = scalarText(car.get("id"))
+    let direct = jsonScalar(car.get("id"))
     if (direct != "") {
         return direct
     }
-    let redirect = text(response, "redirectUrl")
+    let redirect = jsonText(response, "redirectUrl")
     if (let Some(found) <- REDIRECT_ID.find(redirect, group: true)) {
         let id = found.matchString(1)
         if (id != "" && id != "null" && id != "0") {
             return id
         }
     }
-    let html = text(response, "response_text")
+    let html = jsonText(response, "response_text")
     if (html != "") {
         let found = match (VEHICLE_ID_IN_HTML.find(html, group: true)) {
             case Some(first) => Some(first)
@@ -376,9 +378,9 @@ func vehicleIdOf(car: JsonObject, response: JsonObject): String {
 }
 
 func withParsedResponse(result: JsonObject, meta: JsonObject, requireText!: Bool): JsonObject {
-    let out = copyOf(result)
+    let out = jsonCopy(result)
     meta.put("timestamp", JsonString(DateTime.now().toString()))
-    let raw = text(result, "response_text")
+    let raw = jsonText(result, "response_text")
     if (raw != "" || requireText) {
         try {
             out.put("parsed", JsonValue.fromStr(raw))
@@ -419,7 +421,7 @@ func carFromEnvelope(envelope: JsonObject): JsonObject {
     let api = (response as JsonObject) ?? throw VendorError("malformed_response", false)
     match (api.get("car")) {
         case Some(car: JsonObject) => car
-        case _ where truthy(api.get("id")) && truthy(api.get("name")) && truthy(api.get("brand")) => api
+        case _ where jsonTruthy(api.get("id")) && jsonTruthy(api.get("name")) && jsonTruthy(api.get("brand")) => api
         case _ => throw VendorError("unknown_vin", false)
     }
 }
@@ -430,7 +432,7 @@ func yearOf(car: JsonObject): ?Int64 {
             var value: ?JsonValue = None
             for (attribute in list.getItems()) {
                 if (let Some(entry) <- (attribute as JsonObject)) {
-                    if (text(entry, "key") == "date") {
+                    if (jsonText(entry, "key") == "date") {
                         value = entry.get("value")
                         break
                     }
@@ -464,45 +466,9 @@ func boundedVendorText(value: ?JsonValue, maxLength: Int64): ?String {
     }
 }
 
-func truthy(value: ?JsonValue): Bool {
-    match (value) {
-        case Some(found: JsonString) => found.getValue() != ""
-        case Some(found: JsonInt) => found.getValue() != 0
-        case Some(found: JsonFloat) => found.getValue() != 0.0
-        case Some(found: JsonBool) => found.getValue()
-        case Some(_: JsonNull) | None => false
-        case Some(_) => true
-    }
-}
 
-func scalarText(value: ?JsonValue): String {
-    match (value) {
-        case Some(found: JsonString) => found.getValue().trimAscii()
-        case Some(found: JsonInt) => found.getValue().toString()
-        case Some(found: JsonFloat) => found.toString()
-        case _ => ""
-    }
-}
 
-func copyOf(source: JsonObject): JsonObject {
-    let out = JsonObject()
-    for ((key, value) in source.getFields()) {
-        out.put(key, value)
-    }
-    out
-}
 
-func objectsIn(value: ?JsonValue): ArrayList<JsonObject> {
-    let found = ArrayList<JsonObject>()
-    if (let Some(list: JsonArray) <- value) {
-        for (item in list.getItems()) {
-            if (let Some(entry) <- (item as JsonObject)) {
-                found.add(entry)
-            }
-        }
-    }
-    found
-}
 
 func firstWithId(products: ArrayList<JsonObject>): ?JsonObject {
     for (product in products) {
@@ -526,9 +492,9 @@ func sortPartsByName(parts: ArrayList<JsonObject>, requestedName: String, dropUn
     let targetCompact = asciiAlphanumeric(target)
     let scored = ArrayList<(Int64, JsonObject)>()
     for (part in parts) {
-        let name = scalarText(part.get("NAME") ?? part.get("name"))
+        let name = jsonScalar(part.get("NAME") ?? part.get("name"))
         var score = nameScore(normalizeName(name), target, targetTokens, targetKeyTokens, targetGrams)
-        let article = asciiAlphanumeric(normalizeName(scalarText(part.get("article") ?? part.get("ARTICLE"))))
+        let article = asciiAlphanumeric(normalizeName(jsonScalar(part.get("article") ?? part.get("ARTICLE"))))
         if (name == "" && article != "" && targetCompact != "" &&
             (targetCompact.contains(article) || article.contains(targetCompact))) {
             score += 10

@@ -2,6 +2,7 @@ package carmax_server.vendors
 
 import std.collection.*
 import stdx.encoding.json.*
+import carmax_server.util.*
 
 let ALATRADE_ATTEMPT_TIMEOUT = Duration.second * 180
 
@@ -13,7 +14,7 @@ public func alatradeSearch(auth: AlatradeAuth, partNumber: String, partName!: St
     let result = JsonObject()
     match (products) {
         case list: JsonArray where partName != "" =>
-            let filtered = sortPartsByName(objectsIn(list), partName, dropUnrelated: true)
+            let filtered = sortPartsByName(jsonObjects(list), partName, dropUnrelated: true)
             result.put("analogs", JsonArray(filtered |> map { part: JsonObject => (part as JsonValue).getOrThrow() } |> collectArrayList))
             result.put("returned", JsonInt(filtered.size))
         case list: JsonArray =>

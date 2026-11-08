@@ -3,6 +3,7 @@ package carmax_server.vendors
 import std.collection.*
 import std.time.*
 import stdx.encoding.json.*
+import carmax_server.util.*
 
 let CARRETA_ATTEMPT_TIMEOUT = Duration.second * 20
 let CARRETA_TIMEOUT = Duration.second * 45

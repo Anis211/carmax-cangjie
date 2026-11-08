@@ -4,6 +4,7 @@ import std.collection.*
 import std.sync.*
 import std.time.*
 import stdx.encoding.json.*
+import carmax_server.util.*
 import carmax_server.storage.*
 
 public let AUTH_REFRESH_BUDGET = Duration.minute
@@ -51,8 +52,8 @@ public func rosskoAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration = 
     }
     let auth = runLogin(ROSSKO_LOGIN, budget, []) { stdout: String =>
         let parsed = objectOf(stdout)
-        let direct = text(parsed, "auth")
-        if (direct != "") { direct } else { text(objectOf(parsed.get("auth_data")?.toString() ?? ""), "auth") }
+        let direct = jsonText(parsed, "auth")
+        if (direct != "") { direct } else { jsonText(objectOf(parsed.get("auth_data")?.toString() ?? ""), "auth") }
     }
     if (auth == "") {
         throw VendorError("rossko_auth_missing", true)
@@ -69,7 +70,7 @@ public func shatemAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration = 
                 "from (select * from shatem_auth order by id limit 1) a where antiforgery_value <> '' and x_access_token_value <> '' and x_refresh_token_value <> '' " +
                 "and antiforgery_expires ${STILL_VALID} and x_access_token_expires ${STILL_VALID} and x_refresh_token_expires ${STILL_VALID}")) {
             let fields = objectOf(cached)
-            return ShatemAuth(text(fields, "antiforgery"), text(fields, "access"), text(fields, "refresh"))
+            return ShatemAuth(jsonText(fields, "antiforgery"), jsonText(fields, "access"), jsonText(fields, "refresh"))
         }
     }
     let cookies = runLogin(SHATEM_LOGIN, budget, shatemProxyEnv()) { stdout: String => cookieList(stdout) }
@@ -95,7 +96,7 @@ public func alatradeAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration 
             "select json_build_object('ci', ci_session_value, 'rem', rem_id_value)::text " +
                 "from (select * from alatrade order by id limit 1) a where ci_session_value <> '' and ci_session_expires ${STILL_VALID}")) {
             let fields = objectOf(cached)
-            return AlatradeAuth(text(fields, "ci"), text(fields, "rem"))
+            return AlatradeAuth(jsonText(fields, "ci"), jsonText(fields, "rem"))
         }
     }
     let cookies = runLogin(ALATRADE_LOGIN, budget, []) { stdout: String => cookieList(stdout) }
@@ -261,12 +262,6 @@ func objectOf(text: String): JsonObject {
     }
 }
 
-func text(object: JsonObject, key: String): String {
-    match (object.get(key)) {
-        case Some(value: JsonString) => value.getValue()
-        case _ => ""
-    }
-}
 
 func cookieList(stdout: String): Array<JsonObject> {
     let parsed = try { JsonValue.fromStr(stdout) } catch (_: Exception) { throw VendorError("invalid_json_output", true) }
@@ -290,14 +285,14 @@ func cookieList(stdout: String): Array<JsonObject> {
 }
 
 func cookieNamed(cookies: Array<JsonObject>, name: String): JsonObject {
-    for (cookie in cookies where text(cookie, "name") == name) {
+    for (cookie in cookies where jsonText(cookie, "name") == name) {
         return cookie
     }
     JsonObject()
 }
 
 func cookieValue(cookie: JsonObject): String {
-    text(cookie, "value")
+    jsonText(cookie, "value")
 }
 
 func cookieExpiry(cookie: JsonObject): ?String {
