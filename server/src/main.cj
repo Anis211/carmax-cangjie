@@ -23,7 +23,9 @@ main(args: Array<String>): Unit {
     startCalendarTopUp(db)
     let auth = Auth(db, getVariable("ADMIN_PHONES") ?? "", getVariable("ADMIN_KEY"))
     let events = Events()
-    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, events), auth, events))
+    let account = Account(db, auth, events)
+    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, account), auth, events,
+        account))
         .build()
     println("carmax-server listening on 0.0.0.0:${PORT}")
     server.serve()
@@ -37,10 +39,10 @@ func prepare(db: Db): Unit {
     }
 }
 
-func routes(db: Db, auth: Auth, events: Events): Router {
+func routes(db: Db, auth: Auth, account: Account): Router {
     let router = Router()
     auth.register(router)
-    Account(db, auth, events).register(router)
+    account.register(router)
     Images(db).register(router)
     Platform(db, auth).register(router)
     Search(db, auth).register(router)
@@ -56,7 +58,7 @@ func routes(db: Db, auth: Auth, events: Events): Router {
 class Api <: HttpRequestDistributor {
     let handler: HttpRequestHandler
 
-    init(db: Db, router: Router, auth: Auth, events: Events) {
+    init(db: Db, router: Router, auth: Auth, events: Events, account: Account) {
         handler = FuncHandler({ ctx =>
             let request = ctx.request
             let path = request.url.path
@@ -66,6 +68,15 @@ class Api <: HttpRequestDistributor {
                 let stream = Request("GET", path, "", HashMap<String, String>(), request.url.rawQuery ?? "",
                     authorization, ip)
                 if (let Some(refused) <- events.stream(ctx, stream, auth, db)) {
+                    respond(ctx, refused)
+                }
+                return
+            }
+            if (request.method == "POST" && path == VIN_LOOKUP_PATH &&
+                (request.headers.getFirst("accept") ?? "").contains("text/event-stream")) {
+                let body = StringReader(request.body).readToEnd()
+                let lookup = Request("POST", path, body, HashMap<String, String>(), "", authorization, ip)
+                if (let Some(refused) <- account.streamVinLookup(ctx, lookup)) {
                     respond(ctx, refused)
                 }
                 return

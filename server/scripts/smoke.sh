@@ -97,8 +97,11 @@ expect "discount card" '"key":"start"' -H "$AUTH" "$BASE/api/account/discount-ca
 expect "discount card next tier" '"name":"Серебро"' -H "$AUTH" "$BASE/api/account/discount-card"
 expect "part order item" '"order_id":"DEMO-PO-1"' -H "$AUTH" "$BASE/api/account/part-orders/1/items/1"
 expect "part order item of another client" 'Part was not found' -H "$AUTH" "$BASE/api/account/part-orders/2/items/3"
-expect "vin lookup" '"make":"Lexus"' -X POST -H "$AUTH" -d '{"vin":"JTJBM7FX5K5099887"}' "$BASE/api/account/vin-lookup"
-expect "vin lookup rejects a bad VIN" 'invalid_vin' -X POST -H "$AUTH" -d '{"vin":"nope"}' "$BASE/api/account/vin-lookup"
+expect "vin lookup rejects a bad VIN" '"reason":"invalid_syntax"' -X POST -H "$AUTH" -d '{"vin":"nope"}' "$BASE/api/account/vin-lookup"
+VIN_STREAM=$(curl -s -N -m 10 -X POST -H "$AUTH" -H 'Accept: text/event-stream' -d '{"vin":"nope"}' "$BASE/api/account/vin-lookup")
+check "vin lookup streams its stages" 'event: stage' "$VIN_STREAM"
+check "vin lookup streams its result" '"reason":"invalid_syntax"' "$VIN_STREAM"
+expect "vin lookup needs a session" 'You need to sign in' -X POST -d '{"vin":"nope"}' "$BASE/api/account/vin-lookup"
 expect "conversations" 'Нужны тормозные колодки' -H "$AUTH" "$BASE/api/account/conversations"
 expect "events" '"type":"part_analog_selected"' -H "$AUTH" "$BASE/api/account/events?since=0"
 expect "events carry customer labels" '"label":"Асхат Тлеуов подключился к ремонту"' -H "$AUTH" "$BASE/api/account/events?since=0"

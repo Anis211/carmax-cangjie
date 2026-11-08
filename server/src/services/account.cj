@@ -4,12 +4,17 @@ import std.collection.*
 import std.convert.*
 import std.time.*
 import stdx.encoding.json.*
+import stdx.net.http.*
 import carmax_server.http.*
 import carmax_server.models.*
 import carmax_server.storage.*
 import carmax_server.util.*
+import carmax_server.vendors.*
 
 const FIRST_CAR_YEAR = 1886
+const VIN_LOOKUPS_PER_MINUTE = 8
+public const VIN_LOOKUP_PATH = "/api/account/vin-lookup"
+let vinLookups = FixedWindowLimiter(VIN_LOOKUPS_PER_MINUTE, Duration.minute)
 const MAX_MILEAGE = 10_000_000
 const MAX_LIFESPAN_PARTS = 8
 const MAX_MARK_IDS = 50
@@ -370,11 +375,54 @@ public class Account {
     }
 
     func vinLookup(request: Request): Response {
-        auth.requireUser(request)
-        let info = decodeVin(text(request.json(), "vin")) ?? throw ApiError(422, "invalid_vin")
-        let make = info.make ?? throw ApiError(422, "not_recognized")
-        ok(jsonOf([("car", jsonOf([("vin", JsonString(info.vin)), ("make", JsonString(make)), ("model", JsonNull()),
-            ("year", info.year.map { y => JsonInt(y) } ?? JsonNull())]))]))
+        let user = auth.requireUser(request)
+        if (let Some(refused) <- vinLookupRefusal(user)) {
+            return refused
+        }
+        let (recognized, body) = lookUpVin(text(request.json(), "vin")) { _: String => }
+        if (recognized) {
+            ok(body)
+        } else {
+            fail(422, jsonText(body, "reason"), data: body)
+        }
+    }
+
+    public func streamVinLookup(ctx: HttpContext, request: Request): ?Response {
+        let user = (auth.session(request) ?? return fail(401, UNAUTHENTICATED)).user
+        if (let Some(refused) <- vinLookupRefusal(user)) {
+            return refused
+        }
+        let vin = text(request.json(), "vin")
+        ctx.responseBuilder.status(200).header("Content-Type", "text/event-stream; charset=utf-8")
+            .header("Cache-Control", "private, no-store, no-transform").header("X-Accel-Buffering", "no")
+            .header("Transfer-Encoding", "chunked")
+        let writer = HttpResponseWriter(ctx)
+        let send = { event: String, data: JsonObject =>
+            try {
+                writer.write("event: ${event}\ndata: ${data.toString()}\n\n".toArray())
+            } catch (_: Exception) {}
+        }
+        send("stage", jsonOf([("stage", JsonString("validate"))]))
+        let (recognized, body) = lookUpVin(vin) { stage: String => send("stage", jsonOf([("stage", JsonString(stage))])) }
+        body.put("success", JsonBool(recognized))
+        send("result", body)
+        None
+    }
+
+    func vinLookupRefusal(user: User): ?Response {
+        let retryAfter = vinLookups.check("account:${user.id}") ?? return None
+        fail(429, "rate_limited", data: jsonOf([("reason", JsonString("rate_limited")),
+            ("retry_after_seconds", JsonInt(retryAfter))]))
+    }
+
+    func lookUpVin(vin: String, onStage: (String) -> Unit): (Bool, JsonObject) {
+        try {
+            let car = recognizeVin(db, vin, onStage: onStage)
+            (true, jsonOf([("car", jsonOf([("vin", JsonString(car.vin)), ("make", JsonString(car.make)),
+                ("model", JsonString(car.model)), ("year", car.year.map { y: Int64 => (JsonInt(y) as JsonValue).getOrThrow() } ?? JsonNull())]))]))
+        } catch (e: VendorError) {
+            (false, jsonOf([("reason", JsonString(e.code))]))
+        }
     }
 
     func conversations(request: Request): Response {

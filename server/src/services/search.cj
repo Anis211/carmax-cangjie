@@ -22,18 +22,14 @@ let CATALOG_WINDOW = Duration.minute
 
 class CatalogGuard {
     let lock = Mutex()
-    let windows = HashMap<String, (MonoTime, Int64)>()
+    let quota = FixedWindowLimiter(CATALOG_REQUESTS_PER_WINDOW, CATALOG_WINDOW)
     var jobs = 0
 
     func acquire(principal: String): ?(String, Int64) {
+        if (let Some(retryAfter) <- quota.check(principal)) {
+            return ("rate_limited", retryAfter)
+        }
         synchronized(lock) {
-            let now = MonoTime.now()
-            windows.removeIf { _: String, window: (MonoTime, Int64) => now - window[0] >= CATALOG_WINDOW }
-            let (started, count) = windows.get(principal) ?? (now, 0)
-            if (count >= CATALOG_REQUESTS_PER_WINDOW) {
-                return ("rate_limited", max(1, ((CATALOG_WINDOW - (now - started)).toMilliseconds() + 999) / 1000))
-            }
-            windows[principal] = (started, count + 1)
             if (jobs >= MAX_CONCURRENT_CATALOG_JOBS) {
                 return ("capacity_exhausted", CAPACITY_RETRY_SECONDS)
             }

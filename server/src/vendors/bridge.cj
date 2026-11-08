@@ -9,7 +9,6 @@ import std.regex.*
 import std.sync.*
 import std.time.*
 import stdx.encoding.json.*
-import carmax_server.util.*
 
 foreign func kill(pid: Int32, signal: Int32): Int32
 

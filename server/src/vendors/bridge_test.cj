@@ -6,7 +6,6 @@ import std.time.*
 import std.unittest.*
 import std.unittest.testmacro.*
 import stdx.encoding.json.*
-import carmax_server.util.*
 
 const ROSSKO_SSD = "$*KwFxdmFYcWJyYnV3cHp0aGNpcWJ4dHB3$"
 const LONG_TOKEN = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH"

@@ -244,8 +244,10 @@ public func rosskoProductCard(db: Db, guid: String, deadline!: MonoTime = deadli
     shared.get()
 }
 
-public func recognizeVin(db: Db, vin: String, deadline!: MonoTime = deadlineIn(VIN_TIMEOUT)): RecognizedVin {
+public func recognizeVin(db: Db, vin: String, deadline!: MonoTime = deadlineIn(VIN_TIMEOUT),
+    onStage!: (String) -> Unit = { _: String => }): RecognizedVin {
     let cleanVin = normalizeVin(vin) ?? throw VendorError("invalid_syntax", false)
+    onStage("auth")
     let session = try { rosskoAuth(db) } catch (_: VendorError) { throw VendorError("missing_auth", false) }
     if (session == "") {
         throw VendorError("missing_auth", false)
@@ -256,6 +258,7 @@ public func recognizeVin(db: Db, vin: String, deadline!: MonoTime = deadlineIn(V
     let input = JsonObject()
     input.put("vin", JsonString(cleanVin))
     input.put("auth_session", JsonString(session))
+    onStage("lookup")
     let stdout = try {
         runPython(scraper("rossko_vin.py"), deadline: deadline, timeout: VIN_TIMEOUT, stdin: input, redact: [session],
             maxStdoutBytes: VIN_MAX_STDOUT_BYTES)
@@ -268,6 +271,7 @@ public func recognizeVin(db: Db, vin: String, deadline!: MonoTime = deadlineIn(V
             "network_error"
         }, false)
     }
+    onStage("parse")
     let envelope = try {
         parseContract(stdout)
     } catch (e: VendorError) {

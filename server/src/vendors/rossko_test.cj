@@ -156,4 +156,44 @@ class RosskoTest {
         @Expect(levenshtein("колодка", "колодки", 60), 1)
         @Expect(articleCandidates(" 04465-33471 "), ["0446533471", "04465-33471"])
     }
+
+    func vinEnvelope(car: String): String {
+        let response = JsonObject()
+        response.put("ok", JsonBool(true))
+        response.put("status_code", JsonInt(200))
+        response.put("response_text", JsonString("{\"car\": ${car}}"))
+        response.toString()
+    }
+
+    @TestCase
+    func recognizesVinsExactlyLikeCarMax(): Unit {
+        let complete = "{\"id\": 12345, \"name\": \"CAMRY/HYBRID\", \"brand\": \"TOYOTA\", \"catalog\": \"TOYOTA00\", \"ssd\": \"encrypted-ssd-value\", \"attributes\": [{\"key\": \"date\", \"value\": \"05.2013\"}]}"
+        python.answer("rossko_vin", stdout: vinEnvelope(complete))
+        let stages = ArrayList<String>()
+        let car = recognizeVin(db, "1hgcm82633a004352", onStage: { stage: String => stages.add(stage) })
+        @Expect(car.vin, "1HGCM82633A004352")
+        @Expect(car.model, "CAMRY/HYBRID")
+        @Expect(car.year, Some(2013))
+        @Expect(car.ssd, "encrypted-ssd-value")
+        @Expect(stages.toArray(), ["auth", "lookup", "parse"])
+        python.answer("rossko_vin", stdout: vinEnvelope(complete.replace("05.2013", "3020")))
+        @Expect(recognizeVin(db, "1HGCM82633A004352").year, None<Int64>)
+        let reasons = [("not json{", "malformed_response"),
+            ("{\"ok\": true, \"response_text\": \"not-json\"}", "malformed_response"),
+            ("{\"ok\": false, \"status_code\": 500, \"error\": \"HTTP 500\"}", "network_error"),
+            ("{\"ok\": false, \"error\": \"HTTP 404\", \"retryable\": false, \"reason\": \"vin_not_found\"}", "unknown_vin"),
+            ("{\"ok\": true, \"response_text\": \"{}\"}", "unknown_vin"),
+            (vinEnvelope("{\"id\": 1, \"name\": \"CAMRY\", \"brand\": \"TOYOTA\"}"), "incomplete_data"),
+            (vinEnvelope(complete.replace("\"TOYOTA\"", "\"${"A" * 121}\"")), "malformed_response"),
+            (vinEnvelope(complete.replace("\"TOYOTA00\"", "\"${"C" * 129}\"")), "malformed_response"),
+            (vinEnvelope(complete.replace("CAMRY/HYBRID", "CAMRY\u{0}INJECTED")), "malformed_response")]
+        for ((stdout, reason) in reasons) {
+            python.answer("rossko_vin", stdout: stdout)
+            @Expect(failureOf({ => recognizeVin(db, "1HGCM82633A004352") })?.code, Some(reason))
+        }
+        @Expect(failureOf({ => recognizeVin(db, "1HGCM82633A004352", deadline: deadlineIn(Duration.Zero)) })?.code, Some("timeout"))
+        db.exec("truncate rossko_auth")
+        python.answer("rossko_auth", stderr: "boom", exit: 1)
+        @Expect(failureOf({ => recognizeVin(db, "1HGCM82633A004352") })?.code, Some("missing_auth"))
+    }
 }
