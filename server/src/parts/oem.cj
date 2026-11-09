@@ -441,8 +441,7 @@ func usableExplanation(explanation: String): String {
     if (collapsed == "" || collapsed.toRuneArray().size > MAX_EXPLANATION_LENGTH) {
         return ""
     }
-    let cyrillic = collapsed.toRuneArray() |> any { r: Rune => (r >= r'а' && r <= r'я') || (r >= r'А' && r <= r'Я') || r == r'ё' || r == r'Ё' }
-    if (cyrillic) { collapsed } else { "" }
+    if (hasCyrillic(collapsed)) { collapsed } else { "" }
 }
 
 func groundingJson(response: GenResponse, domains: ArrayList<String>): JsonObject {
