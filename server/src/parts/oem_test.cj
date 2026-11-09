@@ -3,6 +3,7 @@ package carmax_server.parts
 import std.collection.*
 import std.env.*
 import std.fs.*
+import std.sync.*
 import std.time.*
 import std.unittest.*
 import std.unittest.testmacro.*
@@ -12,15 +13,19 @@ import carmax_server.storage.*
 import carmax_server.util.*
 
 class FakeGenAI <: GenAI {
+    let lock = Mutex()
     let replies = ArrayList<?GenResponse>()
     let requests = ArrayList<GenRequest>()
 
     public func generate(request: GenRequest): GenResponse {
-        requests.add(request)
-        if (MonoTime.now() >= request.deadline) {
-            throw AiError(0, "deadline_exceeded")
+        let next = synchronized(lock) {
+            requests.add(request)
+            if (MonoTime.now() >= request.deadline) {
+                throw AiError(0, "deadline_exceeded")
+            }
+            if (replies.isEmpty()) { None<GenResponse> } else { replies.remove(at: 0) }
         }
-        match (replies.remove(at: 0)) {
+        match (next) {
             case Some(reply) => reply
             case None => throw AiError(503, "503 unavailable")
         }

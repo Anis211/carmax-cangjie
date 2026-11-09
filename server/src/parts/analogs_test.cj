@@ -9,7 +9,6 @@ import std.unittest.testmacro.*
 import stdx.encoding.json.*
 import carmax_server.ai.*
 import carmax_server.storage.*
-import carmax_server.util.*
 import carmax_server.vendors.*
 
 const ANALOG_OEM = "58101-1GA00"
