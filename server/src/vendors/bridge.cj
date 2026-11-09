@@ -70,8 +70,8 @@ public func redactDiagnostic(text: String, secrets!: Array<String> = []): String
     for (secret in secrets where secret.size >= MIN_REDACTED_SECRET) {
         out = out.replace(secret, "[redacted]")
     }
-    out = SSD_PATTERN.replace(out, "[redacted-ssd]")
-    out = TOKEN_PATTERN.replace(out, "[redacted-token]")
+    out = SSD_PATTERN.replaceAll(out, "[redacted-ssd]")
+    out = TOKEN_PATTERN.replaceAll(out, "[redacted-token]")
     let runes = out.toRuneArray()
     if (runes.size <= DIAGNOSTIC_TAIL_BYTES) { out } else { String(runes[..DIAGNOSTIC_TAIL_BYTES]) }
 }

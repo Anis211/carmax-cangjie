@@ -96,5 +96,6 @@ class BridgeTest {
         @Expect(redactDiagnostic("secret hunter2", secrets: ["hunter2"]), "secret [redacted]")
         @Expect(redactDiagnostic("tiny abcde", secrets: ["abcde"]), "tiny abcde")
         @Expect(redactDiagnostic(""), "")
+        @Expect(redactDiagnostic("a ${"x" * 40} b ${"y" * 40}"), "a [redacted-token] b [redacted-token]")
     }
 }
