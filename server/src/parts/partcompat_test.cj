@@ -201,4 +201,65 @@ class PartCompatibilityTest {
         @Expect(batched.requests.size, 2)
         @Expect((split.batches, split.offers.size, split.unverifiedCount) == (2, 21, 21), true)
     }
+
+    func plugs(): Array<VendorOffer> {
+        [analogOffer("NGK", "LZKR6B-10E", name: "Свеча"), analogOffer("DENSO", "XU20HDR9", name: "Свеча"),
+            analogOffer("BOSCH", "0242129515", name: "Свеча")]
+    }
+
+    @TestCase
+    func storesScoresPerCarAndOemForTheRightOffer(): Unit {
+        db.exec("truncate ai_cache")
+        let cache = AnalogScoreCache(RIO_III, "18855-10061", db)
+        let offers = plugs()
+        cache.write([(offers[1], (35, "другой двигатель"))])
+        let read = cache.read(offers[0..2])
+        @Expect(read.contains(0), false)
+        @Expect(read.get(1).map { s: (Int64, String) => s == (35, "другой двигатель") }, Some(true))
+        @Expect(AnalogScoreCache(CarContext("vin_decoder", "KIA", "CEED", 2015, "G4FC 1.6", []), "18855-10061", db).read([offers[1]]).isEmpty(), true)
+        AnalogScoreCache(CarContext("", "", "", None, "", []), "", db).write([(offers[0], (90, ""))])
+        AnalogScoreCache(RIO_III, "", db).write([(offers[0], (90, ""))])
+        @Expect(db.json("select count(*) from ai_cache", []).asInt().getValue(), 1)
+    }
+
+    @TestCase
+    func asksOnlyAboutUnscoredOffersAndMapsRowsBack(): Unit {
+        db.exec("truncate ai_cache")
+        let cache = AnalogScoreCache(RIO_III, "18855-10061", db)
+        let offers = plugs()
+        cache.write([(offers[0], (95, ""))])
+        let client = FakeGenAI().answer("{\"results\": [{\"index\": 0, \"percent\": 20, \"reason\": \"не тот двигатель\"}, {\"index\": 1, \"percent\": 90}]}")
+        let result = scoreAnalogsCompatibility(RIO_III, "Свеча", "18855-10061", offers, client, scoreCache: cache)
+        let prompt = match (client.requests[0].parts[0]) { case Text(text) => text; case _ => "" }
+        @Expect(prompt.contains("LZKR6B-10E"), false)
+        @Expect(brands(result.offers), ["NGK", "BOSCH"])
+        @Expect(result.source, "gemini+cache")
+        @Expect(cache.read([offers[1]]).get(0)?[0], Some(20))
+    }
+
+    @TestCase
+    func answersAFullyScoredSetWithoutAModelCall(): Unit {
+        db.exec("truncate ai_cache")
+        let cache = AnalogScoreCache(RIO_III, "18855-10061", db)
+        let offers = plugs()
+        cache.write([(offers[0], (95, "")), (offers[1], (20, "")), (offers[2], (90, ""))])
+        let client = FakeGenAI()
+        let first = scoreAnalogsCompatibility(RIO_III, "Свеча", "18855-10061", offers, client, scoreCache: cache)
+        let second = scoreAnalogsCompatibility(RIO_III, "Свеча", "18855-10061", offers, client, scoreCache: cache)
+        @Expect(client.requests.size, 0)
+        @Expect(brands(first.offers), brands(second.offers))
+        @Expect(brands(first.offers), ["NGK", "BOSCH"])
+        @Expect(first.source, "cache")
+    }
+
+    @TestCase
+    func fallsBackToCachedScoresWhenTheModelFails(): Unit {
+        db.exec("truncate ai_cache")
+        let cache = AnalogScoreCache(RIO_III, "18855-10061", db)
+        let offers = plugs()
+        cache.write([(offers[1], (20, ""))])
+        let result = scoreAnalogsCompatibility(RIO_III, "Свеча", "18855-10061", offers, FakeGenAI().fail(), scoreCache: cache)
+        @Expect((result.source, result.droppedCount) == ("cache", 1), true)
+        @Expect(brands(result.offers), ["NGK", "BOSCH"])
+    }
 }

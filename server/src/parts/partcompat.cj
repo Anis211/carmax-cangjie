@@ -196,9 +196,10 @@ public func scorePartCompatibility(db: Db, context: CarContext, partName: String
 }
 
 public func scoreAnalogsCompatibility(context: CarContext, partName: String, originalOemCode: String,
-    offers: Array<VendorOffer>, client: GenAI, deadline!: MonoTime = MonoTime.now() + DEFAULT_COMPAT_TIMEOUT): AnalogScores {
+    offers: Array<VendorOffer>, client: GenAI, deadline!: MonoTime = MonoTime.now() + DEFAULT_COMPAT_TIMEOUT,
+    scoreCache!: ?AnalogScoreCache = None): AnalogScores {
     if (offers.size <= MAX_ANALOGS_SCORED) {
-        return scoreAnalogBatch(context, partName, originalOemCode, offers, client, deadline)
+        return scoreAnalogBatch(context, partName, originalOemCode, offers, client, deadline, scoreCache)
     }
     let advisory = compatMode() == "advisory"
     let total = AnalogScores()
@@ -216,7 +217,7 @@ public func scoreAnalogsCompatibility(context: CarContext, partName: String, ori
             break
         }
         let batch = offers[start..min(start + MAX_ANALOGS_SCORED, offers.size)]
-        let result = scoreAnalogBatch(context, partName, originalOemCode, batch, client, deadline)
+        let result = scoreAnalogBatch(context, partName, originalOemCode, batch, client, deadline, scoreCache)
         for (offer in result.offers) {
             for (i in 0..batch.size where refEq(batch[i], offer)) {
                 kept.add(start + i)
@@ -326,7 +327,7 @@ func askForScore(prompt: String, deadline: MonoTime, client: GenAI, label: Strin
 }
 
 func scoreAnalogBatch(context: CarContext, partName: String, originalOemCode: String, offers: Array<VendorOffer>,
-    client: GenAI, deadline: MonoTime): AnalogScores {
+    client: GenAI, deadline: MonoTime, scoreCache: ?AnalogScoreCache): AnalogScores {
     let unchanged = { why: String =>
         let result = AnalogScores()
         result.offers = ArrayList<VendorOffer>(offers)
@@ -346,35 +347,51 @@ func scoreAnalogBatch(context: CarContext, partName: String, originalOemCode: St
     if (offers.isEmpty()) {
         return unchanged("no_candidates")
     }
-    let request = GenRequest(buildAnalogCompatibilityPrompt(context, partName, originalOemCode, offers))
+    let known = scoreCache.map { cache: AnalogScoreCache => cache.read(offers) } ?? HashMap<Int64, (Int64, String)>()
+    let askIndexes = (0..offers.size) |> filter { i: Int64 => !known.contains(i) } |> collectArray
+    if (!known.isEmpty() && askIndexes.isEmpty()) {
+        return applyAnalogScores(offers, known, "cache", mode)
+    }
+    let failOpen = { why: String => if (known.isEmpty()) { unchanged(why) } else { applyAnalogScores(offers, known, "cache", mode) } }
+    let askOffers = askIndexes |> map { i: Int64 => offers[i] } |> collectArray
+    let request = GenRequest(buildAnalogCompatibilityPrompt(context, partName, originalOemCode, askOffers))
     request.temperature = 0.0
     request.deadline = deadline
     request.meta.put("stage", JsonString("analog_compat"))
     request.meta.put("oem", JsonString(originalOemCode))
-    let response = try { client.generate(request) } catch (_: Exception) { return unchanged("call_failed") }
-    let parsed = try { extractJson(response.text) } catch (_: AiError) { return unchanged("unparseable") }
+    let response = try { client.generate(request) } catch (_: Exception) { return failOpen("call_failed") }
+    let parsed = try { extractJson(response.text) } catch (_: AiError) { return failOpen("unparseable") }
     let rows = match (parsed.get("results")) {
         case Some(list: JsonArray) => jsonObjects(list)
-        case _ => return unchanged("no_results")
+        case _ => return failOpen("no_results")
     }
-    let scores = HashMap<Int64, (Int64, String)>()
+    let fresh = HashMap<Int64, (Int64, String)>()
     for (row in rows) {
-        let index = match (row.get("index")) {
+        let local = match (row.get("index")) {
             case Some(value: JsonInt) => value.getValue()
             case _ => continue
         }
-        if (index < 0 || index >= offers.size) {
+        if (local < 0 || local >= askOffers.size) {
             continue
         }
         if (let Some(percent) <- clampPercent(row.get("percent"))) {
-            scores[index] = (percent, jsonText(row, "reason").trimAscii())
+            fresh[askIndexes[local]] = (percent, jsonText(row, "reason").trimAscii())
         }
     }
+    if (let Some(cache) <- scoreCache) {
+        cache.write(fresh |> map { entry: (Int64, (Int64, String)) => (offers[entry[0]], entry[1]) } |> collectArray)
+    }
+    let scores = HashMap<Int64, (Int64, String)>(known)
+    scores.add(all: fresh)
+    applyAnalogScores(offers, scores, if (known.isEmpty()) { "gemini" } else { "gemini+cache" }, mode)
+}
+
+func applyAnalogScores(offers: Array<VendorOffer>, scores: HashMap<Int64, (Int64, String)>, source: String, mode: String): AnalogScores {
     let threshold = minAnalogCompatPercent()
     let result = AnalogScores()
     result.scores = scores
     result.scoredCount = scores.size
-    result.source = "gemini"
+    result.source = source
     for (i in 0..offers.size) {
         match (scores.get(i)) {
             case Some((percent, _)) where percent < threshold && mode != "advisory" => result.droppedCount++
@@ -390,6 +407,56 @@ func scoreAnalogBatch(context: CarContext, partName: String, originalOemCode: St
     }
     result.applied = mode != "advisory"
     result
+}
+
+public class AnalogScoreCache {
+    let prefix: ?String
+
+    public AnalogScoreCache(context: CarContext, oemCode: String, let db: Db) {
+        let oem = normalizeArticle(oemCode)
+        let vehicle = context.cacheKey()
+        prefix = if (vehicle.replace("|", "") != "" && oem != "") { "analog-compat:${vehicle}:${oem}" } else { None<String> }
+    }
+
+    func keyFor(offer: VendorOffer): ?String {
+        let base = prefix ?? return None
+        let brand = normalizeArticle(offer.brand)
+        let article = normalizeArticle(offer.article)
+        if (brand == "" || article == "") { None } else { "${base}:${brand}:${article}" }
+    }
+
+    public func read(offers: Array<VendorOffer>): HashMap<Int64, (Int64, String)> {
+        let found = HashMap<Int64, (Int64, String)>()
+        let keys = offers |> map { offer: VendorOffer => keyFor(offer) } |> collectArray
+        let present = JsonArray(keys |> filterMap { key: ?String => key.map { k: String => (JsonString(k) as JsonValue).getOrThrow() } } |> collectArrayList)
+        if (present.size() == 0) {
+            return found
+        }
+        let stored = try {
+            db.json("select coalesce(jsonb_object_agg(key, value), '{}')::text from ai_cache " +
+                "where key in (select jsonb_array_elements_text($1::jsonb)) and expires_at > now()", [present.toString()]).asObject()
+        } catch (e: PgError) {
+            println("[AnalogScoreCache] read failed: ${e.message}")
+            return found
+        }
+        for (i in 0..keys.size) {
+            let entry = keys[i].flatMap { key: String => stored.get(key) }.flatMap { value: JsonValue => value as JsonObject } ?? continue
+            match (entry.get("percent")) {
+                case Some(percent: JsonInt) => found[i] = (percent.getValue(), jsonText(entry, "reason"))
+                case _ => ()
+            }
+        }
+        found
+    }
+
+    public func write(entries: Array<(VendorOffer, (Int64, String))>): Unit {
+        for ((offer, (percent, reason)) in entries) {
+            if (let Some(key) <- keyFor(offer)) {
+                writeAiCache(db, key, jsonObjectOf([("percent", JsonInt(percent)), ("reason", JsonString(reason))]),
+                    ttlVariable: "ANALOG_VERDICT_CACHE_TTL_SECONDS")
+            }
+        }
+    }
 }
 
 func analogLabel(offer: VendorOffer): String {
