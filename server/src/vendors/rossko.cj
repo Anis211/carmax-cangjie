@@ -695,7 +695,7 @@ func validProductCard(payload: JsonObject): JsonObject {
     bundle
 }
 
-func expectContract(holds: Bool): Unit {
+public func expectContract(holds: Bool): Unit {
     if (!holds) {
         throw VendorError("contract_violation", false)
     }
@@ -708,7 +708,7 @@ func requiredObject(parent: JsonObject, key: String): JsonObject {
     }
 }
 
-func checkText(parent: JsonObject, key: String, limit: Int64, nullable!: Bool): Unit {
+public func checkText(parent: JsonObject, key: String, limit: Int64, nullable!: Bool): Unit {
     match (parent.get(key)) {
         case None => ()
         case Some(_: JsonNull) => expectContract(nullable)

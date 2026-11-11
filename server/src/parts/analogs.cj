@@ -450,11 +450,3 @@ func maxAnalogs(): Int64 {
 func flagOn(name: String): Bool {
     !["off", "0", "false", "no"].contains((getVariable(name) ?? "on").toAsciiLower())
 }
-
-func jsonObjectOf(fields: Array<(String, JsonValue)>): JsonObject {
-    let object = JsonObject()
-    for ((key, value) in fields) {
-        object.put(key, value)
-    }
-    object
-}

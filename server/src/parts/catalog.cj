@@ -186,21 +186,6 @@ func contractList(parent: JsonObject, key: String, limit: Int64): ArrayList<Json
     objects
 }
 
-func expectContract(holds: Bool): Unit {
-    if (!holds) {
-        throw VendorError("contract_violation", false)
-    }
-}
-
-func checkText(parent: JsonObject, key: String, limit: Int64, nullable!: Bool): Unit {
-    match (parent.get(key)) {
-        case None => ()
-        case Some(_: JsonNull) => expectContract(nullable)
-        case Some(found: JsonString) => expectContract(found.getValue().toRuneArray().size <= limit)
-        case Some(_) => expectContract(false)
-    }
-}
-
 func isIdLike(value: ?JsonValue): Bool {
     match (value) {
         case Some(found: JsonString) => found.getValue().toRuneArray().size <= ID_LIMIT

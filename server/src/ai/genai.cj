@@ -151,7 +151,7 @@ public func chatProvider(): (String, QwenBackend) {
     let requested = (getVariable("CHAT_PROVIDER") ?? "").trimAscii().toAsciiLower()
     let model = nonEmpty(getVariable("AI_CHAT_MODEL")) ?? DEFAULT_CHAT_MODEL
     if (requested == "gemini") {
-        let base = nonEmpty(getVariable("GEMINI_CHAT_BASE_URL")).map { url: String => withoutTrailingSlashes(url) } ?? DEFAULT_GEMINI_CHAT_BASE_URL
+        let base = nonEmpty(getVariable("GEMINI_CHAT_BASE_URL")).map { url: String => url.trimAscii().trimEnd("/") } ?? DEFAULT_GEMINI_CHAT_BASE_URL
         let geminiModel = nonEmpty(getVariable("GEMINI_CHAT_MODEL")) ?? nonEmpty(getVariable("GEMINI_MODEL")) ?? DEFAULT_GEMINI_MODEL
         return ("gemini", QwenBackend(base, "GEMINI_API_KEY", geminiModel, "", ""))
     }
@@ -174,7 +174,7 @@ public func chatClient(transport!: Transport = httpsTransport): ?GenAI {
 }
 
 func openAICompatibleBase(value: ?String): ?String {
-    let base = withoutTrailingSlashes(nonEmpty(value) ?? return None)
+    let base = (nonEmpty(value) ?? return None).trimAscii().trimEnd("/")
     if (base.toAsciiLower().endsWith("/v1")) { base } else { "${base}/v1" }
 }
 
@@ -593,14 +593,6 @@ func clip(text: String, limit: Int64): String {
     if (runes.size <= limit) { text } else { "${String(runes[..limit])}…" }
 }
 
-func jsonObjectOf(fields: Array<(String, JsonValue)>): JsonObject {
-    let object = JsonObject()
-    for ((key, value) in fields) {
-        object.put(key, value)
-    }
-    object
-}
-
 func nonEmpty(value: ?String): ?String {
     match (value) {
         case Some(text) where text.trimAscii() != "" => text
@@ -627,12 +619,4 @@ func hostOf(url: String): String {
     let rest = if (url.contains("://")) { url[(url.indexOf("://") ?? 0) + 3..] } else { url }
     let end = min(rest.indexOf("/") ?? rest.size, rest.indexOf("?") ?? rest.size)
     rest[..end]
-}
-
-func withoutTrailingSlashes(url: String): String {
-    var trimmed = url.trimAscii()
-    while (trimmed.endsWith("/")) {
-        trimmed = trimmed[..trimmed.size - 1]
-    }
-    trimmed
 }

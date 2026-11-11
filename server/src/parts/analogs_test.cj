@@ -268,4 +268,12 @@ class AnalogGuardTest {
         @Expect(matchesPartQuery(PartQuery.of("пыльник шруса"), "Пыльник амортизатора", JsonNull()), false)
         @Expect(normalizeSearchTerm("  Ёлка-Палка!! 12 "), "елка палка 12")
     }
+
+    @TestCase
+    func asksRosskoFirstOnlyWhenTheOriginalHasAnNsiPartId(): Unit {
+        let names = { nsiPartId: String => crossListTiers(db, nsiPartId) |> map { tier: (String, CrossSearch) => tier[0] } |> collectArray }
+        @Expect(names("NSIN0020218150"), ["rossko", "carreta", "exist"])
+        @Expect(names(""), ["carreta", "exist"])
+        @Expect(names(" - "), ["carreta", "exist"])
+    }
 }

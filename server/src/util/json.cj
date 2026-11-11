@@ -49,3 +49,11 @@ public func jsonCopy(source: JsonObject): JsonObject {
     }
     out
 }
+
+public func jsonObjectOf(fields: Array<(String, JsonValue)>): JsonObject {
+    let object = JsonObject()
+    for ((key, value) in fields) {
+        object.put(key, value)
+    }
+    object
+}

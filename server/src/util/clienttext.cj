@@ -127,19 +127,6 @@ func matchLeadingCase(source: String, replacement: String): String {
     rest[0].toUpperCase().toString() + String(rest[1..])
 }
 
-func trimWhite(text: String): String {
-    let runes = text.toRuneArray()
-    var start = 0
-    var end = runes.size
-    while (start < end && runes[start].isWhiteSpace()) {
-        start++
-    }
-    while (end > start && runes[end - 1].isWhiteSpace()) {
-        end--
-    }
-    String(runes[start..end])
-}
-
 public func stripSystemChatter(text: String): String {
     if (text == "") {
         return ""
@@ -155,7 +142,7 @@ public func stripSystemChatter(text: String): String {
         } else {
             paragraph
         }
-    } |> filter { paragraph: String => trimWhite(paragraph) != "" } |> collectArray
+    } |> filter { paragraph: String => paragraph.trim() != "" } |> collectArray
     String.join(kept, delimiter: "\n\n")
 }
 
@@ -490,7 +477,7 @@ func optionalDot(s: Scan, p: Int64): Int64 {
 }
 
 func isArticleToken(token: String): Bool {
-    let raw = trimWhite(token)
+    let raw = token.trim()
     if (raw == "" || isUrl(raw) || startsWithDimensions(raw)) {
         return false
     }
@@ -595,7 +582,7 @@ public func tidyRedactedText(text: String): String {
         }
         String(runes[0..end])
     } |> collectArray
-    trimWhite(String.join(lines, delimiter: "\n"))
+    String.join(lines, delimiter: "\n").trim()
 }
 
 public func sanitizeClientText(text: String, allowArticles!: Bool = false): String {
