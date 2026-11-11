@@ -2,6 +2,7 @@ import { RepairWork, Visit } from '../../core/Models';
 import { carTitle, formatDate, formatMoney } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, GAP, KICKER_SIZE, TITLE_SIZE } from '../../core/Theme';
 import { Card } from '../../components/Card';
+import { DiscountLine } from '../../components/DiscountLine';
 import { EmptyState } from '../../components/EmptyState';
 import { StatusPill } from '../../components/StatusPill';
 
@@ -30,6 +31,10 @@ export struct VisitsTab {
           .width('100%')
           Text(`${carTitle(visit.client_car_make, visit.client_car_model, visit.client_car_vin ?? 'Не указано')} · ` +
             `Итого ${formatMoney(visit.cost)}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
+          if (visit.list_cost !== null) {
+            DiscountLine({ listTotal: visit.list_cost, label: `Скидка по карте (${visit.discount_percent}%)`,
+              saved: visit.discount_saved })
+          }
           ForEach(visit.works, (work: RepairWork) => {
             Row({ space: GAP }) {
               Column({ space: 2 }) {

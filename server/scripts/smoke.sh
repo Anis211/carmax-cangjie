@@ -115,7 +115,19 @@ else
 fi
 
 expect "overview order total" '"total":62500' -H "$AUTH" "$BASE/api/account/overview"
-expect "overview visit cost" '"cost":42800' -H "$AUTH" "$BASE/api/account/overview"
+expect "overview visit cost after the card" '"cost":40600' -H "$AUTH" "$BASE/api/account/overview"
+expect "overview visit list cost" '"list_cost":42800' -H "$AUTH" "$BASE/api/account/overview"
+expect "overview strikes the repair-discount reference" '"reference_total":64700' -H "$AUTH" "$BASE/api/account/overview"
+expect "overview reports the repair-discount saving" '"discount_saved":2200' -H "$AUTH" "$BASE/api/account/overview"
+expect "overview applies the card to a visit" '"discount_percent":5' -H "$AUTH" "$BASE/api/account/overview"
+for path in account/overview account/vehicles/1/history account/part-orders/1/items/1; do
+    if curl -s -H "$AUTH" "$BASE/api/$path" | grep -q vendor_price; then
+        echo "FAIL  $path leaks the vendor price"
+        failures=$((failures + 1))
+    else
+        echo "ok    $path hides the vendor price"
+    fi
+done
 expect "overview archive" '"archive":[]' -H "$AUTH" "$BASE/api/account/overview"
 expect "part lifespan state" '"state":"' -X POST -H "$AUTH" -d '{"part_ids":[6]}' "$BASE/api/account/vehicles/1/part-lifespan"
 expect "discount card next step" '"next_step":"До уровня «Серебро»' -H "$AUTH" "$BASE/api/account/discount-card"
@@ -124,7 +136,8 @@ expect "order needs a token" 'You need to sign in' -X POST -d '{"items":[{"part_
 expect "order rejects bad lines" 'Invalid order items' -X POST -H "$AUTH" -d '{"items":[{"part_id":1,"quantity":0}]}' "$BASE/api/account/part-orders"
 expect "order rejects duplicate lines" 'Invalid order items' -X POST -H "$AUTH" -d '{"items":[{"part_id":1,"quantity":1},{"part_id":1,"quantity":2}]}' "$BASE/api/account/part-orders"
 expect "order rejects unknown parts" 'Unknown catalog parts' -X POST -H "$AUTH" -d '{"items":[{"part_id":9999,"quantity":1}]}' "$BASE/api/account/part-orders"
-expect "order prices from the catalog" '"total":12600' -X POST -H "$AUTH" -d '{"items":[{"part_id":1,"quantity":3}]}' "$BASE/api/account/part-orders"
+expect "order applies the loyalty card" '"total":12300' -X POST -H "$AUTH" -d '{"items":[{"part_id":1,"quantity":3}]}' "$BASE/api/account/part-orders"
+expect "order records the list price" '"list_price":4200' -H "$AUTH" "$BASE/api/account/overview"
 expect "placed order is active" '"order_id":"CM-' -H "$AUTH" "$BASE/api/account/overview"
 
 post -d '{"phone":"+77020000009"}' "$BASE/api/auth/send-code" > /dev/null

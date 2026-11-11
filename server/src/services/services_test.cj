@@ -12,6 +12,55 @@ const TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFUlEQVR4nGP4z8
 @Test
 class ServicesTest {
     @TestCase
+    func takesOnlyALoyaltyPercentTheLadderOffers(): Unit {
+        @Expect(normalizeLoyaltyPercent(5.0), 5.0)
+        @Expect(normalizeLoyaltyPercent(15.0), 15.0)
+        for (junk in [0.0, -3.0, 15.01, 40.0, Float64.NaN]) {
+            @Expect(normalizeLoyaltyPercent(junk), 0.0)
+        }
+    }
+
+    @TestCase
+    func discountsToWholeHundredsAndNeverRaisesAPrice(): Unit {
+        for (price in [100.0, 990.0, 10100.0, 12300.0, 55550.0, 200000.0]) {
+            for (percent in [2.0, 5.0, 8.0, 11.0, 15.0]) {
+                let reduced = discountedPrice(price, percent)
+                @Expect(Int64(reduced) % 100 == 0 || reduced == price, true)
+                @Expect(reduced <= price, true)
+            }
+        }
+        @Expect(discountedPrice(10100.0, 11.0), 8900.0)
+        @Expect(discountedPrice(12300.0, 0.0), 12300.0)
+        @Expect(discountedPrice(100.0, 15.0), 100.0)
+        @Expect(discountedPrice(0.0, 15.0), 0.0)
+    }
+
+    @TestCase
+    func discountsTheVisitTotalAndReportsTheSaving(): Unit {
+        let card = discountVisitTotal(120000.0, 8.0)
+        @Expect((card.listTotal, card.total, card.saved, card.percent) == (120000.0, 110400.0, 9600.0, 8.0), true)
+        let none = discountVisitTotal(120000.0, 0.0)
+        @Expect((none.listTotal, none.total, none.saved, none.percent) == (120000.0, 120000.0, 0.0, 0.0), true)
+        @Expect(discountVisitTotal(0.0, 15.0).total, 0.0)
+        let data = JsonValue.fromStr("{\"visits\": [{\"cost\": 120000, \"client_discount_percent\": 8}, {\"cost\": 5000, \"client_discount_percent\": 0}]}").asObject()
+        let visits = withVisitDiscounts(data).get("visits").getOrThrow().asArray()
+        @Expect(visits[0].asObject().get("cost").getOrThrow().asFloat().getValue(), 110400.0)
+        @Expect(visits[0].asObject().get("list_cost").getOrThrow().asFloat().getValue(), 120000.0)
+        @Expect(visits[0].asObject().get("discount_saved").getOrThrow().asFloat().getValue(), 9600.0)
+        @Expect(visits[1].asObject().get("list_cost").getOrThrow() is JsonNull, true)
+        @Expect(visits[1].asObject().get("cost").getOrThrow().asFloat().getValue(), 5000.0)
+    }
+
+    @TestCase
+    func readsTheCardPercentAnOrderWasPricedWith(): Unit {
+        @Expect(clientDiscountFromItems([(discountedPrice(200000.0, 15.0), 200000.0), (100.0, None)]), 15.0)
+        @Expect(clientDiscountFromItems([(5000.0, 4000.0)]), 0.0)
+        @Expect(clientDiscountFromItems([(5000.0, 0.0)]), 0.0)
+        @Expect(clientDiscountFromItems([]), 0.0)
+        @Expect(clientDiscountFromItems([(9200.0, 10000.0), (9500.0, 10000.0)]), 8.0)
+    }
+
+    @TestCase
     func ranksLoyaltyByPurchasesOrSpend(): Unit {
         let none = resolveLoyaltyCard(0, 0.0)
         @Expect(none.hasCard, false)

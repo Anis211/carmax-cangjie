@@ -44,7 +44,8 @@ export struct Order {
       const lines = this.cart.map((line: CartLine): OrderLine => ({ part_id: line.part.id, quantity: line.quantity }));
       const result = await api<OrderResult>('POST', '/api/account/part-orders', { 'items': lines });
       this.cart = [];
-      promptAction.showToast({ message: `Заказ №${result.order.order_id} оформлен. Статус — в разделе «Заказы».` });
+      promptAction.showToast({ message: `Заказ №${result.order.order_id} на ${formatMoney(result.order.total)} оформлен. ` +
+        'Статус — в разделе «Заказы».' });
       this.nav.pop();
     } catch (e) {
       promptAction.showToast({ message: (e as ApiError).message });
@@ -87,6 +88,8 @@ export struct Order {
                   .fontColor($r('app.color.copy'))
               }
               .width('100%')
+              Text('Скидка по карте лояльности применится при оформлении.')
+                .fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
               Text('Самовывоз из сервиса Carmax. Оплата при получении, мы сообщим, когда запчасти поступят.')
                 .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
               AppButton({ label: this.placing ? 'Оформляем…' : 'Оформить заказ', loading: this.placing,

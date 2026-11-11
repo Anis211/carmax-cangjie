@@ -117,6 +117,11 @@ insert into part_order_items (id, part_order_id, part_id, name, brand, article, 
     (6, 3, 'DEMO-PO-3-B', 'Масло моторное 5W-30 4л', 'SHELL', '550046387', 1, 17800, 'manual', null, 'pending'),
     (7, 4, 'DEMO-PO-4-A', 'Стойка амортизатора передняя', 'KYB', '334839', 2, 31500, 'rossko', null, 'pending');
 
+update part_orders set repair_discount_percent = 5 where id = 1;
+update part_order_items set vendor_price = 15800 where id = 1;
+update part_order_items set vendor_price = 19200, reference_price = 23100 where id = 2;
+update reservations set client_discount_percent = 5 where id = 7;
+
 insert into live_sessions (id, user_id, reservation_id, car_id, source, assigned_worker_id, status,
                            created_at, updated_at, ended_at) values
     (1, 1, 1, 1, 'booking', 2, 'active', pg_temp.ago(50), pg_temp.ago(50), null),

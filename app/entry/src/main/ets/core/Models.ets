@@ -30,6 +30,9 @@ export interface PartOrder {
   purchase_date: string | null;
   total: number;
   active: boolean;
+  discount_percent: number;
+  reference_total: number | null;
+  discount_saved: number;
   items: OrderItem[];
 }
 
@@ -59,6 +62,9 @@ export interface Visit {
   start_time: string | null;
   status: string;
   cost: number;
+  list_cost: number | null;
+  discount_percent: number;
+  discount_saved: number;
   client_car_make: string | null;
   client_car_model: string | null;
   client_car_vin: string | null;
@@ -193,6 +199,7 @@ export interface CartLine {
 
 export interface PlacedOrder {
   order_id: string;
+  total: number;
 }
 
 export interface VinCar {

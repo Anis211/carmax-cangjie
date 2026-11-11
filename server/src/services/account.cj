@@ -39,9 +39,12 @@ let PARTS_OF_WORK = "coalesce((select jsonb_agg(to_jsonb(p) order by p.id) from 
     "where p.reservation_repair_work_id = w.id), '[]')"
 let WORKS_OF_VISIT = "coalesce((select jsonb_agg(to_jsonb(w) || jsonb_build_object('parts', ${PARTS_OF_WORK}) " +
     "order by w.id) from reservation_repair_works w where w.reservation_id = r.id), '[]')"
-let ITEMS_OF_ORDER = "coalesce((select jsonb_agg(to_jsonb(i) order by i.id) from part_order_items i " +
+let ITEMS_OF_ORDER = "coalesce((select jsonb_agg(to_jsonb(i) - 'vendor_price' order by i.id) from part_order_items i " +
     "where i.part_order_id = o.id), '[]')"
 let ORDER_TOTAL = "coalesce((select sum(i.price * i.quantity) from part_order_items i where i.part_order_id = o.id), 0)"
+let ORDER_REFERENCE_TOTAL = "coalesce((select sum(coalesce(i.reference_price, i.price) * i.quantity) " +
+    "from part_order_items i where i.part_order_id = o.id), 0)"
+let ORDER_DISCOUNTED = "(o.repair_discount_percent > 0 and ${ORDER_REFERENCE_TOTAL} > ${ORDER_TOTAL})"
 let ORDER_ACTIVE = "exists (select 1 from part_order_items i where i.part_order_id = o.id " +
     "and i.status not in ('received', 'installed'))"
 let VISIT_COST = "coalesce((select sum(w.cost) from reservation_repair_works w where w.reservation_id = r.id " +
@@ -77,7 +80,10 @@ func visits(filter: String): String {
 
 func orders(filter: String): String {
     "coalesce((select jsonb_agg(to_jsonb(o) || jsonb_build_object('items', ${ITEMS_OF_ORDER}, " +
-        "'total', ${ORDER_TOTAL}, 'active', ${ORDER_ACTIVE}) " +
+        "'total', ${ORDER_TOTAL}, 'active', ${ORDER_ACTIVE}, " +
+        "'discount_percent', case when ${ORDER_DISCOUNTED} then o.repair_discount_percent else 0 end, " +
+        "'reference_total', case when ${ORDER_DISCOUNTED} then ${ORDER_REFERENCE_TOTAL} end, " +
+        "'discount_saved', case when ${ORDER_DISCOUNTED} then ${ORDER_REFERENCE_TOTAL} - ${ORDER_TOTAL} else 0 end) " +
         "order by o.purchase_date desc nulls first, o.id desc) from part_orders o where ${filter}), '[]')"
 }
 
@@ -125,7 +131,7 @@ public class Account {
             "'sessions', coalesce((select jsonb_agg(to_jsonb(s) order by s.id desc) from live_sessions s " +
             "where s.user_id = $1 and s.status = 'active'), '[]'))::text", [user.id.toString()]).asObject()
         data.put("profile", publicUser(user))
-        ok(data)
+        ok(withVisitDiscounts(data))
     }
 
     func profile(request: Request): Response {
@@ -224,7 +230,7 @@ public class Account {
         let data = db.json("select jsonb_build_object('visits', ${visitsOfCar}, 'orders', ${ordersOfCar})::text",
             [user.id.toString(), car.vin]).asObject()
         data.put("car", car.toJson())
-        ok(data)
+        ok(withVisitDiscounts(data))
     }
 
     func partLifespan(request: Request): Response {
@@ -321,8 +327,7 @@ public class Account {
             [user.id.toString(), ids]).asObject())
     }
 
-    func discountCard(request: Request): Response {
-        let user = auth.requireUser(request)
+    func loyaltyOf(user: User): (JsonObject, LoyaltyCard) {
         let standing = db.json("select jsonb_build_object(" +
             "'orders', (select count(*) from part_orders o where o.user_id = $1 and ${DELIVERED_ORDER}), " +
             "'parts_spent', coalesce((select sum(i.price * i.quantity) from part_orders o " +
@@ -338,7 +343,11 @@ public class Account {
         let spent = number(standing, "parts_spent") + number(standing, "labour_spent")
         standing.put("purchases", JsonInt(purchases))
         standing.put("spent", JsonFloat(spent))
-        let card = resolveLoyaltyCard(purchases, spent)
+        (standing, resolveLoyaltyCard(purchases, spent))
+    }
+
+    func discountCard(request: Request): Response {
+        let (standing, card) = loyaltyOf(auth.requireUser(request))
         let next: JsonValue = match (card.next) {
             case Some(tier) => jsonOf([("level", JsonInt(tier.level)), ("name", JsonString(tier.name)),
                 ("percent", JsonInt(tier.percent)), ("purchases_remaining", JsonInt(card.purchasesRemaining)),
@@ -380,16 +389,31 @@ public class Account {
             }
             rows.add(jsonOf([("part_id", JsonInt(partId)), ("quantity", JsonInt(quantity))]))
         }
-        let order = db.json("with req as (select (x->>'part_id')::int as part_id, (x->>'quantity')::int as quantity " +
+        let listPrices = db.json("select coalesce(jsonb_object_agg(id::text, price), '{}')::text from catalog_parts " +
+            "where id = any($1::int[])", ["{${String.join(parts.toArray().map { id => id.toString() }, delimiter: ",")}}"]).asObject()
+        let percent = Float64(loyaltyOf(user)[1].tier.percent)
+        let charged = ArrayList<(Float64, ?Float64)>()
+        for (row in rows.getItems()) {
+            let fields = row.asObject()
+            let list = number(listPrices, (integer(fields, "part_id") ?? 0).toString())
+            let price = discountedPrice(list, percent)
+            let listPrice: ?Float64 = if (price == list) { None } else { list }
+            fields.put("price", JsonFloat(price))
+            fields.put("list_price", listPrice.map { p: Float64 => (JsonFloat(p) as JsonValue).getOrThrow() } ?? JsonNull())
+            charged.add((price, listPrice))
+        }
+        let order = db.json("with req as (select (x->>'part_id')::int as part_id, (x->>'quantity')::int as quantity, " +
+            "(x->>'price')::numeric as price, (x->>'list_price')::numeric as list_price " +
             "from jsonb_array_elements($2::jsonb) x), ok as (select count(*) = (select count(*) from req) as all_known " +
             "from req join catalog_parts c on c.id = req.part_id), o as (insert into part_orders " +
-            "(user_id, order_id, purchase_date) select $1, 'CM-' || upper(substr(md5(random()::text), 1, 8)), now() " +
+            "(user_id, order_id, purchase_date, client_discount_percent) select $1, " +
+            "'CM-' || upper(substr(md5(random()::text), 1, 8)), now(), $3::numeric " +
             "from ok where all_known returning id, order_id), i as (insert into part_order_items " +
-            "(part_order_id, part_id, name, brand, article, quantity, price, source) select o.id, 'CAT-' || c.id, " +
-            "c.name, c.brand, c.article, req.quantity, c.price, 'catalog' from o, req join catalog_parts c " +
+            "(part_order_id, part_id, name, brand, article, quantity, price, list_price, source) select o.id, 'CAT-' || c.id, " +
+            "c.name, c.brand, c.article, req.quantity, req.price, req.list_price, 'catalog' from o, req join catalog_parts c " +
             "on c.id = req.part_id returning price * quantity as line_total) select json_build_object('id', o.id, " +
             "'order_id', o.order_id, 'total', (select sum(line_total) from i))::text from o",
-            [user.id.toString(), rows.toString()])
+            [user.id.toString(), rows.toString(), clientDiscountFromItems(charged.toArray()).toString()])
         if (order is JsonNull) {
             throw ApiError(400, "Unknown catalog parts")
         }
@@ -399,7 +423,7 @@ public class Account {
 
     func partOrderItem(request: Request): Response {
         let user = auth.requireUser(request)
-        let item = db.json("select (to_jsonb(i) || jsonb_build_object('order_id', o.order_id, " +
+        let item = db.json("select ((to_jsonb(i) - 'vendor_price') || jsonb_build_object('order_id', o.order_id, " +
             "'purchase_date', o.purchase_date))::text from part_order_items i join part_orders o " +
             "on o.id = i.part_order_id where o.id = $1 and i.id = $2 and o.user_id = $3",
             [request.intParam("orderId").toString(), request.intParam("itemId").toString(), user.id.toString()])
@@ -536,4 +560,18 @@ func number(data: JsonObject, key: String): Float64 {
         case Some(v) where v is JsonFloat => v.asFloat().getValue()
         case _ => 0.0
     }
+}
+
+func withVisitDiscounts(data: JsonObject): JsonObject {
+    if (let Some(list) <- data.get("visits")) {
+        for (visit in list.asArray().getItems()) {
+            let fields = visit.asObject()
+            let discount = discountVisitTotal(number(fields, "cost"), number(fields, "client_discount_percent"))
+            fields.put("cost", JsonFloat(discount.total))
+            fields.put("list_cost", if (discount.percent > 0.0) { JsonFloat(discount.listTotal) } else { JsonNull() })
+            fields.put("discount_percent", JsonFloat(discount.percent))
+            fields.put("discount_saved", JsonFloat(discount.saved))
+        }
+    }
+    data
 }

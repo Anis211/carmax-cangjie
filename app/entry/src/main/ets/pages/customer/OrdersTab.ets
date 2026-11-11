@@ -3,6 +3,7 @@ import { formatDate, formatMoney } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, GAP, HEADING_SIZE, KICKER_SIZE, TITLE_SIZE } from '../../core/Theme';
 import { AppButton } from '../../components/AppButton';
 import { Card } from '../../components/Card';
+import { DiscountLine } from '../../components/DiscountLine';
 import { EmptyState } from '../../components/EmptyState';
 import { StatusPill } from '../../components/StatusPill';
 
@@ -27,6 +28,10 @@ export struct OrdersTab {
         .width('100%')
         Text(`${formatDate(order.purchase_date)} · позиций: ${order.items.length} · ${formatMoney(order.total)}`)
           .fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
+        if (order.reference_total !== null) {
+          DiscountLine({ listTotal: order.reference_total,
+            label: `Скидка за ремонт в нашем сервисе (${order.discount_percent}%)`, saved: order.discount_saved })
+        }
         Text('Подробнее ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
       }
     }
