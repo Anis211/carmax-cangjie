@@ -7,11 +7,12 @@ LOG=$(mktemp)
 ADMIN_PHONE=+77011000004
 ADMIN_KEY=smoke-admin-key-0123456789
 failures=0
+. scripts/fake-vendors.sh
 
-AUTH_TRUST_PROXY=1 ADMIN_PHONES=$ADMIN_PHONE ADMIN_KEY=$ADMIN_KEY ./target/release/bin/main --reset > "$LOG" 2>&1 &
+PYTHON_EXE="$FAKE_PYTHON_DIR/python" AUTH_TRUST_PROXY=1 ADMIN_PHONES=$ADMIN_PHONE ADMIN_KEY=$ADMIN_KEY ./target/release/bin/main --reset > "$LOG" 2>&1 &
 SERVER=$!
 STREAM=$(mktemp)
-trap 'kill $SERVER 2>/dev/null; rm -f "$LOG" "$STREAM"' EXIT
+trap 'kill $SERVER 2>/dev/null; rm -rf "$LOG" "$STREAM" "$FAKE_PYTHON_DIR"' EXIT
 for _ in $(seq 1 30); do
     curl -s "$BASE/api/health" > /dev/null && break
     sleep 1
@@ -131,13 +132,49 @@ done
 expect "overview archive" '"archive":[]' -H "$AUTH" "$BASE/api/account/overview"
 expect "part lifespan state" '"state":"' -X POST -H "$AUTH" -d '{"part_ids":[6]}' "$BASE/api/account/vehicles/1/part-lifespan"
 expect "discount card next step" '"next_step":"До уровня «Серебро»' -H "$AUTH" "$BASE/api/account/discount-card"
-expect "catalog" '"name":"Тормоза"' "$BASE/api/catalog"
-expect "order needs a token" 'You need to sign in' -X POST -d '{"items":[{"part_id":1,"quantity":1}]}' "$BASE/api/account/part-orders"
-expect "order rejects bad lines" 'Invalid order items' -X POST -H "$AUTH" -d '{"items":[{"part_id":1,"quantity":0}]}' "$BASE/api/account/part-orders"
-expect "order rejects duplicate lines" 'Invalid order items' -X POST -H "$AUTH" -d '{"items":[{"part_id":1,"quantity":1},{"part_id":1,"quantity":2}]}' "$BASE/api/account/part-orders"
-expect "order rejects unknown parts" 'Unknown catalog parts' -X POST -H "$AUTH" -d '{"items":[{"part_id":9999,"quantity":1}]}' "$BASE/api/account/part-orders"
-expect "order applies the loyalty card" '"total":12300' -X POST -H "$AUTH" -d '{"items":[{"part_id":1,"quantity":3}]}' "$BASE/api/account/part-orders"
-expect "order records the list price" '"list_price":4200' -H "$AUTH" "$BASE/api/account/overview"
+expect "catalog needs a token" 'You need to sign in' -X POST -d "{\"vin\":\"$VIN\"}" "$BASE/api/catalog/vehicle"
+expect "catalog rejects a bad VIN" 'invalid_vin' -X POST -H "$AUTH" -d '{"vin":"123"}' "$BASE/api/catalog/vehicle"
+VEHICLE=$(curl -s -X POST -H "$AUTH" -d "{\"vin\":\"$VIN\"}" "$BASE/api/catalog/vehicle")
+check "catalog finds the car" '"make":"TOYOTA"' "$VEHICLE"
+check "catalog lists its groups" '"is_link":true,"parent_id":"10"' "$VEHICLE"
+check "catalog reads the model year" '"year":2019' "$VEHICLE"
+UNITS=$(curl -s -X POST -H "$AUTH" -d "{\"vin\":\"$VIN\",\"group_id\":\"11\"}" "$BASE/api/catalog/units")
+check "catalog lists a group's units" '"id":"500"' "$UNITS"
+check "catalog serves unit images at source size" 'https://img.laximo.ru/TOY/source/a.gif' "$UNITS"
+PARTS=$(curl -s -X POST -H "$AUTH" -d "{\"vin\":\"$VIN\",\"unit_id\":\"500\"}" "$BASE/api/catalog/parts")
+check "catalog lists a unit's parts" '"article":"04465-33471"' "$PARTS"
+for body in "$VEHICLE" "$UNITS" "$PARTS"; do
+    if printf '%s' "$body" | grep -q 'ssd'; then
+        echo "FAIL  catalog leaks a Rossko ssd"
+        failures=$((failures + 1))
+    else
+        echo "ok    catalog hides the Rossko ssd"
+    fi
+done
+expect "catalog refuses an unseen unit" 'unit_not_found' -X POST -H "$AUTH" -d "{\"vin\":\"$VIN\",\"unit_id\":\"999\"}" "$BASE/api/catalog/parts"
+expect "offers need a token" 'You need to sign in' -X POST -d '{"article":"04465-33471"}' "$BASE/api/catalog/offers"
+expect "offers reject a non-article" 'not a part-number shape' -X POST -H "$AUTH" -d '{"article":"brake pads"}' "$BASE/api/catalog/offers"
+OFFERS=$(curl -s -X POST -H "$AUTH" -d '{"article":"04465-33471","name":"Колодки тормозные"}' "$BASE/api/catalog/offers")
+check "offers rank the cheapest stocked part first" '"offers":[{"quote_id":"' "$OFFERS"
+check "offers charge the retail price with the card" '"brand":"TRW","article":"GDB3425","name":"TRW GDB3425","price":16400,"list_price":16800,"discount_percent":2' "$OFFERS"
+check "offers include the original part" '"brand":"TOYOTA"' "$OFFERS"
+if printf '%s' "$OFFERS" | grep -q 'vendor_price\|"source"'; then
+    echo "FAIL  offers leak the vendor or its price"
+    failures=$((failures + 1))
+else
+    echo "ok    offers hide the vendor and its price"
+fi
+QUOTE=$(printf '%s' "$OFFERS" | sed -n 's/^{"success":true,"article":"04465-33471","offers":\[{"quote_id":"\([0-9a-f]*\)".*/\1/p')
+expect "order needs a token" 'You need to sign in' -X POST -d "{\"items\":[{\"quote_id\":\"$QUOTE\",\"quantity\":1}]}" "$BASE/api/account/part-orders"
+expect "order rejects bad lines" 'Invalid order items' -X POST -H "$AUTH" -d "{\"items\":[{\"quote_id\":\"$QUOTE\",\"quantity\":0}]}" "$BASE/api/account/part-orders"
+expect "order rejects duplicate lines" 'Invalid order items' -X POST -H "$AUTH" -d "{\"items\":[{\"quote_id\":\"$QUOTE\",\"quantity\":1},{\"quote_id\":\"$QUOTE\",\"quantity\":2}]}" "$BASE/api/account/part-orders"
+expect "order rejects catalog ids" 'Invalid order items' -X POST -H "$AUTH" -d '{"items":[{"part_id":1,"quantity":1}]}' "$BASE/api/account/part-orders"
+expect "order rejects an unknown quote" 'Offer has expired' -X POST -H "$AUTH" -d '{"items":[{"quote_id":"00000000000000000000000000000000","quantity":1}]}' "$BASE/api/account/part-orders"
+OTHER="Authorization: Bearer $(login +77011000003)"
+expect "order refuses another client's quote" 'Offer has expired' -X POST -H "$OTHER" -d "{\"items\":[{\"quote_id\":\"$QUOTE\",\"quantity\":1}]}" "$BASE/api/account/part-orders"
+expect "order charges the quoted price" '"total":32800' -X POST -H "$AUTH" -d "{\"items\":[{\"quote_id\":\"$QUOTE\",\"quantity\":2}]}" "$BASE/api/account/part-orders"
+expect "order records the list price" '"list_price":16800' -H "$AUTH" "$BASE/api/account/overview"
+expect "order keeps the vendor article" '"article":"GDB3425"' -H "$AUTH" "$BASE/api/account/overview"
 expect "placed order is active" '"order_id":"CM-' -H "$AUTH" "$BASE/api/account/overview"
 
 post -d '{"phone":"+77020000009"}' "$BASE/api/auth/send-code" > /dev/null
@@ -184,7 +221,7 @@ expect "me shows the elevation" '"admin_elevated":true' -H "$ADMIN" "$BASE/api/a
 expect "admin stream is admin-only" 'Forbidden' -H "$AUTH" "$BASE/api/admin/events/stream"
 curl -s -N -m 4 -H "$ADMIN" "$BASE/api/admin/events/stream" > "$STREAM" &
 sleep 1
-post -H "$AUTH" -d '{"items":[{"part_id":2,"quantity":1}]}' "$BASE/api/account/part-orders" > /dev/null
+post -H "$AUTH" -d "{\"items\":[{\"quote_id\":\"$QUOTE\",\"quantity\":1}]}" "$BASE/api/account/part-orders" > /dev/null
 sleep 1
 check "admin stream sees a new order" '"type":"order.created"' "$(cat "$STREAM")"
 expect "catalog part lookup is admin-only" 'Admin key required' -X POST -H "$AUTH" -d '{}' "$BASE/api/search/resolveCatalogPart"

@@ -46,7 +46,7 @@ func routes(db: Db, auth: Auth, account: Account): Router {
     Images(db).register(router)
     Platform(db, auth).register(router)
     Search(db, auth).register(router)
-    router.get("/api/catalog", { _ => catalogTree(db) })
+    CatalogService(db, auth, account).register(router)
     router.get("/api/health", { _ =>
         let data = JsonObject()
         data.put("service", JsonString("carmax-server"))

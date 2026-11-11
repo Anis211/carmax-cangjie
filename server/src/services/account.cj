@@ -375,47 +375,42 @@ public class Account {
         if (lines.size == 0 || lines.size > MAX_ORDER_LINES) {
             throw invalid
         }
-        let parts = HashSet<Int64>()
+        let quoteIds = HashSet<String>()
         let rows = JsonArray()
         for (line in lines) {
             if (!(line is JsonObject)) {
                 throw invalid
             }
             let fields = line.asObject()
-            let partId = integer(fields, "part_id") ?? throw invalid
+            let quoteId = text(fields, "quote_id")
             let quantity = integer(fields, "quantity") ?? throw invalid
-            if (partId <= 0 || quantity < 1 || quantity > MAX_LINE_QUANTITY || !parts.add(partId)) {
+            if (!isQuoteId(quoteId) || quantity < 1 || quantity > MAX_LINE_QUANTITY || !quoteIds.add(quoteId)) {
                 throw invalid
             }
-            rows.add(jsonOf([("part_id", JsonInt(partId)), ("quantity", JsonInt(quantity))]))
+            rows.add(jsonOf([("quote_id", JsonString(quoteId)), ("quantity", JsonInt(quantity))]))
         }
-        let listPrices = db.json("select coalesce(jsonb_object_agg(id::text, price), '{}')::text from catalog_parts " +
-            "where id = any($1::int[])", ["{${String.join(parts.toArray().map { id => id.toString() }, delimiter: ",")}}"]).asObject()
-        let percent = Float64(loyaltyOf(user)[1].tier.percent)
-        let charged = ArrayList<(Float64, ?Float64)>()
-        for (row in rows.getItems()) {
-            let fields = row.asObject()
-            let list = number(listPrices, (integer(fields, "part_id") ?? 0).toString())
-            let price = discountedPrice(list, percent)
-            let listPrice: ?Float64 = if (price == list) { None } else { list }
-            fields.put("price", JsonFloat(price))
-            fields.put("list_price", listPrice.map { p: Float64 => (JsonFloat(p) as JsonValue).getOrThrow() } ?? JsonNull())
-            charged.add((price, listPrice))
-        }
-        let order = db.json("with req as (select (x->>'part_id')::int as part_id, (x->>'quantity')::int as quantity, " +
-            "(x->>'price')::numeric as price, (x->>'list_price')::numeric as list_price " +
-            "from jsonb_array_elements($2::jsonb) x), ok as (select count(*) = (select count(*) from req) as all_known " +
-            "from req join catalog_parts c on c.id = req.part_id), o as (insert into part_orders " +
+        let quoted = db.json("select coalesce(jsonb_agg(jsonb_build_object('price', q.price, 'list_price', q.list_price)), '[]')::text " +
+            "from part_quotes q where q.user_id = $1 and q.expires_at > now() and q.id in " +
+            "(select x->>'quote_id' from jsonb_array_elements($2::jsonb) x)", [user.id.toString(), rows.toString()]).asArray()
+        let charged = quoted.getItems() |> map { entry: JsonValue =>
+            let fields = entry.asObject()
+            let list: ?Float64 = if (fields.get("list_price").getOrThrow() is JsonNull) { None } else { number(fields, "list_price") }
+            (number(fields, "price"), list)
+        } |> collectArray
+        let order = db.json("with req as (select x->>'quote_id' as quote_id, (x->>'quantity')::int as quantity " +
+            "from jsonb_array_elements($2::jsonb) x), live as (select q.*, req.quantity from req join part_quotes q " +
+            "on q.id = req.quote_id and q.user_id = $1 and q.expires_at > now()), ok as (select count(*) = " +
+            "(select count(*) from req) as all_known from live), o as (insert into part_orders " +
             "(user_id, order_id, purchase_date, client_discount_percent) select $1, " +
             "'CM-' || upper(substr(md5(random()::text), 1, 8)), now(), $3::numeric " +
             "from ok where all_known returning id, order_id), i as (insert into part_order_items " +
-            "(part_order_id, part_id, name, brand, article, quantity, price, list_price, source) select o.id, 'CAT-' || c.id, " +
-            "c.name, c.brand, c.article, req.quantity, req.price, req.list_price, 'catalog' from o, req join catalog_parts c " +
-            "on c.id = req.part_id returning price * quantity as line_total) select json_build_object('id', o.id, " +
-            "'order_id', o.order_id, 'total', (select sum(line_total) from i))::text from o",
-            [user.id.toString(), rows.toString(), clientDiscountFromItems(charged.toArray()).toString()])
+            "(part_order_id, part_id, name, brand, article, quantity, price, vendor_price, list_price, source, delivery_label) " +
+            "select o.id, live.id, live.name, live.brand, live.article, live.quantity, live.price, live.vendor_price, " +
+            "live.list_price, live.source, live.delivery_label from o, live returning price * quantity as line_total) " +
+            "select json_build_object('id', o.id, 'order_id', o.order_id, 'total', (select sum(line_total) from i))::text from o",
+            [user.id.toString(), rows.toString(), clientDiscountFromItems(charged).toString()])
         if (order is JsonNull) {
-            throw ApiError(400, "Unknown catalog parts")
+            throw ApiError(400, "Offer has expired. Refresh the offers and try again.")
         }
         bus.publish("order.created", order.asObject().get("id").getOrThrow().asInt().getValue())
         ok(jsonOf([("order", order)]), status: 201)
@@ -574,4 +569,8 @@ func withVisitDiscounts(data: JsonObject): JsonObject {
         }
     }
     data
+}
+
+func isQuoteId(value: String): Bool {
+    value.size == Int64(QUOTE_ID_BYTES) * 2 && (value.toRuneArray() |> all { r: Rune => r.isAsciiNumber() || (r >= r'a' && r <= r'f') })
 }

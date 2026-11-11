@@ -366,3 +366,25 @@ class VendorFanOutTest {
         @Expect(ranked[1].vendorPrice, 30000.0)
     }
 }
+
+@Test
+class VendorOfferCacheTest {
+    @TestCase
+    func servesTheLastAnswerOnlyWhenTheVendorFails(): Unit {
+        let db = oemTestDb()
+        let fresh = VendorResult(OriginalPart("Колодки", "TOYOTA", "g-1", "0446533471"),
+            ArrayList<VendorOffer>([stocked("rossko", "TRW", "GDB3425", 12000.0, 4, "2026-08-01")]))
+        @Expect(refEq(withOfferCacheFallback(db, "rossko", "04465-33471", fresh), fresh), true)
+        let failed = VendorResult(None, ArrayList<VendorOffer>(), failed: true)
+        let served = withOfferCacheFallback(db, "Rossko", "0446533471", failed)
+        @Expect(served.failed, false)
+        @Expect(served.original?.guid, Some("g-1"))
+        let offer = served.analogs[0]
+        @Expect((offer.brand, offer.article, offer.source, offer.stocks[0].place, offer.stocks[0].deliveryStart) ==
+            ("TRW", "GDB3425", "rossko", "Astana", "2026-08-01"), true)
+        @Expect(rankSessionAnalogOffers(served.analogs)[0].vendorPrice, 12000.0)
+        @Expect(withOfferCacheFallback(db, "shatem", "0446533471", failed).failed, true)
+        @Expect(writeVendorOfferCache(db, "rossko", "0446533471", VendorResult(None, ArrayList<VendorOffer>())), false)
+        @Expect(db.json("select count(*) from ai_cache where key like 'offers:%' and expires_at < now() + interval '11 minutes'", []).asInt().getValue(), 1)
+    }
+}

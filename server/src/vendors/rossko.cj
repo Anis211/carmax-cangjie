@@ -111,6 +111,14 @@ public func rosskoCatalog(db: Db, vin: String, includeCategories!: Bool = true, 
     result.put("categories", categories)
     result.put("groups", groups)
     result.put("vinLookup", lookup)
+    let vehicle = JsonObject()
+    vehicle.put("make", JsonString(boundedVendorText(car.get("brand"), MAX_MAKE_LENGTH) ?? ""))
+    vehicle.put("model", JsonString(boundedVendorText(car.get("name"), MAX_MODEL_LENGTH) ?? ""))
+    vehicle.put("year", yearOf(car).map { year: Int64 => (JsonInt(year) as JsonValue).getOrThrow() } ?? JsonNull())
+    vehicle.put("ssd", JsonString(ssd))
+    vehicle.put("catalogId", JsonString(catalog))
+    vehicle.put("vehicleId", JsonString(vehicleId))
+    result.put("vehicle", vehicle)
     result
 }
 

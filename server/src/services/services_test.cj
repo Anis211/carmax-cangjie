@@ -195,3 +195,25 @@ class ServicesTest {
         @Expect(guard.acquire("+77011000002").isNone(), true)
     }
 }
+
+@Test
+class CatalogShapeTest {
+    @TestCase
+    func keepsOnlyNamedGroupsWithALinkFlag(): Unit {
+        let raw = JsonValue.fromStr("[{\"id\": 10, \"name\": \"Тормоза\", \"isLink\": false}, {\"id\": \"11\", \"name\": \" Колодки \", \"isLink\": true, \"parentId\": \"10\"}, " +
+            "{\"id\": \"12\", \"name\": \"x\", \"isLink\": true}, {\"id\": \"13\", \"name\": \"Без флага\"}, {\"name\": \"Без id\", \"isLink\": true}, 7]")
+        let groups = compressGroups(raw)
+        @Expect(groups.size(), 2)
+        @Expect(groups[0].toString(), "{\"id\":\"10\",\"name\":\"Тормоза\",\"is_link\":false,\"parent_id\":null}")
+        @Expect(groups[1].toString(), "{\"id\":\"11\",\"name\":\"Колодки\",\"is_link\":true,\"parent_id\":\"10\"}")
+        @Expect(compressGroups(None).size(), 0)
+    }
+
+    @TestCase
+    func acceptsOnlyServerMintedQuoteIds(): Unit {
+        @Expect(isQuoteId("0123456789abcdef0123456789abcdef"), true)
+        for (bad in ["", "0123456789ABCDEF0123456789ABCDEF", "0123456789abcdef", "0123456789abcdef0123456789abcdeg", "1' or '1'='1"]) {
+            @Expect(isQuoteId(bad), false)
+        }
+    }
+}
