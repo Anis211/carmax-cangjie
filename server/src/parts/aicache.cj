@@ -20,8 +20,8 @@ public func readAiCache(db: Db, key: String): ?JsonObject {
     }
 }
 
-public func writeAiCache(db: Db, key: String, value: JsonObject): Unit {
-    let seconds = match (Int64.tryParse(getVariable("GEMINI_OEM_CACHE_TTL_SECONDS") ?? "")) {
+public func writeAiCache(db: Db, key: String, value: JsonObject, ttlVariable!: String = "GEMINI_OEM_CACHE_TTL_SECONDS"): Unit {
+    let seconds = match (Int64.tryParse(getVariable(ttlVariable) ?? "")) {
         case Some(configured) where configured > 0 => configured
         case _ => DEFAULT_AI_CACHE_SECONDS
     }

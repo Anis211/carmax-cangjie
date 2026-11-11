@@ -87,8 +87,11 @@ export interface CarHistory {
 
 export interface LifespanEstimate {
   ok: boolean;
-  min_km: number;
-  max_km: number;
+  min_km: number | null;
+  max_km: number | null;
+  months_min: number;
+  months_max: number;
+  overview: string;
   state: string;
   label: string;
   position: number;

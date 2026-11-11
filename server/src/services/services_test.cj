@@ -35,30 +35,10 @@ class ServicesTest {
     }
 
     @TestCase
-    func looksUpTypicalPartLifespans(): Unit {
-        @Expect(typicalLifespan("Колодки тормозные передние")?.minKm, Some(30000))
-        @Expect(typicalLifespan("Фильтр масляный")?.maxKm, Some(10000))
-        @Expect(typicalLifespan("Фильтр салонный угольный")?.maxKm, Some(30000))
-        @Expect(typicalLifespan("Гайка ступицы").isNone(), true)
-    }
-
-    @TestCase
     func cleansNamesAndMasksPhones(): Unit {
         @Expect(normalizeName("  Новый \t  Клиент \n"), "Новый Клиент")
         @Expect(maskPhone("+77011000001"), "+7******0001")
         @Expect(maskPhone("123"), "***")
-    }
-
-    @TestCase
-    func placesPartsOnTheirLifespanSchedule(): Unit {
-        let pads = LifespanKm(30000, 50000)
-        @Expect(lifespanProgress(pads, 1.0).state, "fresh")
-        @Expect(lifespanProgress(pads, 12.0).state, "steady")
-        @Expect(lifespanProgress(pads, 20.0).state, "approaching")
-        @Expect(lifespanProgress(pads, 30.0).state, "due")
-        @Expect(lifespanProgress(pads, 41.0).label, "Расчётный срок вышел")
-        @Expect(lifespanProgress(pads, 80.0).position, 1.0)
-        @Expect(lifespanProgress(pads, 0.0).windowStart, 0.6)
     }
 
     @TestCase

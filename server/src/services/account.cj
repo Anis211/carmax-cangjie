@@ -5,8 +5,10 @@ import std.convert.*
 import std.time.*
 import stdx.encoding.json.*
 import stdx.net.http.*
+import carmax_server.ai.*
 import carmax_server.http.*
 import carmax_server.models.*
+import carmax_server.parts.*
 import carmax_server.storage.*
 import carmax_server.util.*
 import carmax_server.vendors.*
@@ -17,6 +19,11 @@ public const VIN_LOOKUP_PATH = "/api/account/vin-lookup"
 let vinLookups = FixedWindowLimiter(VIN_LOOKUPS_PER_MINUTE, Duration.minute)
 const MAX_MILEAGE = 10_000_000
 const MAX_LIFESPAN_PARTS = 8
+const LIFESPAN_REQUESTS_PER_WINDOW = 150
+const LIFESPAN_ESTIMATES_PER_WINDOW = 80
+let lifespanRequests = FixedWindowLimiter(LIFESPAN_REQUESTS_PER_WINDOW, Duration.minute * 5)
+let lifespanEstimates = FixedWindowLimiter(LIFESPAN_ESTIMATES_PER_WINDOW, Duration.minute * 15)
+let LIFESPAN_REQUEST_BUDGET = Duration.second * 45
 const MAX_MARK_IDS = 50
 const EVENTS_PAGE = 100
 const MAX_TEXT = 80
@@ -222,6 +229,9 @@ public class Account {
 
     func partLifespan(request: Request): Response {
         let user = auth.requireUser(request)
+        if (let Some(retryAfter) <- lifespanRequests.check("lifespan:req:${user.id}")) {
+            return fail(429, "Too many requests", data: jsonOf([("retry_after_seconds", JsonInt(retryAfter))]))
+        }
         let car = ownedCar(request, user)
         let ids = HashSet<Int64>()
         if (let Some(raw) <- request.json().get("part_ids")) {
@@ -246,22 +256,47 @@ public class Account {
         if (fitted is JsonNull) {
             throw ApiError(400, "Unknown parts for this vehicle")
         }
-        let estimates = JsonArray()
-        for (part in fitted.asArray().getItems()) {
-            let fields = part.asObject()
-            let estimate = match (typicalLifespan(fields.get("name").getOrThrow().asString().getValue())) {
-                case Some(km) =>
-                    let progress = lifespanProgress(km, number(fields, "elapsed_months"))
-                    jsonOf([("ok", JsonBool(true)), ("min_km", JsonInt(km.minKm)), ("max_km", JsonInt(km.maxKm)),
-                        ("source", JsonString("reference_table")), ("state", JsonString(progress.state)),
-                        ("label", JsonString(progress.label)), ("position", JsonFloat(progress.position)),
-                        ("window_start", JsonFloat(progress.windowStart)),
-                        ("months_min", JsonFloat(progress.monthsMin)), ("months_max", JsonFloat(progress.monthsMax))])
-                case None => jsonOf([("ok", JsonBool(false)), ("reason", JsonString("unknown_part"))])
+        let context = CarContext("saved_car", car.make ?? "", car.model ?? "", car.year, car.engine ?? "", [])
+        let carLabel = String.join([car.make ?? "", car.model ?? "", car.year.map { y: Int64 => y.toString() } ?? ""] |>
+            filter { piece: String => piece != "" } |> collectArray, delimiter: " ")
+        let deadline = MonoTime.now() + LIFESPAN_REQUEST_BUDGET
+        let client = genaiClient()
+        let extractor = chatClient()
+        let running = fitted.asArray().getItems() |> map { part: JsonValue =>
+            spawn {
+                let fields = part.asObject()
+                let name = fields.get("name").getOrThrow().asString().getValue()
+                let estimate = readLifespanCache(db, context, name, "") ?? if (let Some(_) <- lifespanEstimates.check("lifespan:est:${user.id}")) {
+                    Lifespan.failed("rate_limited")
+                } else {
+                    let fresh = estimatePartLifespan(name, client, extractor, carLabel: carLabel, mileage: car.mileage, deadline: deadline)
+                    writeLifespanCache(db, context, name, "", fresh)
+                    fresh
+                }
+                jsonOf([("part_id", fields.get("id").getOrThrow()), ("estimate", lifespanJson(estimate, number(fields, "elapsed_months")))])
             }
-            estimates.add(jsonOf([("part_id", fields.get("id").getOrThrow()), ("estimate", estimate)]))
+        } |> collectArray
+        let estimates = JsonArray()
+        for (task in running) {
+            estimates.add(task.get())
         }
         ok(jsonOf([("estimates", estimates)]))
+    }
+
+    func lifespanJson(estimate: Lifespan, elapsedMonths: Float64): JsonObject {
+        let json = estimate.toJson()
+        if (let Some(progress) <- lifespanProgress(estimate, elapsedMonths)) {
+            json.put("state", JsonString(progress.state))
+            json.put("label", JsonString(progress.label))
+            json.put("tone", JsonString(progress.tone))
+            json.put("position", JsonFloat(progress.position))
+            json.put("window_start", JsonFloat(progress.windowStart))
+            json.put("elapsed_months", JsonFloat(progress.elapsedMonths))
+            json.put("assumes_mileage", JsonBool(progress.assumesMileage))
+            json.put("remaining", progress.remainingMonths.map { m: Float64 => (JsonString(formatMonthsRu(m)) as JsonValue).getOrThrow() } ?? JsonNull())
+            json.put("overrun", progress.overrunMonths.map { m: Float64 => (JsonString(formatMonthsRu(m)) as JsonValue).getOrThrow() } ?? JsonNull())
+        }
+        json
     }
 
     func notifications(request: Request): Response {

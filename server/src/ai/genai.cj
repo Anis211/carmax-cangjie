@@ -12,6 +12,10 @@ import carmax_server.util.*
 
 const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta/models"
 const DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"
+const DEFAULT_CHAT_MODEL = "gpt-5.6-luna"
+const DEFAULT_LANYI_BASE_URL = "https://lanyiapi.com/v1"
+const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+const DEFAULT_GEMINI_CHAT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 const DEFAULT_BUDGET_MILLIS = 20_000
 const MAX_LOG_ENTRIES = 160
 const MAX_LOG_TEXT = 16_000
@@ -141,6 +145,37 @@ public func maskIdentifier(value: String): String {
         return "*" * runes.size
     }
     "${"*" * (runes.size - MASK_VISIBLE)}${String(runes[runes.size - MASK_VISIBLE..])}"
+}
+
+public func chatProvider(): (String, QwenBackend) {
+    let requested = (getVariable("CHAT_PROVIDER") ?? "").trimAscii().toAsciiLower()
+    let model = nonEmpty(getVariable("AI_CHAT_MODEL")) ?? DEFAULT_CHAT_MODEL
+    if (requested == "gemini") {
+        let base = nonEmpty(getVariable("GEMINI_CHAT_BASE_URL")).map { url: String => withoutTrailingSlashes(url) } ?? DEFAULT_GEMINI_CHAT_BASE_URL
+        let geminiModel = nonEmpty(getVariable("GEMINI_CHAT_MODEL")) ?? nonEmpty(getVariable("GEMINI_MODEL")) ?? DEFAULT_GEMINI_MODEL
+        return ("gemini", QwenBackend(base, "GEMINI_API_KEY", geminiModel, "", ""))
+    }
+    if (let Some(qwen) <- QWEN_BACKENDS.get(requested)) {
+        let qwenModel = nonEmpty(getVariable("QWEN_CHAT_MODEL")) ?? nonEmpty(getVariable("QWEN_MODEL")) ?? qwen.model
+        return (requested, QwenBackend(qwen.baseUrl, qwen.keyVar, qwenModel, "", ""))
+    }
+    if (nonEmpty(getVariable("LANYI_API_KEY")).isSome() && requested != "openai") {
+        let base = openAICompatibleBase(getVariable("LANYI_BASE_URL")) ?? DEFAULT_LANYI_BASE_URL
+        return ("lanyi", QwenBackend(base, "LANYI_API_KEY", model, "", ""))
+    }
+    ("openai", QwenBackend(openAICompatibleBase(getVariable("OPENAI_CHAT_BASE_URL")) ?? DEFAULT_OPENAI_BASE_URL,
+        "OPENAI_API_KEY", model, "", ""))
+}
+
+public func chatClient(transport!: Transport = httpsTransport): ?GenAI {
+    let (provider, backend) = chatProvider()
+    let key = nonEmpty(getVariable(backend.keyVar)) ?? return None
+    QwenClient(provider, backend, key.trimAscii(), transport)
+}
+
+func openAICompatibleBase(value: ?String): ?String {
+    let base = withoutTrailingSlashes(nonEmpty(value) ?? return None)
+    if (base.toAsciiLower().endsWith("/v1")) { base } else { "${base}/v1" }
 }
 
 public func genaiClient(transport!: Transport = httpsTransport): GenAI {
@@ -384,13 +419,13 @@ func chatBody(request: GenRequest, provider: String, backend: QwenBackend): Json
         } else {
             jsonObjectOf([("enabled", JsonBool(thinking))])
         })
-    } else {
+    } else if (provider == "dashscope") {
         body.put("enable_thinking", JsonBool(thinking))
     }
     if (request.googleSearch && getVariable("QWEN_WEB_SEARCH") != Some("0")) {
         if (provider == "openrouter") {
             body.put("tools", JsonArray([openRouterWebSearchTool()]))
-        } else {
+        } else if (provider == "dashscope") {
             body.put("enable_search", JsonBool(true))
         }
     }
@@ -592,4 +627,12 @@ func hostOf(url: String): String {
     let rest = if (url.contains("://")) { url[(url.indexOf("://") ?? 0) + 3..] } else { url }
     let end = min(rest.indexOf("/") ?? rest.size, rest.indexOf("?") ?? rest.size)
     rest[..end]
+}
+
+func withoutTrailingSlashes(url: String): String {
+    var trimmed = url.trimAscii()
+    while (trimmed.endsWith("/")) {
+        trimmed = trimmed[..trimmed.size - 1]
+    }
+    trimmed
 }

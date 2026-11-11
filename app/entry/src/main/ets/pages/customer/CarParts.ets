@@ -11,6 +11,13 @@ import { StatusPill, toneText } from '../../components/StatusPill';
 const MAX_PARTS = 8;
 const TRACK_HEIGHT = 8;
 
+function replacementInterval(estimate: LifespanEstimate): string {
+  if (estimate.min_km !== null && estimate.max_km !== null) {
+    return `Обычно заменяют через ${estimate.min_km.toLocaleString('ru-RU')}–${estimate.max_km.toLocaleString('ru-RU')} км`;
+  }
+  return `Обычно заменяют через ${estimate.months_min}–${estimate.months_max} мес.`;
+}
+
 interface BoardRow {
   part: RepairPart;
   estimate: LifespanEstimate | null;
@@ -69,8 +76,8 @@ export struct CarParts {
         .position({ x: `${estimate.window_start * 100}%` })
     }
     .width('100%')
-    Text(`Обычно заменяют через ${estimate.min_km.toLocaleString('ru-RU')}–${estimate.max_km.toLocaleString('ru-RU')} км`)
-      .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+    Text(replacementInterval(estimate)).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+    Text(estimate.overview).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
   }
 
   @Builder
