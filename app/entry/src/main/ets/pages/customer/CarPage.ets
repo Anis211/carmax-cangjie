@@ -102,6 +102,10 @@ export struct CarPage {
         label: 'Ресурс запчастей', secondary: true,
         action: () => this.nav.pushPath({ name: 'CarParts', param: this.carId })
       })
+      AppButton({
+        label: 'Каталог для этой машины', secondary: true,
+        action: () => this.nav.pushPath({ name: 'Catalog', param: history.car.vin })
+      })
     }
     if (history.car.unbound_at !== null) {
       Card() {

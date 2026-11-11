@@ -167,33 +167,77 @@ export interface EventPage {
   unread_notifications: number;
 }
 
-export interface CatalogPart {
-  id: number;
-  category: string;
-  unit: string;
-  name: string;
-  brand: string;
-  article: string;
-  price: number;
-  description: string;
+export interface CatalogVehicle {
+  vin: string;
+  make: string;
+  model: string;
+  year: number | null;
 }
 
-export interface CatalogUnit {
+export interface CatalogGroup {
+  id: string;
   name: string;
-  parts: CatalogPart[];
-}
-
-export interface CatalogCategory {
-  name: string;
-  units: CatalogUnit[];
+  is_link: boolean;
+  parent_id: string | null;
 }
 
 export interface CatalogResult {
-  categories: CatalogCategory[];
+  vehicle: CatalogVehicle;
+  groups: CatalogGroup[];
+}
+
+export interface CatalogUnit {
+  id: string;
+  name: string;
+  image_url: string | null;
+}
+
+export interface UnitsResult {
+  units: CatalogUnit[];
+}
+
+export interface UnitPart {
+  name: string;
+  article: string;
+  code: string;
+}
+
+export interface UnitPartsResult {
+  unit: CatalogUnit;
+  parts: UnitPart[];
+}
+
+export interface CatalogPlace {
+  vin: string;
+  group: CatalogGroup | null;
+  unit: CatalogUnit | null;
+}
+
+export interface PartQuery {
+  article: string;
+  name: string;
+}
+
+export interface PartOffer {
+  quote_id: string;
+  brand: string;
+  article: string;
+  name: string;
+  price: number;
+  list_price: number | null;
+  discount_percent: number;
+  delivery_label: string | null;
+  in_stock: boolean;
+  is_original: boolean;
+}
+
+export interface OffersResult {
+  article: string;
+  offers: PartOffer[];
 }
 
 export interface CartLine {
-  part: CatalogPart;
+  offer: PartOffer;
   quantity: number;
 }
 

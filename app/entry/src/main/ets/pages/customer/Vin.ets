@@ -64,7 +64,7 @@ export struct Vin {
             Text(this.car.vin).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
             AppButton({ label: 'Добавить в гараж', action: (): void => this.dialog.open() })
             AppButton({ label: 'Открыть каталог', secondary: true,
-              action: () => this.nav.pushPath({ name: 'Catalog' }) })
+              action: () => this.nav.pushPath({ name: 'Catalog', param: this.car?.vin ?? this.vin }) })
           }
         }
       }

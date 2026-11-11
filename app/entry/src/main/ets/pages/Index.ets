@@ -1,6 +1,6 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { api, enter, MeResult, setupStorage } from '../core/ApiClient';
-import { CatalogPart, PartOrder } from '../core/Models';
+import { CatalogPlace, PartOrder, PartQuery } from '../core/Models';
 import { SignIn } from './SignIn';
 import { ServerSettings } from './ServerSettings';
 import { Landing } from './Landing';
@@ -8,7 +8,7 @@ import { Account } from './customer/Account';
 import { CarPage } from './customer/CarPage';
 import { CarParts } from './customer/CarParts';
 import { OrderDetails } from './customer/OrderDetails';
-import { Catalog } from './customer/Catalog';
+import { Catalog, CatalogUnitPage, CatalogUnits } from './customer/Catalog';
 import { PartPage } from './customer/PartPage';
 import { Vin } from './customer/Vin';
 import { Order } from './customer/Order';
@@ -60,9 +60,13 @@ struct Index {
     } else if (name === 'OrderDetails') {
       OrderDetails({ order: param as PartOrder })
     } else if (name === 'Catalog') {
-      Catalog()
+      Catalog({ vin: typeof param === 'string' ? param as string : '' })
+    } else if (name === 'CatalogUnits') {
+      CatalogUnits({ place: param as CatalogPlace })
+    } else if (name === 'CatalogUnit') {
+      CatalogUnitPage({ place: param as CatalogPlace })
     } else if (name === 'PartPage') {
-      PartPage({ part: param as CatalogPart })
+      PartPage({ query: param as PartQuery })
     } else if (name === 'Vin') {
       Vin()
     } else if (name === 'Order') {

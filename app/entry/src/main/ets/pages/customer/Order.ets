@@ -8,7 +8,7 @@ import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
 
 interface OrderLine {
-  part_id: number;
+  quote_id: string;
   quantity: number;
 }
 
@@ -24,13 +24,13 @@ export struct Order {
   @State placing: boolean = false;
 
   total(): number {
-    return this.cart.reduce((sum: number, line: CartLine) => sum + line.part.price * line.quantity, 0);
+    return this.cart.reduce((sum: number, line: CartLine) => sum + line.offer.price * line.quantity, 0);
   }
 
   setQuantity(line: CartLine, quantity: number): void {
-    this.cart = quantity <= 0 ? this.cart.filter((other: CartLine) => other.part.id !== line.part.id) :
-      this.cart.map((other: CartLine): CartLine => other.part.id === line.part.id ?
-        { part: other.part, quantity: quantity } : other);
+    this.cart = quantity <= 0 ? this.cart.filter((other: CartLine) => other.offer.quote_id !== line.offer.quote_id) :
+      this.cart.map((other: CartLine): CartLine => other.offer.quote_id === line.offer.quote_id ?
+        { offer: other.offer, quantity: quantity } : other);
   }
 
   async place(): Promise<void> {
@@ -41,7 +41,7 @@ export struct Order {
     }
     this.placing = true;
     try {
-      const lines = this.cart.map((line: CartLine): OrderLine => ({ part_id: line.part.id, quantity: line.quantity }));
+      const lines = this.cart.map((line: CartLine): OrderLine => ({ quote_id: line.offer.quote_id, quantity: line.quantity }));
       const result = await api<OrderResult>('POST', '/api/account/part-orders', { 'items': lines });
       this.cart = [];
       promptAction.showToast({ message: `Заказ №${result.order.order_id} на ${formatMoney(result.order.total)} оформлен. ` +
@@ -64,8 +64,8 @@ export struct Order {
           }
           ForEach(this.cart, (line: CartLine) => {
             Card() {
-              Text(line.part.name).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
-              Text(`${line.part.brand} · ${formatMoney(line.part.price)} за шт.`).fontSize(CAPTION_SIZE)
+              Text(line.offer.name).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
+              Text(`${line.offer.brand} ${line.offer.article} · ${formatMoney(line.offer.price)} за шт.`).fontSize(CAPTION_SIZE)
                 .fontColor($r('app.color.muted'))
               Row() {
                 Counter() {
@@ -75,11 +75,11 @@ export struct Order {
                 .onInc(() => this.setQuantity(line, line.quantity + 1))
                 .onDec(() => this.setQuantity(line, line.quantity - 1))
                 Blank()
-                Text(formatMoney(line.part.price * line.quantity)).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
+                Text(formatMoney(line.offer.price * line.quantity)).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
               }
               .width('100%')
             }
-          }, (line: CartLine) => `${line.part.id}:${line.quantity}`)
+          }, (line: CartLine) => `${line.offer.quote_id}:${line.quantity}`)
           if (this.cart.length > 0) {
             Card() {
               Row() {
@@ -88,7 +88,7 @@ export struct Order {
                   .fontColor($r('app.color.copy'))
               }
               .width('100%')
-              Text('Скидка по карте лояльности применится при оформлении.')
+              Text('Цены зафиксированы на 2 часа с момента поиска; скидка по карте уже учтена.')
                 .fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
               Text('Самовывоз из сервиса Carmax. Оплата при получении, мы сообщим, когда запчасти поступят.')
                 .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))

@@ -1,0 +1,1 @@
+{"success":true,"vehicle":{"vin":"JT2BF22K1W0123456","make":"TOYOTA","model":"CAMRY","year":2019},"groups":[{"id":"10","name":"Тормоза","is_link":false,"parent_id":null},{"id":"11","name":"Колодки","is_link":true,"parent_id":"10"}]}
