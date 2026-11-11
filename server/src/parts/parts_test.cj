@@ -380,6 +380,8 @@ class VendorOfferCacheTest {
         @Expect(served.failed, false)
         @Expect(served.original?.guid, Some("g-1"))
         let offer = served.analogs[0]
+        @Expect((offer.cached, fresh.analogs[0].cached) == (true, false), true)
+        @Expect(rankSessionAnalogOffers(served.analogs)[0].cached, true)
         @Expect((offer.brand, offer.article, offer.source, offer.stocks[0].place, offer.stocks[0].deliveryStart) ==
             ("TRW", "GDB3425", "rossko", "Astana", "2026-08-01"), true)
         @Expect(rankSessionAnalogOffers(served.analogs)[0].vendorPrice, 12000.0)

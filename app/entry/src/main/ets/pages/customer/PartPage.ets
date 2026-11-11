@@ -13,6 +13,7 @@ export struct PartPage {
   @Prop query: PartQuery;
   @StorageLink('cart') cart: CartLine[] = [];
   @State offers: PartOffer[] = [];
+  @State fromSnapshot: boolean = false;
   @State error: string = '';
   @State loading: boolean = true;
 
@@ -24,8 +25,10 @@ export struct PartPage {
     this.loading = true;
     this.error = '';
     try {
-      this.offers = (await api<OffersResult>('POST', '/api/catalog/offers',
-        { 'article': this.query.article, 'name': this.query.name })).offers;
+      const result = await api<OffersResult>('POST', '/api/catalog/offers',
+        { 'article': this.query.article, 'name': this.query.name });
+      this.offers = result.offers;
+      this.fromSnapshot = result.from_snapshot;
     } catch (e) {
       this.error = (e as ApiError).message;
     } finally {
@@ -88,6 +91,10 @@ export struct PartPage {
             EmptyState({ title: 'Цены недоступны', text: this.error, actionLabel: 'Повторить', action: () => this.load() })
           } else if (this.offers.length === 0) {
             EmptyState({ title: 'Предложений нет', text: 'Поставщики не нашли эту деталь. Попробуйте позже или спросите Maxibot.' })
+          }
+          if (this.fromSnapshot) {
+            Text('Часть предложений — это недавно сохранённый снимок наличия, а не подтверждённый остаток на складе прямо сейчас.')
+              .fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
           }
           ForEach(this.offers, (offer: PartOffer) => {
             this.offerCard(offer)

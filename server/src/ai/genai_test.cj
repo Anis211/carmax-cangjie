@@ -179,3 +179,58 @@ class GenAiTest {
         @Expect(maskIdentifier(""), "(none)")
     }
 }
+
+let CHAT_VARIABLES = ["CHAT_PROVIDER", "AI_CHAT_MODEL", "GEMINI_API_KEY", "GEMINI_MODEL", "GEMINI_CHAT_MODEL", "GEMINI_CHAT_BASE_URL",
+    "LANYI_API_KEY", "LANYI_BASE_URL", "OPENAI_API_KEY", "OPENAI_CHAT_BASE_URL", "QWEN_CHAT_MODEL", "QWEN_MODEL"]
+
+func chatWith(variables: Array<(String, String)>): (String, QwenBackend) {
+    for (name in CHAT_VARIABLES) {
+        removeVariable(name)
+    }
+    for ((name, value) in variables) {
+        setVariable(name, value)
+    }
+    try {
+        chatProvider()
+    } finally {
+        for (name in CHAT_VARIABLES) {
+            removeVariable(name)
+        }
+    }
+}
+
+@Test
+class ChatProviderTest {
+    @TestCase
+    func routesChatToGeminiOnItsOpenAiCompatibleSurface(): Unit {
+        let (provider, backend) = chatWith([("CHAT_PROVIDER", "gemini"), ("GEMINI_API_KEY", "k"), ("GEMINI_MODEL", "gemini-3.6-flash")])
+        @Expect((provider, backend.keyVar, backend.model) == ("gemini", "GEMINI_API_KEY", "gemini-3.6-flash"), true)
+        @Expect(backend.baseUrl.endsWith("/v1beta/openai"), true)
+        let proxied = chatWith([("CHAT_PROVIDER", "gemini"), ("GEMINI_API_KEY", "k"),
+            ("GEMINI_CHAT_BASE_URL", "https://proxy.example.com/v1beta/openai/")])[1]
+        @Expect(proxied.baseUrl, "https://proxy.example.com/v1beta/openai")
+    }
+
+    @TestCase
+    func picksTheGeminiChatModelAndIgnoresTheOpenAiOne(): Unit {
+        @Expect(chatWith([("CHAT_PROVIDER", "gemini"), ("GEMINI_API_KEY", "k"), ("AI_CHAT_MODEL", "gpt-5.6-luna")])[1].model,
+            "gemini-3.6-flash")
+        @Expect(chatWith([("CHAT_PROVIDER", "gemini"), ("GEMINI_API_KEY", "k"), ("GEMINI_MODEL", "gemini-3.6-flash"),
+            ("GEMINI_CHAT_MODEL", "gemini-3.6-pro")])[1].model, "gemini-3.6-pro")
+    }
+
+    @TestCase
+    func aGeminiKeyAloneNeverTakesOverChat(): Unit {
+        @Expect(chatWith([("GEMINI_API_KEY", "k"), ("LANYI_API_KEY", "lan")])[0], "lanyi")
+        let (provider, backend) = chatWith([("GEMINI_API_KEY", "k"), ("OPENAI_API_KEY", "oa")])
+        @Expect((provider, backend.keyVar, backend.model, backend.baseUrl) ==
+            ("openai", "OPENAI_API_KEY", "gpt-5.6-luna", "https://api.openai.com/v1"), true)
+    }
+
+    @TestCase
+    func anExplicitOpenAiChoiceBeatsALanyiKey(): Unit {
+        let (provider, backend) = chatWith([("CHAT_PROVIDER", "openai"), ("LANYI_API_KEY", "lan"), ("OPENAI_API_KEY", "oa")])
+        @Expect((provider, backend.keyVar) == ("openai", "OPENAI_API_KEY"), true)
+        @Expect(chatWith([("LANYI_API_KEY", "lan"), ("LANYI_BASE_URL", "https://lan.example.com/")])[1].baseUrl, "https://lan.example.com/v1")
+    }
+}

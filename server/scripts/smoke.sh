@@ -157,6 +157,7 @@ expect "offers reject a non-article" 'not a part-number shape' -X POST -H "$AUTH
 OFFERS=$(curl -s -X POST -H "$AUTH" -d '{"article":"04465-33471","name":"Колодки тормозные"}' "$BASE/api/catalog/offers")
 check "offers rank the cheapest stocked part first" '"offers":[{"quote_id":"' "$OFFERS"
 check "offers charge the retail price with the card" '"brand":"TRW","article":"GDB3425","name":"TRW GDB3425","price":16400,"list_price":16800,"discount_percent":2' "$OFFERS"
+check "offers say they are live, not a snapshot" '"from_snapshot":false' "$OFFERS"
 check "offers include the original part" '"brand":"TOYOTA"' "$OFFERS"
 if printf '%s' "$OFFERS" | grep -q 'vendor_price\|"source"'; then
     echo "FAIL  offers leak the vendor or its price"

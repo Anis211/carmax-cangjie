@@ -202,6 +202,38 @@ class PartCompatibilityTest {
         @Expect((split.batches, split.offers.size, split.unverifiedCount) == (2, 21, 21), true)
     }
 
+    func manyAnalogs(count: Int64): Array<VendorOffer> {
+        (0..count) |> map { i: Int64 => analogOffer("B${i}", "A${i}") } |> collectArray
+    }
+
+    @TestCase
+    func scoresEveryBatchAndMapsVerdictsToGlobalIndexes(): Unit {
+        let client = FakeGenAI().answer("{\"results\": [{\"index\": 3, \"percent\": 10}, {\"index\": 4, \"percent\": 95}]}")
+            .answer("{\"results\": [{\"index\": 2, \"percent\": 10}, {\"index\": 0, \"percent\": 90}]}")
+        let result = scoreAnalogsCompatibility(RIO_III, PADS, "58101-1GA00", manyAnalogs(25), client)
+        @Expect(client.requests.size, 2)
+        @Expect((result.batches, result.droppedCount, result.scoredCount, result.unverifiedCount) == (2, 2, 4, 21), true)
+        @Expect(brands(result.offers).contains("B3") || brands(result.offers).contains("B22"), false)
+        @Expect(brands(result.offers).contains("B2") && brands(result.offers).contains("B20"), true)
+        @Expect(result.scores.get(22).map { s: (Int64, String) => s[0] }, Some(10))
+        @Expect(result.scores.contains(2), false)
+    }
+
+    @TestCase
+    func keepsAFailedBatchAndStopsAtTheDeadline(): Unit {
+        let failedFirst = FakeGenAI().fail().answer("{\"results\": [{\"index\": 0, \"percent\": 10}]}")
+        let partial = scoreAnalogsCompatibility(RIO_III, PADS, "58101-1GA00", manyAnalogs(25), failedFirst)
+        @Expect((partial.offers.size, partial.droppedCount, partial.applied) == (24, 1, true), true)
+        @Expect(brands(partial.offers).contains("B20"), false)
+        let late = FakeGenAI()
+        let expired = scoreAnalogsCompatibility(RIO_III, PADS, "58101-1GA00", manyAnalogs(25), late,
+            deadline: MonoTime.now() - Duration.millisecond)
+        @Expect((late.requests.size, expired.offers.size, expired.skipped, expired.unverifiedCount) == (0, 25, "deadline", 25), true)
+        let small = FakeGenAI().answer("{\"results\": []}")
+        @Expect(scoreAnalogsCompatibility(RIO_III, PADS, "58101-1GA00", manyAnalogs(20), small).batches, 1)
+        @Expect(small.requests.size, 1)
+    }
+
     func plugs(): Array<VendorOffer> {
         [analogOffer("NGK", "LZKR6B-10E", name: "Свеча"), analogOffer("DENSO", "XU20HDR9", name: "Свеча"),
             analogOffer("BOSCH", "0242129515", name: "Свеча")]

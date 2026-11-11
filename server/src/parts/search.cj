@@ -234,6 +234,7 @@ func vendorResultFromJson(json: JsonObject): VendorResult {
         offer.pictures = stringsFrom(item.get("pictures"))
         offer.compatibility = item.get("compatibility") ?? JsonNull()
         offer.evidence = item.get("evidence") ?? JsonNull()
+        offer.cached = true
         for (row in jsonObjects(item.get("stocks"))) {
             let stock = Stock()
             stock.place = jsonText(row, "place")

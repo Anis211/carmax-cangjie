@@ -43,6 +43,7 @@ public class VendorOffer {
     public var stocks = ArrayList<Stock>()
     public var compatibility: JsonValue = JsonNull()
     public var evidence: JsonValue = JsonNull()
+    public var cached = false
 }
 
 public class OriginalPart {
@@ -78,6 +79,7 @@ public class RankedOffer {
     public var evidence: JsonValue = JsonNull()
     public var pictures = ArrayList<String>()
     public var rawOffer = VendorOffer()
+    public var cached = false
 }
 
 public func mapRosskoOffers(payload: JsonObject, requestedArticle: String): VendorResult {
@@ -249,6 +251,7 @@ public func mergeOfferResults(results: Array<VendorResult>): MergedOffers {
                     order.add(key)
                 case Some(previous) =>
                     previous.isOriginal = previous.isOriginal || item.isOriginal
+                    previous.cached = previous.cached || item.cached
                     absorb(previous, item)
                     if (!previous.sources.contains(item.source)) {
                         previous.sources.add(item.source)
@@ -533,6 +536,7 @@ func copyOffer(source: VendorOffer): VendorOffer {
     copy.stocks = ArrayList<Stock>(source.stocks)
     copy.compatibility = source.compatibility
     copy.evidence = source.evidence
+    copy.cached = source.cached
     copy
 }
 
@@ -624,6 +628,7 @@ func toRankedOffer(offer: VendorOffer): ?RankedOffer {
     ranked.evidence = offer.evidence
     ranked.pictures = ArrayList<String>(offer.pictures.toArray() |> map { picture: String => cleanText(picture) } |> filter { picture: String => picture != "" } |> collectArray)
     ranked.rawOffer = offer
+    ranked.cached = offer.cached
     ranked
 }
 

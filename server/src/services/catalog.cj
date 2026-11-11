@@ -139,7 +139,8 @@ public class CatalogService {
             listed.add(jsonOf([("quote_id", JsonString(id)), ("brand", JsonString(offer.brand)), ("article", JsonString(offer.article)),
                 ("name", JsonString(offer.name)), ("price", JsonFloat(price)), ("list_price", listPrice),
                 ("discount_percent", JsonFloat(if (listPrice is JsonNull) { 0.0 } else { percent })),
-                ("delivery_label", label), ("in_stock", JsonBool(offer.availability > 0.0)), ("is_original", JsonBool(offer.isOriginal))]))
+                ("delivery_label", label), ("in_stock", JsonBool(offer.availability > 0.0)), ("is_original", JsonBool(offer.isOriginal)),
+                ("cached", JsonBool(offer.cached))]))
         }
         db.query("delete from part_quotes where expires_at < now()", [])
         if (quotes.size() > 0) {
@@ -149,7 +150,8 @@ public class CatalogService {
                 "source text, brand text, article text, name text, vendor_price numeric, price numeric, list_price numeric, " +
                 "delivery_label text)", [user.id.toString(), quotes.toString()])
         }
-        ok(jsonOf([("article", JsonString(article)), ("offers", listed)]))
+        ok(jsonOf([("article", JsonString(article)), ("offers", listed),
+            ("from_snapshot", JsonBool(ranked |> any { offer: RankedOffer => offer.cached }))]))
     }
 
     func vehicleCatalog(vin: String): JsonObject {

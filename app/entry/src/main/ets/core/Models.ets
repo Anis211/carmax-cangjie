@@ -229,11 +229,13 @@ export interface PartOffer {
   delivery_label: string | null;
   in_stock: boolean;
   is_original: boolean;
+  cached: boolean;
 }
 
 export interface OffersResult {
   article: string;
   offers: PartOffer[];
+  from_snapshot: boolean;
 }
 
 export interface CartLine {
