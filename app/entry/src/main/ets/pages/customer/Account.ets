@@ -1,9 +1,10 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
 import { api, ApiError, openStream, signOut } from '../../core/ApiClient';
 import {
-  AppNotification, DiscountCardResult, EventPage, NotificationList, Overview, SessionEvent
+  AppNotification, Car, DiscountCardResult, EventPage, NotificationList, Overview, SessionEvent, VehicleFocus
 } from '../../core/Models';
-import { formatDateTime } from '../../core/Format';
+import { carTitle, formatDateTime } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, CONTROL_HEIGHT, GAP, HEADING_SIZE, PAGE_PADDING } from '../../core/Theme';
 import { AppButton } from '../../components/AppButton';
 import { EmptyState } from '../../components/EmptyState';
@@ -58,6 +59,8 @@ export struct Account {
   @State showSidebar: boolean = false;
   @State showNotifications: boolean = false;
   private lastEventId: number = 0;
+  private wantedPin: number | null | undefined = undefined;
+  private pinning: boolean = false;
   private timer: number = -1;
   private closeStream: () => void = () => {
   };
@@ -94,6 +97,45 @@ export struct Account {
     } catch (e) {
       this.error = (e as ApiError).message;
     }
+  }
+
+  pinnedCar(): Car | null {
+    const overview = this.overview;
+    if (overview === null) {
+      return null;
+    }
+    return overview.garage.find((car: Car) => car.id === overview.pinned_car_id) ?? null;
+  }
+
+  async focus(carId: number | null): Promise<void> {
+    if (this.overview === null) {
+      return;
+    }
+    this.overview.pinned_car_id = carId;
+    this.wantedPin = carId;
+    if (this.pinning) {
+      return;
+    }
+    this.pinning = true;
+    while (this.wantedPin !== undefined) {
+      const wanted: number | null = this.wantedPin;
+      const body: Record<string, Object> = {};
+      if (wanted !== null) {
+        body['car_id'] = wanted;
+      }
+      try {
+        await api<VehicleFocus>('PATCH', '/api/account/vehicle-focus', body);
+      } catch (e) {
+        if (this.wantedPin === wanted) {
+          promptAction.showToast({ message: (e as ApiError).message });
+        }
+      }
+      if (this.wantedPin === wanted) {
+        this.wantedPin = undefined;
+      }
+    }
+    this.pinning = false;
+    this.load();
   }
 
   async catchUp(): Promise<void> {
@@ -252,6 +294,26 @@ export struct Account {
   }
 
   @Builder
+  scopeStrip(pinnedHint: string, allHint: string) {
+    Row({ space: GAP }) {
+      Column({ space: 2 }) {
+        Text(carTitle(this.pinnedCar()?.make ?? null, this.pinnedCar()?.model ?? null, 'Все автомобили'))
+          .fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
+        Text(this.pinnedCar() === null ? allHint : pinnedHint).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      if (this.pinnedCar() !== null) {
+        Button('Показать все', { type: ButtonType.Normal })
+          .backgroundColor(Color.Transparent)
+          .fontColor($r('app.color.accent_text'))
+          .onClick(() => this.focus(null))
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
   content() {
     if (this.overview === null) {
       if (this.error === '') {
@@ -263,19 +325,28 @@ export struct Account {
     } else if (this.tab === 'home') {
       HomeTab({
         overview: this.overview, card: this.card, name: this.userName,
-        selectTab: (id: string): void => this.selectTab(id), addVehicle: (): void => this.vehicleDialog.open()
+        selectTab: (id: string): void => this.selectTab(id), addVehicle: (): void => this.vehicleDialog.open(),
+        focus: (carId: number | null): void => {
+          this.focus(carId);
+        }
       })
     } else if (this.tab === 'garage') {
       GarageTab({
         overview: this.overview, changed: (): void => {
           this.load();
-        }, addVehicle: (): void => this.vehicleDialog.open()
+        }, addVehicle: (): void => this.vehicleDialog.open(),
+        focus: (carId: number | null): void => {
+          this.focus(carId);
+        }
       })
     } else if (this.tab === 'orders') {
+      this.scopeStrip('Заказы для выбранного автомобиля', 'Сначала новые заказы по всему гаражу')
       OrdersTab({ orders: this.overview.orders })
     } else if (this.tab === 'visits') {
+      this.scopeStrip('Визиты для выбранного автомобиля', 'Сначала новые визиты по всему гаражу')
       VisitsTab({ visits: this.overview.visits })
     } else {
+      this.scopeStrip('Сеансы ремонта выбранного автомобиля', 'Текущие сеансы показаны первыми')
       SessionsTab({ sessions: this.overview.sessions, garage: this.overview.garage, events: this.events })
     }
   }

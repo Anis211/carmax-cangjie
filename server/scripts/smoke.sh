@@ -87,6 +87,22 @@ expect "vehicles keeps one car per VIN" '"created":false' -X POST -H "$AUTH" -d 
 expect "binding unbinds" '"unbound_at":"' -X POST -H "$AUTH" -d '{"bound":false}' "$BASE/api/account/vehicles/1/binding"
 expect "binding rebinds" '"unbound_at":null' -X POST -H "$AUTH" -d '{"bound":true}' "$BASE/api/account/vehicles/1/binding"
 expect "binding hides other clients' cars" 'Vehicle was not found' -X POST -H "$AUTH" -d '{"bound":false}' "$BASE/api/account/vehicles/2/binding"
+KIA=$(post -H "$AUTH" -d '{"vin":"KNAPB81ABJ7650000","make":"Kia","model":"Rio","year":2020}' "$BASE/api/account/vehicles" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+expect "focus rejects other clients' cars" 'That vehicle is not in your garage' -X PATCH -H "$AUTH" -d '{"car_id":2}' "$BASE/api/account/vehicle-focus"
+expect "focus rejects a bad car id" 'That vehicle is not in your garage' -X PATCH -H "$AUTH" -d '{"car_id":"x"}' "$BASE/api/account/vehicle-focus"
+expect "focus pins a car" "\"pinned_car_id\":$KIA" -X PATCH -H "$AUTH" -d "{\"car_id\":$KIA}" "$BASE/api/account/vehicle-focus"
+expect "pinned overview reports the pin" "\"pinned_car_id\":$KIA" -H "$AUTH" "$BASE/api/account/overview"
+expect "pinned overview narrows orders" '"orders":[]' -H "$AUTH" "$BASE/api/account/overview"
+expect "pinned overview keeps the unpinned priority" '"order_id":"DEMO-PO-1"' -H "$AUTH" "$BASE/api/account/overview"
+expect "focus on the Camry keeps its orders" '"pinned_car_id":1' -X PATCH -H "$AUTH" -d '{"car_id":1}' "$BASE/api/account/vehicle-focus"
+expect "Camry overview keeps its visits" '"reservation_id":"DEMO-C1-TODAY"' -H "$AUTH" "$BASE/api/account/overview"
+post -H "$AUTH" -d "{\"car_id\":$KIA}" -X PATCH "$BASE/api/account/vehicle-focus" > /dev/null
+post -H "$AUTH" -d '{"bound":false}' "$BASE/api/account/vehicles/$KIA/binding" > /dev/null
+expect "archiving the pinned car clears the pin" '"pinned_car_id":null' -H "$AUTH" "$BASE/api/account/overview"
+post -H "$AUTH" -d '{"bound":true}' "$BASE/api/account/vehicles/$KIA/binding" > /dev/null
+expect "focus unpins" '"pinned_car_id":null' -X PATCH -H "$AUTH" -d '{"car_id":null}' "$BASE/api/account/vehicle-focus"
+expect "focus without a car unpins" '"pinned_car_id":null' -X PATCH -H "$AUTH" -d '{}' "$BASE/api/account/vehicle-focus"
+expect "unpinned overview has no priority copy" '"priority":null' -H "$AUTH" "$BASE/api/account/overview"
 expect "vehicle history" '"reservation_id":"DEMO-C1-PAST"' -H "$AUTH" "$BASE/api/account/vehicles/1/history"
 expect "part lifespan" '"min_km":30000' -X POST -H "$AUTH" -d '{"part_ids":[1,6]}' "$BASE/api/account/vehicles/1/part-lifespan"
 expect "part lifespan rejects foreign parts" 'Unknown parts for this vehicle' -X POST -H "$AUTH" -d '{"part_ids":[5]}' "$BASE/api/account/vehicles/1/part-lifespan"

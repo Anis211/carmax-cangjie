@@ -1,5 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import { Car, DiscountCardResult, LoyaltyTier, Overview, PartOrder, RepairWork, Visit } from '../../core/Models';
+import {
+  Car, DiscountCardResult, LoyaltyTier, Overview, OverviewPriority, PartOrder, RepairWork, Visit
+} from '../../core/Models';
 import { carTitle, formatDate, formatMoney } from '../../core/Format';
 import {
   BODY_SIZE, CAPTION_SIZE, GAP, HEADING_SIZE, KICKER_SIZE, PANEL_RADIUS, PAGE_PADDING, TITLE_SIZE
@@ -29,13 +31,28 @@ export struct HomeTab {
   };
   addVehicle: () => void = () => {
   };
+  focus: (carId: number | null) => void = () => {
+  };
 
-  activeVisits(): Visit[] {
-    return this.overview.visits.filter((visit: Visit) => !DONE_VISITS.includes(visit.status));
+  activeVisits(visits: Visit[] = this.overview.visits): Visit[] {
+    return visits.filter((visit: Visit) => !DONE_VISITS.includes(visit.status));
   }
 
-  activeOrders(): PartOrder[] {
-    return this.overview.orders.filter((order: PartOrder) => order.active);
+  activeOrders(orders: PartOrder[] = this.overview.orders): PartOrder[] {
+    return orders.filter((order: PartOrder) => order.active);
+  }
+
+  inFlight(): OverviewPriority {
+    const priority = this.overview.priority;
+    return {
+      orders: this.activeOrders(priority === null ? this.overview.orders : priority.orders),
+      visits: this.activeVisits(priority === null ? this.overview.visits : priority.visits),
+      sessions: priority === null ? this.overview.sessions : priority.sessions
+    };
+  }
+
+  pinned(): Car | null {
+    return this.overview.garage.find((car: Car) => car.id === this.overview.pinned_car_id) ?? null;
   }
 
   stats(): Stat[] {
@@ -73,19 +90,19 @@ export struct HomeTab {
   }
 
   @Builder
-  priorityCarousel() {
+  priorityCarousel(live: OverviewPriority) {
     Swiper() {
-      if (this.overview.sessions.length > 0) {
+      if (live.sessions.length > 0) {
         this.slide('Сейчас в сервисе', 'Ваш ремонт идёт в прямом эфире',
           ['Изменения от мастера появятся здесь сразу после сохранения.'], 'Открыть сеанс', 'sessions')
       }
-      if (this.activeVisits().length > 0) {
-        this.slide('Запись на ремонт', 'Ваш визит уже запланирован', this.activeVisits().map((visit: Visit) =>
+      if (live.visits.length > 0) {
+        this.slide('Запись на ремонт', 'Ваш визит уже запланирован', live.visits.map((visit: Visit) =>
           `${formatDate(visit.date)} · ${visit.start_time ?? 'время уточняется'} · ${carTitle(visit.client_car_make,
             visit.client_car_model, 'Автомобиль')}`), 'Подробнее', 'visits')
       }
-      if (this.activeOrders().length > 0) {
-        this.slide('Заказы запчастей', 'Запчасти в пути', this.activeOrders().map((order: PartOrder) =>
+      if (live.orders.length > 0) {
+        this.slide('Заказы запчастей', 'Запчасти в пути', live.orders.map((order: PartOrder) =>
           `№${order.order_id} · ${order.items.length} поз. · ${formatMoney(order.total)}`), 'Открыть заказы',
           'orders')
       }
@@ -115,6 +132,30 @@ export struct HomeTab {
     }
   }
 
+  scopeHint(): string {
+    const car = this.pinned();
+    if (this.overview.garage.length === 1) {
+      return car === null ? 'Закрепите автомобиль, чтобы все разделы показывали данные только по нему.' :
+        'Все разделы показывают данные только по этому автомобилю.';
+    }
+    return car === null ? 'Автомобиль не выбран. Сначала показаны самые новые события по всему гаражу.' :
+      `Показаны данные для ${car.make} ${car.model}.`;
+  }
+
+  @Builder
+  pinButton(car: Car) {
+    Button({ type: ButtonType.Capsule }) {
+      Text(car.id === this.overview.pinned_car_id ? 'Показать все' : 'Закрепить').fontSize(CAPTION_SIZE)
+        .fontColor(car.id === this.overview.pinned_car_id ? $r('app.color.accent_text') : $r('app.color.copy'))
+    }
+    .padding({ left: 12, right: 12 })
+    .backgroundColor(car.id === this.overview.pinned_car_id ? $r('app.color.accent_wash') : $r('app.color.panel'))
+    .border({ width: 1, color: $r('app.color.line') })
+    .accessibilityText(car.id === this.overview.pinned_car_id ? 'Показать все автомобили' :
+      `Выбрать ${car.make} ${car.model}`)
+    .onClick(() => this.focus(car.id === this.overview.pinned_car_id ? null : car.id))
+  }
+
   @Builder
   garagePanel() {
     Card() {
@@ -125,6 +166,8 @@ export struct HomeTab {
         Text('Сохраните автомобиль один раз — дальше запчасти, заказы и история ремонта подбираются по нему.')
           .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
         AppButton({ label: 'Добавить в гараж', action: this.addVehicle })
+      } else {
+        Text(this.scopeHint()).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
       }
       ForEach(this.overview.garage, (car: Car) => {
         Row({ space: GAP }) {
@@ -132,13 +175,14 @@ export struct HomeTab {
             Text(`${car.make} ${car.model}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.copy'))
             Text(`${car.year} · VIN ${car.vin}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+            Text('История ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          Text('История ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+          .onClick(() => this.nav.pushPath({ name: 'CarPage', param: car.id }))
+          this.pinButton(car)
         }
         .width('100%')
-        .onClick(() => this.nav.pushPath({ name: 'CarPage', param: car.id }))
       }, (car: Car) => `${car.id}`)
     }
   }
@@ -203,8 +247,8 @@ export struct HomeTab {
 
   build() {
     Column({ space: GAP }) {
-      if (this.overview.sessions.length + this.activeVisits().length + this.activeOrders().length > 0) {
-        this.priorityCarousel()
+      if (this.inFlight().sessions.length + this.inFlight().visits.length + this.inFlight().orders.length > 0) {
+        this.priorityCarousel(this.inFlight())
       } else {
         this.welcomeHero()
       }

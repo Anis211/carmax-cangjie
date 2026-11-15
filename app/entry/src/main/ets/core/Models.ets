@@ -83,6 +83,18 @@ export interface Overview {
   orders: PartOrder[];
   visits: Visit[];
   sessions: LiveSession[];
+  pinned_car_id: number | null;
+  priority: OverviewPriority | null;
+}
+
+export interface OverviewPriority {
+  orders: PartOrder[];
+  visits: Visit[];
+  sessions: LiveSession[];
+}
+
+export interface VehicleFocus {
+  pinned_car_id: number | null;
 }
 
 export interface CarHistory {

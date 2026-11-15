@@ -31,6 +31,7 @@ const MAX_COLOR = 40
 const MAX_PLATE = 32
 const MAX_EMAIL = 254
 const VEHICLE_NOT_FOUND = "Vehicle was not found"
+const VEHICLE_NOT_IN_GARAGE = "That vehicle is not in your garage"
 const SECONDS_PER_MONTH = 2629746
 const MAX_ORDER_LINES = 20
 const MAX_LINE_QUANTITY = 99
@@ -51,6 +52,10 @@ let VISIT_COST = "coalesce((select sum(w.cost) from reservation_repair_works w w
     "and w.cost_status <> 'pending'), 0) + coalesce((select sum(p.total_price) from reservation_repair_items p " +
     "join reservation_repair_works w on w.id = p.reservation_repair_work_id where w.reservation_id = r.id " +
     "and p.price_status <> 'pending'), 0)"
+let PINNED_ORDER = "(exists (select 1 from reservations v where v.id = o.reservation_id and upper(v.client_car_vin) = $2) " +
+    "or exists (select 1 from part_order_items i where i.part_order_id = o.id and upper(i.vin) = $2))"
+let PINNED_SESSION = "(s.car_id = $3::int or exists (select 1 from reservations v where v.id = s.reservation_id " +
+    "and upper(v.client_car_vin) = $2))"
 let DELIVERED_ORDER = "exists (select 1 from part_order_items d where d.part_order_id = o.id " +
     "and d.status in ('received', 'installed'))"
 
@@ -76,6 +81,11 @@ let EVENT_LABEL = "case e.type " +
 func visits(filter: String): String {
     "coalesce((select jsonb_agg(to_jsonb(r) || jsonb_build_object('works', ${WORKS_OF_VISIT}, 'cost', ${VISIT_COST}) " +
         "order by r.date desc, r.id desc) from reservations r where ${filter}), '[]')"
+}
+
+func activeSessions(filter: String): String {
+    "coalesce((select jsonb_agg(to_jsonb(s) order by s.id desc) from live_sessions s " +
+        "where s.user_id = $1 and s.status = 'active' and ${filter}), '[]')"
 }
 
 func orders(filter: String): String {
@@ -104,6 +114,7 @@ public class Account {
 
     public func register(router: Router): Unit {
         router.get("/api/account/overview", overview)
+        router.patch("/api/account/vehicle-focus", focusVehicle)
         router.get("/api/account/profile", profile)
         router.patch("/api/account/profile", updateProfile)
         router.post("/api/account/vehicles", addVehicle)
@@ -122,16 +133,54 @@ public class Account {
 
     func overview(request: Request): Response {
         let user = auth.requireUser(request)
+        let pinned = db.json("select row_to_json(c)::text from users u join cars c on c.id = u.pinned_car_id " +
+            "and c.user_id = u.id and c.unbound_at is null where u.id = $1", [user.id.toString()])
+        let isPinned = pinned is JsonObject
+        let scope = { filter: String => if (isPinned) { filter } else { "true" } }
+        let unpinned = "jsonb_build_object('orders', ${orders("o.user_id = $1")}, " +
+            "'visits', ${visits("r.client_id = $1")}, 'sessions', ${activeSessions("true")})"
+        let params: Array<?String> = if (isPinned) {
+            let car = Car(pinned.asObject())
+            [user.id.toString(), car.vin.toAsciiUpper(), car.id.toString()]
+        } else {
+            [user.id.toString()]
+        }
         let data = db.json("select jsonb_build_object(" +
             "'garage', coalesce((select jsonb_agg(to_jsonb(c) order by c.id) from cars c " +
             "where c.user_id = $1 and c.unbound_at is null), '[]'), " +
             "'archive', coalesce((select jsonb_agg(to_jsonb(c) order by c.unbound_at desc) from cars c " +
             "where c.user_id = $1 and c.unbound_at is not null), '[]'), " +
-            "'orders', ${orders("o.user_id = $1")}, 'visits', ${visits("r.client_id = $1")}, " +
-            "'sessions', coalesce((select jsonb_agg(to_jsonb(s) order by s.id desc) from live_sessions s " +
-            "where s.user_id = $1 and s.status = 'active'), '[]'))::text", [user.id.toString()]).asObject()
+            "'orders', ${orders("o.user_id = $1 and ${scope(PINNED_ORDER)}")}, " +
+            "'visits', ${visits("r.client_id = $1 and ${scope("upper(r.client_car_vin) = $2")}")}, " +
+            "'sessions', ${activeSessions(scope(PINNED_SESSION))}, " +
+            "'priority', ${if (isPinned) { unpinned } else { "null" }})::text", params).asObject()
         data.put("profile", publicUser(user))
+        data.put("pinned_car_id", if (isPinned) { pinned.asObject().get("id").getOrThrow() } else { JsonNull() })
+        if (let Some(priority) <- data.get("priority")) {
+            if (priority is JsonObject) {
+                withVisitDiscounts(priority.asObject())
+            }
+        }
         ok(withVisitDiscounts(data))
+    }
+
+    func focusVehicle(request: Request): Response {
+        let user = auth.requireUser(request)
+        let carId: ?Int64 = match (request.json().get("car_id")) {
+            case None => None
+            case Some(v) where v is JsonNull => None
+            case Some(v) where v is JsonInt && v.asInt().getValue() > 0 => v.asInt().getValue()
+            case _ => throw ApiError(400, VEHICLE_NOT_IN_GARAGE)
+        }
+        if (let Some(id) <- carId) {
+            match (cars.find(id)) {
+                case Some(car) where car.userId == user.id && car.unboundAt.isNone() => ()
+                case _ => throw ApiError(404, VEHICLE_NOT_IN_GARAGE)
+            }
+        }
+        db.query("update users set pinned_car_id = $2::int, updated_at = now() where id = $1",
+            [user.id.toString(), carId.map { id => id.toString() }])
+        ok(jsonOf([("pinned_car_id", carId.map { id => JsonInt(id) } ?? JsonNull())]))
     }
 
     func profile(request: Request): Response {
@@ -218,6 +267,10 @@ public class Account {
         let car = ownedCar(request, user)
         let updated = db.json("update cars set unbound_at = case when $2::boolean then null else now() end " +
             "where id = $1 returning row_to_json(cars)::text", [car.id.toString(), bound.toString()])
+        if (!bound) {
+            db.query("update users set pinned_car_id = null, updated_at = now() where id = $1 and pinned_car_id = $2::int",
+                [user.id.toString(), car.id.toString()])
+        }
         ok(jsonOf([("car", updated)]))
     }
 
