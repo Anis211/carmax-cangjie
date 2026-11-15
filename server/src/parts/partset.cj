@@ -194,6 +194,12 @@ public func lookupPartSet(partName: String, context: ?CarContext, client: GenAI,
     if (singlePurchaseHead(name)) {
         return None
     }
+    let shadow = JevShadow("part-set")
+    match (jevPartSetCount(name, context, shadow)) {
+        case Some(1) => return None
+        case Some(count) => return PartSet(count, AXLE_PAIR_NOTE)
+        case None => ()
+    }
     let (parsed, response) = askForLookup(buildPartSetPrompt(name, descriptor), "part_set", name, client, deadline)
     let count = Int64.tryParse(jsonScalar(parsed.get("count"))) ?? 0
     let note = cleanText(jsonText(parsed, "note"))
@@ -204,6 +210,9 @@ public func lookupPartSet(partName: String, context: ?CarContext, client: GenAI,
     let accepted = replacedAsSet &&
         count >= 2 && count <= MAX_SET && trustedConfidence(parsed, response) &&
         note.toRuneArray().size <= MAX_SET_NOTE_LENGTH && (note == "" || hasCyrillic(note))
+    if (parsed.size() > 0) {
+        shadow.settle(if (accepted) { "set-of-${count}" } else { "single" })
+    }
     println("[GeminiPartSet] \"${name}\" on ${descriptor} -> ${if (accepted) { "set of ${count}" } else { "not a set" }} " +
         "(confidence=${jsonText(parsed, "confidence")}, grounded=${response.grounded})")
     if (accepted) { PartSet(count, note) } else { None }
@@ -219,8 +228,15 @@ public func lookupPartCompanions(partName: String, context: ?CarContext, client:
     if (name == "" || descriptor == "" || partNeedsNoCompanions(name)) {
         return []
     }
+    let shadow = JevShadow("companions")
+    if (jevNoCompanionsNeeded(name, shadow)) {
+        return []
+    }
     let (parsed, response) = askForLookup(buildCompanionsPrompt(name, descriptor), "part_companions", name, client, deadline)
     if (!trustedConfidence(parsed, response)) {
+        if (parsed.size() > 0) {
+            shadow.settle("none")
+        }
         return []
     }
     let companions = jsonObjects(parsed.get("companions")) |>
@@ -229,6 +245,7 @@ public func lookupPartCompanions(partName: String, context: ?CarContext, client:
             item.name != "" && item.name.toRuneArray().size <= MAX_COMPANION_NAME_LENGTH && hasCyrillic(item.name) &&
                 companionKey(item.name) != companionKey(name) && item.reason.toRuneArray().size <= MAX_COMPANION_REASON_LENGTH
         } |> take(MAX_COMPANIONS_PER_PART) |> collectArray
+    shadow.settle(if (companions.isEmpty()) { "none" } else { "some" })
     println("[GeminiPartCompanions] \"${name}\" on ${descriptor} -> ${companions.size} companion(s) " +
         "(confidence=${jsonText(parsed, "confidence")}, grounded=${response.grounded})")
     companions

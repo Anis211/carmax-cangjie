@@ -347,6 +347,9 @@ func scoreAnalogBatch(context: CarContext, partName: String, originalOemCode: St
     if (offers.isEmpty()) {
         return unchanged("no_candidates")
     }
+    if (let Some(jevScores) <- jevScoreAnalogs(context, partName, originalOemCode, offers)) {
+        return applyAnalogScores(offers, jevScores, "jev", mode)
+    }
     let known = scoreCache.map { cache: AnalogScoreCache => cache.read(offers) } ?? HashMap<Int64, (Int64, String)>()
     let askIndexes = (0..offers.size) |> filter { i: Int64 => !known.contains(i) } |> collectArray
     if (!known.isEmpty() && askIndexes.isEmpty()) {

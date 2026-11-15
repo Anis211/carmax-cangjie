@@ -460,3 +460,189 @@ public func decideCustomerTool(text: String, hasImages!: Bool = false, hasSavedO
     }
     gated
 }
+
+const MAX_JEV_BATCH = 30
+const JEV_PART_TEXT = 120
+const JEV_NAME_TEXT = 90
+const JEV_CODE_TEXT = 40
+const JEV_YEAR_TEXT = 8
+const OBVIOUS_PART_CONFIDENCE = 0.9
+const PART_SET_CONFIDENCE = 0.9
+const NO_COMPANIONS_MAX_YES = 0.1
+const IDENTITY_MIN_KEEP = 0.5
+
+func clipText(value: String, limit: Int64): String {
+    let runes = value.trimAscii().toRuneArray()
+    String(runes[..min(runes.size, limit)]).trimAscii()
+}
+
+func jevCar(context: ?CarContext): ?JsonObject {
+    let car = context ?? return None
+    if (car.make.trimAscii() == "" || car.model.trimAscii() == "") {
+        return None
+    }
+    let described = jsonObjectOf([("make", JsonString(clipText(car.make, JEV_CODE_TEXT))),
+        ("model", JsonString(clipText(car.model, JEV_CODE_TEXT)))])
+    car.year.map { year: Int64 => described.put("year", JsonString(clipText(year.toString(), JEV_YEAR_TEXT))) }
+    if (car.engine.trimAscii() != "") {
+        described.put("engine", JsonString(clipText(car.engine, JEV_CODE_TEXT)))
+    }
+    described
+}
+
+func noulQuestion(instructions: String): JsonObject {
+    jsonObjectOf([("type", JsonString("noul")), ("instructions", JsonString(instructions))])
+}
+
+func answerOf(answers: JsonObject, id: String): ?JsonObject {
+    answers.get(id).flatMap { value: JsonValue => value as JsonObject }
+}
+
+func confidentChoice(answer: ?JsonObject, minConfidence: Float64): ?String {
+    let found = answer ?? return None
+    if (jsonText(found, "type") != "choice" || (number(found, "confidence") ?? 0.0) < minConfidence) {
+        return None
+    }
+    jsonText(found, "choice")
+}
+
+public class JevShadow {
+    let lock = Mutex()
+    var jev: ??String = None
+    var reference: ?String = None
+
+    public JevShadow(let scope: String) {}
+
+    public func observe(value: ?String): Unit {
+        synchronized(lock) {
+            jev = Some(value)
+            report()
+        }
+    }
+
+    public func settle(value: String): Unit {
+        synchronized(lock) {
+            reference = value
+            report()
+        }
+    }
+
+    func report(): Unit {
+        if (let Some(said) <- jev) {
+            if (let Some(truth) <- reference) {
+                let verdict = match (said) {
+                    case None => "abstain"
+                    case Some(value) where value == truth => "agree"
+                    case _ => "DISAGREE"
+                }
+                println("[JEV][${scope}][shadow] jev=${said ?? "-"} ref=${truth} ${verdict}")
+            }
+        }
+    }
+}
+
+public func jevScoreAnalogs(context: ?CarContext, partName: String, originalOemCode: String, offers: Array<VendorOffer>,
+    transport!: Transport = httpsTransport): ?HashMap<Int64, (Int64, String)> {
+    let car = jevCar(context) ?? return None
+    if (offers.isEmpty() || offers.size > MAX_JEV_BATCH) {
+        return None
+    }
+    let oem = clipText(originalOemCode, JEV_CODE_TEXT)
+    let questions = JsonObject()
+    for (i in 0..offers.size) {
+        questions.put("a${i}", noulQuestion("Is \"${clipText(offers[i].brand, JEV_CODE_TEXT)} " +
+            "${clipText(offers[i].article, JEV_CODE_TEXT)}\" (${clipText(offers[i].name, JEV_NAME_TEXT)}) a correct " +
+            "replacement for OEM ${oem} on this exact vehicle? Answer no if it belongs to a different generation, " +
+            "platform or body of the same model."))
+    }
+    let state = jsonObjectOf([("car", car), ("part", JsonString(clipText(partName, JEV_PART_TEXT))), ("oem", JsonString(oem))])
+    let answers = runJevQuestions("analog-compat", state, questions, cacheable: true, transport: transport) ?? return None
+    let scores = HashMap<Int64, (Int64, String)>()
+    for (i in 0..offers.size) {
+        if (let Some(p) <- confidentNoul(answerOf(answers, "a${i}"))) {
+            scores[i] = (if (p >= 0.5) { 100 } else { 0 }, "jev p=${fixed(p)}")
+        }
+    }
+    if (scores.isEmpty()) { None } else { scores }
+}
+
+public func jevAnalogIdentity(referenceName: String, names: Array<String>, scope!: String = "analog-identity",
+    transport!: Transport = httpsTransport): ?Array<Int64> {
+    let reference = clipText(referenceName, JEV_PART_TEXT)
+    if (reference == "" || names.isEmpty() || names.size > MAX_JEV_BATCH) {
+        return None
+    }
+    let questions = JsonObject()
+    for (i in 0..names.size) {
+        questions.put("i${i}", noulQuestion("Is \"${clipText(names[i], JEV_NAME_TEXT)}\" the same kind of part as " +
+            "`reference`? Ignore brand, car model, side and size. Answer no if it is a component, bushing, mount, boot, " +
+            "spring or accessory OF that part rather than the part itself. A strut (\"стойка амортизатора\") and a " +
+            "shock absorber (\"амортизатор\") are the same part."))
+    }
+    let answers = runJevQuestions(scope, jsonObjectOf([("reference", JsonString(reference))]), questions, cacheable: true,
+        transport: transport) ?? return None
+    (0..names.size) |> filter { i: Int64 =>
+        confidentNoul(answerOf(answers, "i${i}")).map { p: Float64 => p >= IDENTITY_MIN_KEEP } ?? true
+    } |> collectArray
+}
+
+public func jevObviousPartName(partName: String, transport!: Transport = httpsTransport): Bool {
+    let name = clipText(partName, JEV_PART_TEXT)
+    if (name == "") {
+        return false
+    }
+    let questions = jsonObjectOf([("is_part", noulQuestion("Is \"${name}\" a standard, commonly stocked automotive part? " +
+        "Answer no for anything vague, nonsensical, or not a car part."))])
+    let answers = runJevQuestions("part-name", jsonObjectOf([("name", JsonString(name))]), questions, cacheable: true,
+        transport: transport) ?? return false
+    (noulValue(answerOf(answers, "is_part")) ?? 0.0) >= OBVIOUS_PART_CONFIDENCE
+}
+
+func partSetKind(answers: ?JsonObject): ?Int64 {
+    match (confidentChoice(answers.flatMap { a: JsonObject => answerOf(a, "kind") }, PART_SET_CONFIDENCE)) {
+        case Some("single") => 1
+        case Some("axle_pair") => 2
+        case _ => None
+    }
+}
+
+func partSetLabel(count: ?Int64): ?String {
+    count.map { n: Int64 => if (n == 1) { "single" } else { "set-of-${n}" } }
+}
+
+public func jevPartSetCount(partName: String, context: ?CarContext, shadow: JevShadow,
+    transport!: Transport = httpsTransport): ?Int64 {
+    let name = clipText(partName, JEV_PART_TEXT)
+    if (name == "") {
+        return None
+    }
+    let state = jsonObjectOf([("part", JsonString(name))])
+    jevCar(context).map { car: JsonObject => state.put("car", car) }
+    let criteria = jsonObjectOf([("single", JsonString("One unit: one per car, or replaced one at a time")),
+        ("axle_pair", JsonString("Two: replaced as a left/right pair on one axle")),
+        ("per_cylinder", JsonString("One per engine cylinder, replaced together")),
+        ("uncertain", JsonString("Not sure, or it depends on the car"))])
+    let questions = jsonObjectOf([("kind", jsonObjectOf([("type", JsonString("choice")), ("instructions",
+        JsonString("When this part is replaced on a passenger car, how many purchase units of it are normally bought at " +
+            "once? A part already sold as an axle kit (brake pads) is one unit.")), ("criteria", criteria)]))])
+    partSetKind(runJevQuestions("part-set", state, questions, cacheable: true,
+        onShadow: { answers: ?JsonObject => shadow.observe(partSetLabel(partSetKind(answers))) }, transport: transport))
+}
+
+func noCompanions(answers: ?JsonObject): Bool {
+    answers.flatMap { a: JsonObject => confidentNoul(answerOf(a, "needs")) }.map { p: Float64 => p <= NO_COMPANIONS_MAX_YES } ??
+        false
+}
+
+public func jevNoCompanionsNeeded(partName: String, shadow: JevShadow, transport!: Transport = httpsTransport): Bool {
+    let name = clipText(partName, JEV_PART_TEXT)
+    if (name == "") {
+        return false
+    }
+    let questions = jsonObjectOf([("needs", noulQuestion("When this part is installed on a car, must any separately " +
+        "sold one-time-use parts (a retaining ring, a hub nut, stretch bolts, a top mount) be replaced together with it " +
+        "because the old ones cannot be reused? Answer yes if that is common for this part on any car."))])
+    noCompanions(runJevQuestions("companions", jsonObjectOf([("part", JsonString(name))]), questions, cacheable: true,
+        onShadow: { answers: ?JsonObject => shadow.observe(if (noCompanions(answers)) { "none" } else { None<String> }) },
+        transport: transport))
+}

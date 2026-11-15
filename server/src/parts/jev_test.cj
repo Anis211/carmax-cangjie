@@ -201,6 +201,70 @@ class JevTest {
     }
 
     @TestCase
+    func scoresAnalogsFromConfidentAnswersOnly(): Unit {
+        let reply = "{\"model\": \"jev-latest\", \"answers\": {\"a0\": {\"type\": \"noul\", \"noul\": 0.95}, " +
+            "\"a1\": {\"type\": \"noul\", \"noul\": 0.05}, \"a2\": {\"type\": \"noul\", \"noul\": 0.6}}}"
+        let car = CarContext("vin", "Kia", "Rio", 2019, "", [])
+        let offers = (0..3) |> map { i: Int64 =>
+            let offer = VendorOffer()
+            offer.brand = "TRW"
+            offer.article = "GDB${i}"
+            offer.name = "Колодки"
+            offer
+        } |> collectArray
+        withJev("on") {
+            let scores = jevScoreAnalogs(car, "колодки", "58101-H5A00", offers, transport: JevFake([(200, reply)]).send())
+                .getOrThrow()
+            @Expect(scores.size, 2)
+            @Expect(scores[0][0], 100)
+            @Expect(scores[1][0], 0)
+            @Expect(scores[0][1], "jev p=0.95")
+            let noCar = CarContext("vin", "", "", None, "", [])
+            @Expect(jevScoreAnalogs(noCar, "колодки", "x", offers, transport: JevFake([(200, reply)]).send()).isNone(), true)
+        }
+    }
+
+    @TestCase
+    func keepsAnIdentityPairUnlessJevIsSureItDiffers(): Unit {
+        let reply = "{\"model\": \"jev-latest\", \"answers\": {\"i0\": {\"type\": \"noul\", \"noul\": 0.9}, " +
+            "\"i1\": {\"type\": \"noul\", \"noul\": 0.1}, \"i2\": {\"type\": \"noul\", \"noul\": 0.55}}}"
+        withJev("on") {
+            let keep = jevAnalogIdentity("Амортизатор передний", ["Стойка амортизатора", "Пыльник амортизатора", "Амортизатор"],
+                transport: JevFake([(200, reply)]).send())
+            @Expect(keep, Some([0, 2]))
+        }
+    }
+
+    @TestCase
+    func screensOnlyAnObviousPartName(): Unit {
+        withJev("on") {
+            let sure = "{\"model\": \"jev-latest\", \"answers\": {\"is_part\": {\"type\": \"noul\", \"noul\": 0.95}}}"
+            let fair = "{\"model\": \"jev-latest\", \"answers\": {\"is_part\": {\"type\": \"noul\", \"noul\": 0.85}}}"
+            @Expect(jevObviousPartName("тормозные колодки задние", transport: JevFake([(200, sure)]).send()), true)
+            @Expect(jevObviousPartName("красная коробка", transport: JevFake([(200, fair)]).send()), false)
+        }
+    }
+
+    @TestCase
+    func readsPartSetsAndCompanionsOnlyWhenSure(): Unit {
+        let kind = { choice: String, confidence: Float64 =>
+            "{\"model\": \"jev-latest\", \"answers\": {\"kind\": {\"type\": \"choice\", \"choice\": \"${choice}\", " +
+                "\"confidence\": ${confidence}, \"probabilities\": {\"${choice}\": ${confidence}}}}}"
+        }
+        let needs = { p: Float64 => "{\"model\": \"jev-latest\", \"answers\": {\"needs\": {\"type\": \"noul\", \"noul\": ${p}}}}" }
+        withJev("on") {
+            let shadow = JevShadow("test")
+            @Expect(jevPartSetCount("пружина подвески", None, shadow, transport: JevFake([(200, kind("axle_pair", 0.95))]).send()),
+                Some(2))
+            @Expect(jevPartSetCount("ремень ГРМ", None, shadow, transport: JevFake([(200, kind("single", 0.95))]).send()),
+                Some(1))
+            @Expect(jevPartSetCount("свеча", None, shadow, transport: JevFake([(200, kind("axle_pair", 0.7))]).send()), None<Int64>)
+            @Expect(jevNoCompanionsNeeded("щётка стеклоочистителя", shadow, transport: JevFake([(200, needs(0.05))]).send()), true)
+            @Expect(jevNoCompanionsNeeded("ступичный подшипник", shadow, transport: JevFake([(200, needs(0.2))]).send()), false)
+        }
+    }
+
+    @TestCase
     func readsOnlyConfidentNouls(): Unit {
         let sure = jsonObjectOf([("type", JsonString("noul")), ("noul", JsonFloat(0.9))])
         let unsure = jsonObjectOf([("type", JsonString("noul")), ("noul", JsonFloat(0.6))])

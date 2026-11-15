@@ -114,11 +114,31 @@ public func crossListTiers(db: Db, nsiPartId: String): Array<(String, CrossSearc
     [("rossko", { _: String, until: MonoTime => searchRosskoCrossOffers(db, nsiPartId, until) })].concat(aggregators)
 }
 
+func pairsTheGuardNeeds(entries: Array<AnalogCandidate>, positionQuery: ?PartQuery, referenceName: String):
+    Array<AnalogCandidate> {
+    let sided = match (positionQuery) {
+        case Some(query) => entries |> filter { e: AnalogCandidate => !rejectsOppositeSide(query, e.name, e.features) } |>
+            collectArray
+        case None => entries
+    }
+    let keep = jevAnalogIdentity(referenceName, sided |> map { e: AnalogCandidate => e.name } |> collectArray,
+        scope: "guard-identity") ?? return sided
+    if (keep.isEmpty()) {
+        return sided
+    }
+    let guarded = keep |> map { i: Int64 => sided[i] } |> collectArray
+    if (guarded.size < entries.size) {
+        println("[GeminiAnalog] stage 3: ${entries.size - guarded.size} Rossko-only pair(s) left to the later side/identity " +
+            "checks, not the guard")
+    }
+    guarded
+}
+
 public func verifyGeminiAnalogs(db: Db, originalOemCode: String, carContext: ?CarContext, vin: String,
     analogCandidates: ArrayList<AnalogCandidate>, crossCheck: CrossCheck, reverseCheck: ReverseCheck,
     client!: ?GenAI = None, deadline!: ?MonoTime = None, cache!: Bool = true, nsiPartId!: String = "",
     oemSource!: String = "gemini_fallback", guardAllBrands!: Bool = false, guardConfirmed!: Bool = false,
-    positionQuery!: ?PartQuery = None): Compatibility {
+    positionQuery!: ?PartQuery = None, identityReferenceName!: String = ""): Compatibility {
     let oem = originalOemCode.trimAscii()
     let clientCar = carContext.map { context: CarContext => ClientCar(context.make, context.model, context.year ?? 0) }
     let originalOnly = { reason: String =>
@@ -178,11 +198,10 @@ public func verifyGeminiAnalogs(db: Db, originalOemCode: String, carContext: ?Ca
     let publisherOnly = kept.toArray() |> filter { e: AnalogCandidate =>
         e.confirmedTier == Some("rossko") && (e.confirmedBy.isEmpty() || (e.confirmedBy.toArray() |> all { t: String => t == "rossko" }))
     } |> collectArray
-    let guardedPublisherOnly = match (positionQuery) {
-        case Some(query) where !guardAllBrands => publisherOnly |> filter { e: AnalogCandidate =>
-            !rejectsOppositeSide(query, e.name, e.features)
-        } |> collectArray
-        case _ => publisherOnly
+    let guardedPublisherOnly = if (guardAllBrands) {
+        publisherOnly
+    } else {
+        pairsTheGuardNeeds(publisherOnly, positionQuery, identityReferenceName)
     }
     let pending = unresolved
     let reverseRun = spawn {

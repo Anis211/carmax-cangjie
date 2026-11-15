@@ -159,6 +159,14 @@ public func verifyPartNameOnWeb(db: Db, partName: String, client: GenAI, carDesc
             return PartNameVerdict.fromJson(hit)
         }
     }
+    if (jevObviousPartName(candidate)) {
+        println("[GeminiPartName] jev screened \"${candidate}\" as an obvious part — skipping the web check")
+        let obvious = PartNameVerdict()
+        obvious.verdict = "part"
+        obvious.applied = true
+        obvious.source = "jev"
+        return obvious
+    }
     let request = GenRequest(buildPartNamePrompt(candidate, carDescriptor.trimAscii()))
     request.temperature = 0.1
     request.googleSearch = true
