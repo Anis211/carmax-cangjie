@@ -69,6 +69,9 @@ let IMPORT_HISTORY = "with offered as (" +
 let IMPORTED_HISTORY = "coalesce((select jsonb_agg(jsonb_build_object('id', h.id, 'kind', h.kind, " +
     "'date', h.occurred_at, 'title', h.title, 'brand', h.brand, 'quantity', h.quantity, 'status', h.status) " +
     "order by h.occurred_at desc nulls last, h.id desc) from car_history_imports h where h.car_id = $3::int), '[]')"
+let ORDER_VINS = "coalesce((select jsonb_agg(distinct v.vin) from (select upper(trim(r2.client_car_vin)) as vin " +
+    "from reservations r2 where r2.id = o.reservation_id union select upper(trim(i.vin)) from part_order_items i " +
+    "where i.part_order_id = o.id) v where coalesce(v.vin, '') <> ''), '[]')"
 let DELIVERED_ORDER = "exists (select 1 from part_order_items d where d.part_order_id = o.id " +
     "and d.status in ('received', 'installed'))"
 
@@ -125,7 +128,7 @@ func sessions(filter: String): String {
 
 func orders(filter: String): String {
     "coalesce((select jsonb_agg(to_jsonb(o) || jsonb_build_object('items', ${ITEMS_OF_ORDER}, " +
-        "'total', ${ORDER_TOTAL}, 'active', ${ORDER_ACTIVE}, " +
+        "'total', ${ORDER_TOTAL}, 'active', ${ORDER_ACTIVE}, 'vehicle_vins', ${ORDER_VINS}, " +
         "'discount_percent', case when ${ORDER_DISCOUNTED} then o.repair_discount_percent else 0 end, " +
         "'reference_total', case when ${ORDER_DISCOUNTED} then ${ORDER_REFERENCE_TOTAL} end, " +
         "'discount_saved', case when ${ORDER_DISCOUNTED} then ${ORDER_REFERENCE_TOTAL} - ${ORDER_TOTAL} else 0 end) " +
@@ -682,6 +685,13 @@ func number(data: JsonObject, key: String): Float64 {
         case Some(v) where v is JsonFloat => v.asFloat().getValue()
         case _ => 0.0
     }
+}
+
+public func customerStatusSnapshot(db: Db, userId: Int64): JsonObject {
+    let data = db.json("select jsonb_build_object('garage', coalesce((select jsonb_agg(to_jsonb(c) order by c.id) " +
+        "from cars c where c.user_id = $1 and c.unbound_at is null), '[]'), 'orders', ${orders("o.user_id = $1")}, " +
+        "'visits', ${visits("r.client_id = $1")}, 'sessions', ${sessions("true")})::text", [userId.toString()]).asObject()
+    withSessionsProgress(data)
 }
 
 func withSessionsProgress(data: JsonObject): JsonObject {

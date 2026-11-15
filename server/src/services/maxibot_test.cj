@@ -80,6 +80,57 @@ class MaxibotTest {
     }
 
     @TestCase
+    func routesStatusQuestionsButNotNewOrdersOrBookings(): Unit {
+        let routed = [("А мой заказ приехал уже или пока нет еще", ["part_orders"]),
+            ("Где мои запчасти, они ещё в пути?", ["part_orders"]), ("Что там с моим заказом?", ["part_orders"]),
+            ("Когда у меня запись в сервис?", ["reservations"]), ("Бронь на ремонт подтверждена?", ["reservations"]),
+            ("Как идёт ремонт моей машины?", ["live_sessions"]), ("Что там по ремонту моей машины?", ["live_sessions"]),
+            ("Как там моя машина?", ["live_sessions"]), ("Машина уже готова, когда можно забрать?", ["live_sessions"]),
+            ("Show my order status and when my appointment is", ["part_orders", "reservations"])]
+        for ((text, categories) in routed) {
+            @Expect(detectCustomerStatusIntent(text), Some(categories))
+        }
+        for (text in ["Хочу заказать тормозные колодки", "Можно записаться на завтра?", "Сколько стоит ремонт двигателя?",
+            "Добрый день"]) {
+            @Expect(detectCustomerStatusIntent(text), None<Array<String>>)
+        }
+        @Expect(normalizeStatusCategories(JsonValue.fromStr("[\"part_orders\", \"nope\", \"part_orders\"]")),
+            ["part_orders"])
+        @Expect(normalizeStatusCategories(JsonValue.fromStr("[\"anything\"]")), CUSTOMER_STATUS_CATEGORIES)
+    }
+
+    @TestCase
+    func rendersStatusPerCarWithoutTheFullVin(): Unit {
+        let snapshot = JsonValue.fromStr("""
+{"garage": [{"id": 1, "vin": "WBA8E1C55JA765432", "make": "BMW", "model": "320i", "year": 2018, "license_plate": "123ABC01"},
+            {"id": 2, "vin": "JTDBR32E060123456", "make": "Toyota", "model": "Corolla", "year": 2006, "license_plate": "456DEF01"}],
+ "orders": [{"id": 400, "purchase_date": "2026-09-01T08:00:00+00:00", "total": 25000, "vehicle_vins": ["WBA8E1C55JA765432"],
+   "items": [{"name": "Тормозные колодки", "quantity": 1, "status": "shipped", "arrival_date": "2026-09-09T00:00:00+00:00", "paid": false}]}],
+ "visits": [{"id": 200, "date": "2026-09-10T07:00:00+00:00", "start_time": "12:00", "end_time": "14:00", "status": "scheduled",
+   "client_car_vin": "JTDBR32E060123456", "works": [{"service_type": "Замена масла", "status": "appointed", "cost": 9000,
+   "cost_status": "estimated"}], "amount_paid": 0}],
+ "sessions": [{"id": 600, "status": "active", "created_at": "2026-09-07T06:00:00+00:00", "updated_at": "2026-09-07T08:00:00+00:00",
+   "vehicle": {"id": 1, "vin": "WBA8E1C55JA765432"}, "process": {"completed": 1, "total": 2},
+   "next_step": "Завершить: Замена колодок", "activity": [{"label": "Мастер подключился к ремонту",
+   "created_at": "2026-09-07T07:30:00+00:00"}], "works": [{"id": "W-1", "name": "Замена колодок", "stage": "current",
+   "status": "in-progress", "cost": 12000, "cost_status": "estimated", "parts": []}], "unassigned_parts": [],
+   "totals": {"total": 37000, "pending_lines": 1}}]}
+""").asObject()
+        let text = formatCustomerStatus(snapshot, CUSTOMER_STATUS_CATEGORIES)
+        for (expected in ["Автомобиль 1: 2018 BMW 320i · 123ABC01 · VIN …5432", "Заказ №400 — в пути",
+            "Тормозные колодки × 1 — в пути, дата поступления 09.09.2026, не оплачено", "Оформлен: 01.09.2026, 13:00",
+            "Автомобиль 2: 2006 Toyota Corolla", "Запись №200 — запланирована", "Дата: 10.09.2026, 12:00–14:00",
+            "Ремонт №600 — идёт сейчас", "Замена колодок — делают сейчас", "Следующий шаг: Завершить: Замена колодок",
+            "Последние события:", "Мастер подключился к ремонту", "Итого: 37\u{A0}000 ₸ (есть суммы на уточнении)"]) {
+            @Expect(text.contains(expected), true)
+        }
+        @Expect(text.contains("WBA8E1C55JA765432"), false)
+        @Expect(text.contains("JTDBR32E060123456"), false)
+        let empty = jsonOf([("garage", JsonArray()), ("orders", JsonArray()), ("visits", JsonArray()), ("sessions", JsonArray())])
+        @Expect(formatCustomerStatus(empty, ["part_orders"]), "Пока не нашёл у вас заказов на запчасти.")
+    }
+
+    @TestCase
     func answersAndRemembersTheConversation(): Unit {
         let db = Db(getVariable("TEST_DATABASE_URL") ?? MAXIBOT_TEST_DATABASE)
         db.exec("set client_min_messages = warning; drop schema public cascade; create schema public; " +
@@ -100,6 +151,28 @@ class MaxibotTest {
         @Expect(jsonText(second[2], "role"), "assistant")
         @Expect(jsonText(second[0], "content").contains("ул. Петрова 28"), true)
         @Expect(db.json("select count(*)::text from chat_messages", []).toString(), "4")
+        db.close()
+    }
+
+    @TestCase
+    func answersAStatusQuestionFromTheDatabaseWithoutTheModel(): Unit {
+        let db = Db(getVariable("TEST_DATABASE_URL") ?? MAXIBOT_TEST_DATABASE)
+        db.exec("set client_min_messages = warning; drop schema public cascade; create schema public; " +
+            String.fromUtf8(File.readFrom("db/schema.sql")))
+        db.exec("begin; ${String.fromUtf8(File.readFrom("db/seed.sql"))} commit;")
+        let modelCalls = ArrayList<String>()
+        let transport = { url: String, _: String, _: Array<(String, String)>, _: Duration =>
+            modelCalls.add(url)
+            WebReply(500, "{}")
+        }
+        let target = ChatTarget("openai", "https://api.example/v1", "gpt-4.1", "sk-test")
+        let maxibot = Maxibot(db, Auth(db, "", None), agent: { => ChatAgent(target, None, transport) })
+        let reply = maxibot.answer(MaxibotTurn("1000000001", ["Что там с моим заказом?"], 0, userId: 1))
+        @Expect(modelCalls.size, 0)
+        @Expect(reply.contains("Автомобиль 1: 2019 Toyota Camry · 123ABC02 · VIN …3456"), true)
+        @Expect(reply.contains("Заказ №1"), true)
+        let guest = maxibot.answer(MaxibotTurn("424243", ["Как идёт ремонт моей машины?"], 0))
+        @Expect(guest, "Пока не нашёл у вас ремонтов в сервисе.")
         db.close()
     }
 }

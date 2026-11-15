@@ -37,11 +37,13 @@ public class MaxibotTurn {
     public let chatId: String
     public let texts: Array<String>
     public let imageCount: Int64
+    public let userId: ?Int64
 
-    public MaxibotTurn(chatId: String, texts: Array<String>, imageCount: Int64) {
+    public MaxibotTurn(chatId: String, texts: Array<String>, imageCount: Int64, userId!: ?Int64 = None) {
         this.chatId = chatId
         this.texts = texts
         this.imageCount = imageCount
+        this.userId = userId
     }
 }
 
@@ -66,13 +68,14 @@ public class Maxibot {
             case _ => throw ApiError(400, "Invalid request")
         }
         let chatId = chatIdOf(request, body)
+        let userId = auth.session(request).map { session: Session => session.user.id }
         for ((limiter, key) in [(maxibotTurns, "user-question"), (maxibotTurnsPerChat, "chat:${chatId}")]) {
             if (let Some(retryAfter) <- limiter.check(key)) {
                 return fail(429, "Too many requests", data: jsonOf([("retry_after_seconds", JsonInt(retryAfter))]))
             }
         }
         let texts = jsonStrings(body.get("userMessages"))
-        let turn = MaxibotTurn(chatId, texts, jsonStrings(body.get("userImages")).size)
+        let turn = MaxibotTurn(chatId, texts, jsonStrings(body.get("userImages")).size, userId: userId)
         let reply = try {
             answer(turn)
         } catch (e: AiError) {
@@ -108,8 +111,21 @@ public class Maxibot {
             messages.add(jsonOf([("role", JsonString("user")), ("content", JsonArray([jsonOf([("type", JsonString("text")),
                 ("text", JsonString(text))])]))]))
         }
-        let completion = client.chat(messages, jsonOf([("temperature", JsonInt(0))]))
-        let reply = sanitizeClientText(stripSystemMetaTags(jsonText(firstMessage(completion), "content")))
+        let lastText = if (turn.texts.isEmpty()) { "" } else { turn.texts[turn.texts.size - 1] }
+        let routed = match (detectCustomerStatusIntent(lastText)) {
+            case Some(categories) => preResolvedStatusCall(categories)
+            case None => firstMessage(client.chat(messages, jsonOf([("temperature", JsonInt(0)),
+                ("tools", JsonArray([customerStatusTool()])), ("tool_choice", JsonString("auto"))])))
+        }
+        let notices = ArrayList<String>()
+        var modelText = stripSystemMetaTags(jsonText(routed, "content"))
+        if (let Some(call) <- (jsonObjects(routed.get("tool_calls")) |> first)) {
+            modelText = ""
+            notices.add(runTool(call, turn))
+        }
+        notices.add(modelText)
+        let reply = sanitizeClientText(String.join(notices |> map { part: String => part.trimAscii() } |>
+            filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"))
         let userText = if (!turn.texts.isEmpty()) {
             String.join(turn.texts, delimiter: "\n")
         } else if (turn.imageCount > 0) {
@@ -119,6 +135,34 @@ public class Maxibot {
         }
         saveTurn(turn.chatId, userText, reply)
         reply
+    }
+
+    func runTool(call: JsonObject, turn: MaxibotTurn): String {
+        let name = jsonText((call.get("function") ?? JsonObject()) as JsonObject ?? JsonObject(), "name")
+        let arguments = try {
+            JsonValue.fromStr(jsonText((call.get("function") ?? JsonObject()) as JsonObject ?? JsonObject(), "arguments"))
+                .asObject()
+        } catch (_: Exception) {
+            JsonObject()
+        }
+        match (name) {
+            case "check_customer_status" => customerStatus(normalizeStatusCategories(arguments.get("categories")), turn)
+            case _ => ""
+        }
+    }
+
+    func customerStatus(categories: Array<String>, turn: MaxibotTurn): String {
+        try {
+            let snapshot = match (turn.userId) {
+                case Some(id) => customerStatusSnapshot(db, id)
+                case None => jsonOf([("garage", JsonArray()), ("orders", JsonArray()), ("visits", JsonArray()),
+                    ("sessions", JsonArray())])
+            }
+            formatCustomerStatus(snapshot, categories)
+        } catch (e: PgError) {
+            println("[CustomerStatus] lookup failed: ${e.message}")
+            "Не получилось проверить статус прямо сейчас. Пожалуйста, попробуйте ещё раз через минуту."
+        }
     }
 
     func loadChatMessages(chatId: String): ArrayList<JsonObject> {
@@ -203,6 +247,9 @@ func jsonStrings(value: ?JsonValue): Array<String> {
 }
 
 public func stripSystemMetaTags(text: String): String {
+    if (text == "") {
+        return ""
+    }
     EXTRA_BLANK_LINES.replace(SYSTEM_META_TAG.replace(text, ""), "\n\n").trimAscii()
 }
 
