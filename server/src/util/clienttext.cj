@@ -13,7 +13,14 @@ const AFTER_NAME = ")»\"'.,;:!?—–-"
 const DASHES = "—–-"
 const TOKEN_BREAKS = ",;()«»\"'"
 const TOKEN_TAIL = ".,;:!?)»\"'"
-let OWN_SHOP_STREETS = ["ул. петрова 23", "ул. петрова 28"]
+public let PARTS_SHOP_NAME = "Магазин автозапчастей"
+public let PARTS_SHOP_STREET = "ул. Петрова 23"
+public let PARTS_SHOP_ADDRESS = "${PARTS_SHOP_STREET}, со стороны дороги, а не со стороны двора"
+public let REPAIR_SHOP_NAME = "Автосервис"
+public let REPAIR_SHOP_STREET = "ул. Петрова 28"
+public let REPAIR_SHOP_ADDRESS = "${REPAIR_SHOP_STREET}, рядом с центром Баракат со стороны ангара"
+public let SHOPS_ARE_ACROSS_THE_ROAD = "Магазин и автосервис находятся напротив друг друга, через дорогу."
+let OWN_SHOP_STREETS = [PARTS_SHOP_STREET.toLower(), REPAIR_SHOP_STREET.toLower()]
 let STREET_KEYWORDS = ["пр-т.", "пр-т", "прт.", "прт", "проспект.", "проспект", "просп.", "просп", "пр.", "ул.", "улица",
     "мкр.", "мкр", "микрорайон", "ш.", "шоссе", "б-р", "бульвар", "пер.", "переулок"]
 let MAX_STREET_WORDS = 3

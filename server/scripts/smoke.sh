@@ -247,6 +247,10 @@ expect "linked account names the Telegram history" '"channels":["telegram"]' -H 
 expect "linked account keeps the app car" '"vin":"KNAPB81ABJ7650001"' -H "$MAILER" "$BASE/api/account/overview"
 check "linked account keeps one car per VIN" '1' "$(curl -s -H "$MAILER" "$BASE/api/account/overview" | grep -o '"garage":\[[^]]*\]' | grep -o '"vin":"JA4J4UA84NZ667788"' | wc -l | tr -d ' ')"
 
+expect "maxibot refuses a malformed turn" 'Invalid request' -X POST -d '{"source":"chat","chatId":"1","userMessages":[],"userImages":[]}' "$BASE/api/chat/user-question"
+expect "maxibot refuses a claimed Telegram identity" 'Invalid request' -X POST -d '{"source":"telegram","chatId":"7","userMessages":["мой заказ"],"userImages":[]}' "$BASE/api/chat/user-question"
+expect "maxibot refuses a guest claiming an account chat" 'Sign in to continue this conversation' -X POST -d '{"source":"chat","chatId":"1000000001","userMessages":["история"],"userImages":[]}' "$BASE/api/chat/user-question"
+expect "maxibot without an AI key fails cleanly" 'Internal server error' -X POST -d '{"source":"chat","chatId":"424242","userMessages":["привет"],"userImages":[]}' "$BASE/api/chat/user-question"
 PNG='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFUlEQVR4nGP4z8DQAMIMDAz//4MwADfmBvtNyy9AAAAAAElFTkSuQmCC'
 UPLOAD=$(post -d "{\"images\":[\"$PNG\",\"bm90IGFuIGltYWdl\"]}" "$BASE/api/images/bulk-upload")
 check "image upload keeps only real images" '"urls":["http://localhost:8080/api/images/' "$UPLOAD"
