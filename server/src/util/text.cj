@@ -2,8 +2,28 @@ package carmax_server.util
 
 import std.collection.*
 import std.math.*
+import std.unicode.*
 
-const CYRILLIC_LOOKALIKES = "АAаAВBвBЕEеEКKкKМMмMНHнHОOоOРPрPСCсCТTтTУYуYХXхX"
+public let LETTER = "(?:[a-z]|\\xD0[\\xB0-\\xBF]|\\xD1[\\x80-\\x8F\\x91\\x96]|\\xD2[\\x93\\x9B\\xA3\\xAF\\xB1\\xBB]|\\xD3[\\x99\\xA9])"
+
+public func letterRuns(text: String, digits!: Bool = false): Array<String> {
+    let runs = ArrayList<String>()
+    let current = StringBuilder()
+    for (rune in text.toRuneArray()) {
+        if (rune.isLetter() || (digits && rune.isNumber())) {
+            current.append(rune)
+        } else if (current.size > 0) {
+            runs.add(current.toString())
+            current.reset()
+        }
+    }
+    if (current.size > 0) {
+        runs.add(current.toString())
+    }
+    runs.toArray()
+}
+
+const CYRILLIC_LOOKALIKES ="АAаAВBвBЕEеEКKкKМMмMНHнHОOоOРPрPСCсCТTтTУYуYХXхX"
 const NO_BREAK_SPACE = "\u{A0}"
 const TENGE = "₸"
 const THOUSAND = 1000

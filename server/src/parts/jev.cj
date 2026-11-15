@@ -646,3 +646,35 @@ public func jevNoCompanionsNeeded(partName: String, shadow: JevShadow, transport
         onShadow: { answers: ?JsonObject => shadow.observe(if (noCompanions(answers)) { "none" } else { None<String> }) },
         transport: transport))
 }
+
+const PICK_NAME_CONFIDENCE = 0.75
+
+public func jevPickPartName(names: Array<String>, transport!: Transport = httpsTransport): ?String {
+    let unique = ArrayList<String>()
+    for (name in names) {
+        let clipped = clipText(name, JEV_PART_TEXT)
+        if (clipped != "" && !unique.contains(clipped)) {
+            unique.add(clipped)
+        }
+    }
+    if (unique.size < 2) {
+        return None
+    }
+    let criteria = jsonObjectOf([("uncertain", JsonString("None is clearly better than the others"))])
+    for (i in 0..unique.size) {
+        criteria.put("n${i}", JsonString(unique[i]))
+    }
+    let questions = jsonObjectOf([("best_name", jsonObjectOf([("type", JsonString("choice")), ("instructions",
+        JsonString("Which of these names for the same part is most likely to match an auto-parts catalog section? " +
+            "Prefer the one whose main noun is the component itself rather than a packaging word such as kit or set.")),
+        ("criteria", criteria)]))])
+    let answers = runJevQuestions("part-name-pick", jsonObjectOf([("names", JsonArray(unique |> map { n: String =>
+        (JsonString(n) as JsonValue).getOrThrow() } |> collectArrayList))]), questions, cacheable: true, transport: transport) ??
+        return None
+    let choice = confidentChoice(answerOf(answers, "best_name"), PICK_NAME_CONFIDENCE) ?? return None
+    if (!choice.startsWith("n")) {
+        return None
+    }
+    let index = Int64.tryParse(choice[1..]) ?? return None
+    if (index >= 0 && index < unique.size) { unique[index] } else { None }
+}

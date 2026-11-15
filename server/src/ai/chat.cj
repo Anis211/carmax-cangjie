@@ -140,6 +140,17 @@ public func chatAgent(transport!: Transport = httpsTransport): ?ChatAgent {
     ChatAgent(primary, chatFallback(primary), transport)
 }
 
+public func catalogMatchModel(): String {
+    let (provider, backend) = chatProvider()
+    if (provider == "gemini") {
+        return nonEmpty(getVariable("CATALOG_MATCH_GEMINI_MODEL")) ?? backend.model
+    }
+    if (QWEN_BACKENDS.contains(provider)) {
+        return nonEmpty(getVariable("CATALOG_MATCH_QWEN_MODEL")) ?? backend.model
+    }
+    nonEmpty(getVariable("CATALOG_MATCH_MODEL")) ?? nonEmpty(getVariable("AI_CHAT_MODEL")) ?? backend.model
+}
+
 func chatTarget(choice: (String, QwenBackend)): ?ChatTarget {
     let (provider, backend) = choice
     let key = nonEmpty(getVariable(backend.keyVar)) ?? return None
