@@ -1,5 +1,6 @@
 package carmax_server.services
 
+import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
 import stdx.encoding.base64.*
@@ -215,5 +216,53 @@ class CatalogShapeTest {
         for (bad in ["", "0123456789ABCDEF0123456789ABCDEF", "0123456789abcdef", "0123456789abcdef0123456789abcdeg", "1' or '1'='1"]) {
             @Expect(isQuoteId(bad), false)
         }
+    }
+
+    @TestCase
+    func marksTheCurrentNextAndDoneWorksOfALiveSession(): Unit {
+        let session = withSessionProgress(JsonValue.fromStr("""
+            {"status": "active", "unassigned_parts": [{"name": "Фильтр", "price": 3000, "status": "ordered"}],
+             "works": [
+               {"id": "W1", "name": "Диагностика", "status": "completed", "cost": 12000, "cost_status": "final", "parts": []},
+               {"id": "W2", "name": "Колодки", "status": "in-progress", "cost": 45000, "cost_status": "estimated",
+                "parts": [{"name": "Колодки", "price": 18500, "price_status": "estimated", "status": "received"},
+                          {"name": "Датчик", "price": 0, "price_status": "pending", "status": "pending"}]},
+               {"id": "W3", "name": "Развал", "status": "appointed", "cost": 0, "cost_status": "pending", "parts": []},
+               {"id": "W4", "name": "Мойка", "status": "appointed", "cost": 2000, "cost_status": "final", "parts": []}]}
+            """).asObject())
+        let stages = jsonObjects(session.get("works")) |> map { work: JsonObject => jsonText(work, "stage") } |> collectArray
+        @Expect(stages, ["done", "current", "next", "queued"])
+        let process = session.get("process").getOrThrow().asObject()
+        @Expect(jsonText(process, "current_work_id"), "W2")
+        @Expect(process.get("completed").getOrThrow().asInt().getValue(), 1)
+        @Expect(process.get("remaining").getOrThrow().asInt().getValue(), 3)
+        @Expect(jsonText(session, "next_step"), "Завершить: Колодки")
+        let totals = session.get("totals").getOrThrow().asObject()
+        @Expect(totals.get("repair").getOrThrow().asFloat().getValue(), 59000.0)
+        @Expect(totals.get("parts").getOrThrow().asFloat().getValue(), 21500.0)
+        @Expect(totals.get("total").getOrThrow().asFloat().getValue(), 80500.0)
+        @Expect(totals.get("pending_lines").getOrThrow().asInt().getValue(), 2)
+    }
+
+    @TestCase
+    func anEndedSessionHasNoLiveWork(): Unit {
+        let session = withSessionProgress(JsonValue.fromStr("""
+            {"status": "ended", "unassigned_parts": [], "works": [
+              {"id": "W1", "name": "Колодки", "status": "in-progress", "cost": 1, "cost_status": "final", "parts": []}]}
+            """).asObject())
+        @Expect(session.get("process").getOrThrow().asObject().get("current_work_id").getOrThrow() is JsonNull, true)
+        @Expect(jsonText(jsonObjects(session.get("works"))[0], "stage"), "queued")
+        @Expect(jsonText(session, "next_step"), "Выдача автомобиля или дальнейшие рекомендации")
+    }
+
+    @TestCase
+    func waitsForAnUndeliveredPartBeforeTheFinalCheck(): Unit {
+        let waiting = withSessionProgress(JsonValue.fromStr("""
+            {"status": "active", "works": [], "unassigned_parts": [{"name": "Фильтр", "price": 3000, "status": "shipped"}]}
+            """).asObject())
+        @Expect(jsonText(waiting, "next_step"), "Получить: Фильтр")
+        let empty = withSessionProgress(jsonOf([("status", JsonString("active")), ("works", JsonArray()),
+            ("unassigned_parts", JsonArray())]))
+        @Expect(jsonText(empty, "next_step"), "Диагностика и план ремонта")
     }
 }

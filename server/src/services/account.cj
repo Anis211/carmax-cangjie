@@ -96,9 +96,31 @@ func visits(filter: String): String {
         "order by r.date desc, r.id desc) from reservations r where ${filter}), '[]')"
 }
 
-func activeSessions(filter: String): String {
-    "coalesce((select jsonb_agg(to_jsonb(s) order by s.id desc) from live_sessions s " +
-        "where s.user_id = $1 and s.status = 'active' and ${filter}), '[]')"
+let SESSION_WORKS = "coalesce((select jsonb_agg(jsonb_build_object('id', w.work_id, 'name', w.service_type, " +
+    "'description', w.description, 'status', w.status, 'cost', w.cost, 'cost_status', w.cost_status, " +
+    "'parts', coalesce((select jsonb_agg(jsonb_build_object('id', 'repair:' || p.id, 'brand', null, 'name', p.name, " +
+    "'quantity', p.quantity, 'unit_price', p.unit_price, 'price', p.total_price, 'status', p.status, " +
+    "'price_status', p.price_status) order by p.id) from reservation_repair_items p " +
+    "where p.reservation_repair_work_id = w.id), '[]')) order by w.id) " +
+    "from reservation_repair_works w where w.reservation_id = s.reservation_id), '[]')"
+let SESSION_ORDERED_PARTS = "coalesce((select jsonb_agg(jsonb_build_object('id', 'order:' || i.id, " +
+    "'brand', nullif(i.brand, ''), 'name', i.name, 'quantity', i.quantity, 'unit_price', i.price, " +
+    "'price', i.price * i.quantity, 'status', i.status) order by i.id) from part_order_items i " +
+    "join part_orders o on o.id = i.part_order_id where o.reservation_id = s.reservation_id), '[]')"
+let SESSION_ACTIVITY = "coalesce((select jsonb_agg(jsonb_build_object('id', e.id, 'label', ${EVENT_LABEL}, " +
+    "'created_at', e.created_at) order by e.created_at, e.id) from session_events e where e.session_id = s.id " +
+    "and ${EVENT_LABEL} is not null), '[]')"
+
+func sessions(filter: String): String {
+    "coalesce((select jsonb_agg(jsonb_build_object('id', s.id, 'status', s.status, 'source', s.source, " +
+        "'car_id', s.car_id, 'created_at', s.created_at, 'updated_at', s.updated_at, 'ended_at', s.ended_at, " +
+        "'vehicle', jsonb_build_object('id', c.id, 'vin', coalesce(c.vin, r.client_car_vin), " +
+        "'make', coalesce(c.make, r.client_car_make), 'model', coalesce(c.model, r.client_car_model), " +
+        "'year', coalesce(c.year, r.client_car_year), 'license_plate', coalesce(c.license_plate, " +
+        "r.client_car_license_plate)), 'works', ${SESSION_WORKS}, 'unassigned_parts', ${SESSION_ORDERED_PARTS}, " +
+        "'activity', ${SESSION_ACTIVITY}) order by s.status = 'active' desc, s.updated_at desc, s.id desc) " +
+        "from live_sessions s left join cars c on c.id = s.car_id left join reservations r on r.id = s.reservation_id " +
+        "where s.user_id = $1 and ${filter}), '[]')"
 }
 
 func orders(filter: String): String {
@@ -151,7 +173,7 @@ public class Account {
         let isPinned = pinned is JsonObject
         let scope = { filter: String => if (isPinned) { filter } else { "true" } }
         let unpinned = "jsonb_build_object('orders', ${orders("o.user_id = $1")}, " +
-            "'visits', ${visits("r.client_id = $1")}, 'sessions', ${activeSessions("true")})"
+            "'visits', ${visits("r.client_id = $1")}, 'sessions', ${sessions("s.status = 'active'")})"
         let params: Array<?String> = if (isPinned) {
             let car = Car(pinned.asObject())
             [user.id.toString(), car.vin.toAsciiUpper(), car.id.toString()]
@@ -165,14 +187,15 @@ public class Account {
             "where c.user_id = $1 and c.unbound_at is not null), '[]'), " +
             "'orders', ${orders("o.user_id = $1 and ${scope(PINNED_ORDER)}")}, " +
             "'visits', ${visits("r.client_id = $1 and ${scope("upper(r.client_car_vin) = $2")}")}, " +
-            "'sessions', ${activeSessions(scope(PINNED_SESSION))}, " +
+            "'sessions', ${sessions(scope(PINNED_SESSION))}, " +
             "'priority', ${if (isPinned) { unpinned } else { "null" }})::text", params).asObject()
         data.put("profile", publicUser(user))
         data.put("channels", JsonArray([JsonString(user.chatSource)]))
         data.put("pinned_car_id", if (isPinned) { pinned.asObject().get("id").getOrThrow() } else { JsonNull() })
+        withSessionsProgress(data)
         if (let Some(priority) <- data.get("priority")) {
             if (priority is JsonObject) {
-                withVisitDiscounts(priority.asObject())
+                withSessionsProgress(withVisitDiscounts(priority.asObject()))
             }
         }
         ok(withVisitDiscounts(data))
@@ -659,6 +682,13 @@ func number(data: JsonObject, key: String): Float64 {
         case Some(v) where v is JsonFloat => v.asFloat().getValue()
         case _ => 0.0
     }
+}
+
+func withSessionsProgress(data: JsonObject): JsonObject {
+    for (session in jsonObjects(data.get("sessions"))) {
+        withSessionProgress(session)
+    }
+    data
 }
 
 func withVisitDiscounts(data: JsonObject): JsonObject {

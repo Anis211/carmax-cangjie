@@ -1,6 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import {
-  Car, DiscountCardResult, LoyaltyTier, Overview, OverviewPriority, PartOrder, RepairWork, Visit
+  Car, DiscountCardResult, LiveSession, LoyaltyTier, Overview, OverviewPriority, PartOrder, RepairWork, Visit
 } from '../../core/Models';
 import { carTitle, formatDate, formatMoney } from '../../core/Format';
 import {
@@ -50,7 +50,8 @@ export struct HomeTab {
     return {
       orders: this.activeOrders(priority === null ? this.overview.orders : priority.orders),
       visits: this.activeVisits(priority === null ? this.overview.visits : priority.visits),
-      sessions: priority === null ? this.overview.sessions : priority.sessions
+      sessions: (priority === null ? this.overview.sessions : priority.sessions)
+        .filter((session: LiveSession) => session.status === 'active')
     };
   }
 
@@ -73,7 +74,8 @@ export struct HomeTab {
       { id: 'orders', label: 'Активные заказы', value: this.activeOrders().length },
       { id: 'visits', label: 'Активные записи', value: this.activeVisits().length },
       { id: 'works', label: 'Выполненные работы', value: completedWorks },
-      { id: 'sessions', label: 'Ремонт онлайн', value: this.overview.sessions.length }
+      { id: 'sessions', label: 'Ремонт онлайн',
+        value: this.overview.sessions.filter((session: LiveSession) => session.status === 'active').length }
     ];
   }
 

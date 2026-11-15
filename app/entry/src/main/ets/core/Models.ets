@@ -71,10 +71,65 @@ export interface Visit {
   works: RepairWork[];
 }
 
+export interface SessionPart {
+  id: string;
+  brand: string | null;
+  name: string;
+  quantity: number;
+  price: number;
+  status: string;
+  price_status?: string;
+}
+
+export interface SessionWork {
+  id: string;
+  name: string;
+  description: string;
+  status: string;
+  cost: number;
+  cost_status: string;
+  stage: string;
+  parts: SessionPart[];
+}
+
+export interface SessionVehicle {
+  make: string | null;
+  model: string | null;
+  license_plate: string | null;
+}
+
+export interface SessionProcess {
+  total: number;
+  completed: number;
+  current_work_id: string | null;
+  next_work_id: string | null;
+}
+
+export interface SessionTotals {
+  repair: number;
+  parts: number;
+  total: number;
+  pending_lines: number;
+}
+
+export interface SessionActivity {
+  id: number;
+  label: string;
+  created_at: string;
+}
+
 export interface LiveSession {
   id: number;
   car_id: number | null;
   status: string;
+  updated_at: string;
+  vehicle: SessionVehicle;
+  works: SessionWork[];
+  unassigned_parts: SessionPart[];
+  activity: SessionActivity[];
+  process: SessionProcess;
+  next_step: string;
+  totals: SessionTotals;
 }
 
 export interface Overview {

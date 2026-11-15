@@ -2,7 +2,7 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
 import { api, ApiError, openStream, signOut } from '../../core/ApiClient';
 import {
-  AppNotification, Car, DiscountCardResult, EventPage, NotificationList, Overview, SessionEvent, VehicleFocus
+  AppNotification, Car, DiscountCardResult, EventPage, NotificationList, Overview, VehicleFocus
 } from '../../core/Models';
 import { carTitle, formatDateTime } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, CONTROL_HEIGHT, GAP, HEADING_SIZE, PAGE_PADDING, TITLE_SIZE } from '../../core/Theme';
@@ -63,7 +63,6 @@ export struct Account {
   @State tab: string = 'home';
   @State overview: Overview | null = null;
   @State card: DiscountCardResult | null = null;
-  @State events: SessionEvent[] = [];
   @State error: string = '';
   @State unread: number = 0;
   @State notifications: AppNotification[] = [];
@@ -159,7 +158,6 @@ export struct Account {
       this.unread = page.unread_notifications;
       if (page.events.length > 0 && page.last_id !== this.lastEventId) {
         const fresh = this.lastEventId > 0;
-        this.events = this.events.concat(page.events);
         this.lastEventId = page.last_id;
         if (fresh) {
           this.load();
@@ -431,7 +429,7 @@ export struct Account {
       VisitsTab({ visits: this.overview.visits })
     } else {
       this.scopeStrip('Сеансы ремонта выбранного автомобиля', 'Текущие сеансы показаны первыми')
-      SessionsTab({ sessions: this.overview.sessions, garage: this.overview.garage, events: this.events })
+      SessionsTab({ sessions: this.overview.sessions })
     }
   }
 

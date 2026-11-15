@@ -77,6 +77,11 @@ expect "overview garage" '"vin":"JT2BF22K1W0123456"' -H "$AUTH" "$BASE/api/accou
 expect "overview orders" '"order_id":"DEMO-PO-1"' -H "$AUTH" "$BASE/api/account/overview"
 expect "overview visits" '"reservation_id":"DEMO-C1-TODAY"' -H "$AUTH" "$BASE/api/account/overview"
 expect "overview live session" '"source":"booking"' -H "$AUTH" "$BASE/api/account/overview"
+expect "live session names the current work" '"next_step":"Завершить: Замена тормозных колодок"' -H "$AUTH" "$BASE/api/account/overview"
+expect "live session marks work stages" '"stage":"current"' -H "$AUTH" "$BASE/api/account/overview"
+expect "live session counts completed works" '"completed":1' -H "$AUTH" "$BASE/api/account/overview"
+expect "live session totals the works" '"pending_lines":' -H "$AUTH" "$BASE/api/account/overview"
+expect "live session carries its activity" '"label":"Сеанс ремонта начат"' -H "$AUTH" "$BASE/api/account/overview"
 expect "profile" '"phone":"+77011000001"' -H "$AUTH" "$BASE/api/account/profile"
 expect "profile rejects a bad email" 'Enter a valid email address.' -X PATCH -H "$AUTH" -d '{"email":"nope"}' "$BASE/api/account/profile"
 expect "profile updates the email" '"email":"aigul.s@example.kz"' -X PATCH -H "$AUTH" -d '{"email":"Aigul.S@example.kz"}' "$BASE/api/account/profile"
@@ -240,7 +245,7 @@ expect "verify-contact links a Telegram customer by phone" '"merged":true' -X PO
 expect "linked account keeps the app name and email" '"email":"new.client@example.kz"' -H "$MAILER" "$BASE/api/auth/me"
 expect "linked account names the Telegram history" '"channels":["telegram"]' -H "$MAILER" "$BASE/api/account/overview"
 expect "linked account keeps the app car" '"vin":"KNAPB81ABJ7650001"' -H "$MAILER" "$BASE/api/account/overview"
-check "linked account keeps one car per VIN" '1' "$(curl -s -H "$MAILER" "$BASE/api/account/overview" | grep -o '"vin":"JA4J4UA84NZ667788"' | wc -l | tr -d ' ')"
+check "linked account keeps one car per VIN" '1' "$(curl -s -H "$MAILER" "$BASE/api/account/overview" | grep -o '"garage":\[[^]]*\]' | grep -o '"vin":"JA4J4UA84NZ667788"' | wc -l | tr -d ' ')"
 
 PNG='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFUlEQVR4nGP4z8DQAMIMDAz//4MwADfmBvtNyy9AAAAAAElFTkSuQmCC'
 UPLOAD=$(post -d "{\"images\":[\"$PNG\",\"bm90IGFuIGltYWdl\"]}" "$BASE/api/images/bulk-upload")
