@@ -168,6 +168,7 @@ public class Account {
             "'sessions', ${activeSessions(scope(PINNED_SESSION))}, " +
             "'priority', ${if (isPinned) { unpinned } else { "null" }})::text", params).asObject()
         data.put("profile", publicUser(user))
+        data.put("channels", JsonArray([JsonString(user.chatSource)]))
         data.put("pinned_car_id", if (isPinned) { pinned.asObject().get("id").getOrThrow() } else { JsonNull() })
         if (let Some(priority) <- data.get("priority")) {
             if (priority is JsonObject) {

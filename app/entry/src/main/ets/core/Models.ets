@@ -85,6 +85,7 @@ export interface Overview {
   sessions: LiveSession[];
   pinned_car_id: number | null;
   priority: OverviewPriority | null;
+  channels: string[];
 }
 
 export interface OverviewPriority {
@@ -106,6 +107,7 @@ export interface Profile {
 
 export interface ProfileResult {
   user: Profile;
+  merged?: boolean;
 }
 
 export interface VehicleFocus {

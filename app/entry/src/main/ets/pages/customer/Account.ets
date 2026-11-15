@@ -309,7 +309,7 @@ export struct Account {
 
   @Builder
   profileSheet() {
-    ProfileSheet()
+    ProfileSheet({ linked: () => this.load() })
   }
 
   @Builder

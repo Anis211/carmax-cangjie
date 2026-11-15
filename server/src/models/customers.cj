@@ -15,6 +15,7 @@ public class User <: Record & Entity<User> {
     public mut prop emailVerified: Bool { get() { bool("email_verified") } set(v) { set("email_verified", v) } }
     public mut prop city: ?String { get() { optString("city") } set(v) { set("city", v) } }
     public mut prop country: ?String { get() { optString("country") } set(v) { set("country", v) } }
+    public prop pinnedCarId: ?Int64 { get() { optInt("pinned_car_id") } }
     public mut prop chatSource: String { get() { string("chat_source") } set(v) { set("chat_source", v) } }
     public mut prop chatExternalId: String { get() { string("chat_external_id") } set(v) { set("chat_external_id", v) } }
     public mut prop firstVisit: ?String { get() { optString("first_visit") } set(v) { set("first_visit", v) } }

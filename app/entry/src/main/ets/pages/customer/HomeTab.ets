@@ -14,6 +14,9 @@ const MASCOT_SIZE = 72;
 const STAT_MIN_WIDTH = 150;
 const CAROUSEL_HEIGHT = 230;
 const DONE_VISITS = ['completed', 'cancelled'];
+const CHANNEL_LABELS: Record<string, string> = {
+  'telegram': 'Telegram', 'whatsapp': 'WhatsApp', 'instagram': 'Instagram'
+};
 
 interface Stat {
   id: string;
@@ -49,6 +52,11 @@ export struct HomeTab {
       visits: this.activeVisits(priority === null ? this.overview.visits : priority.visits),
       sessions: priority === null ? this.overview.sessions : priority.sessions
     };
+  }
+
+  linkedChannels(): string[] {
+    return this.overview.channels.filter((channel: string) => channel !== 'website')
+      .map((channel: string) => CHANNEL_LABELS[channel] ?? channel);
   }
 
   pinned(): Car | null {
@@ -251,6 +259,14 @@ export struct HomeTab {
         this.priorityCarousel(this.inFlight())
       } else {
         this.welcomeHero()
+      }
+      if (this.linkedChannels().length > 0) {
+        Card() {
+          Text(`Подключена история: ${this.linkedChannels().join(' и ')}`).fontSize(BODY_SIZE)
+            .fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
+          Text('Мы сопоставили её с подтверждённым номером телефона, поэтому заказы, визиты и ремонты также ' +
+            'отображаются здесь.').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+        }
       }
       this.garagePanel()
       this.statCards()

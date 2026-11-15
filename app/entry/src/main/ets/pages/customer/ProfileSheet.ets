@@ -21,6 +21,8 @@ export struct ProfileSheet {
   @State code: string = '';
   @State message: string = '';
   @State busy: boolean = false;
+  linked: () => void = () => {
+  };
 
   aboutToAppear(): void {
     this.reload();
@@ -100,7 +102,11 @@ export struct ProfileSheet {
       });
       this.fill(result.user);
       this.codeChannel = '';
-      this.message = 'Контакт подтверждён.';
+      this.message = result.merged ? 'Телефон подтверждён. История из Telegram подключена к аккаунту.' :
+        'Контакт подтверждён.';
+      if (result.merged) {
+        this.linked();
+      }
     } catch (e) {
       this.message = (e as ApiError).message;
     } finally {

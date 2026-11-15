@@ -218,7 +218,10 @@ expect "sign-up needs a name" '"code_still_valid":true' -X POST -d "{\"phone\":\
 expect "sign-up creates the account" '"created":true' -X POST -d "{\"phone\":\"+77020000009\",\"code\":\"$(code_for +77020000009)\",\"name\":\"  Новый   Клиент \"}" "$BASE/api/auth/verify-code"
 
 expect "send-code takes an email" '"sent_to":"ne********@example.kz"' -X POST -d '{"email":"New.Client@Example.kz"}' "$BASE/api/auth/send-code"
-expect "email sign-up creates an account without a phone" '"phone":null' -X POST -d "{\"email\":\"new.client@example.kz\",\"code\":\"$(code_for new.client@example.kz)\",\"name\":\"Почтовый Клиент\"}" "$BASE/api/auth/verify-code"
+EMAIL_SIGNUP=$(post -d "{\"email\":\"new.client@example.kz\",\"code\":\"$(code_for new.client@example.kz)\",\"name\":\"Почтовый Клиент\"}" "$BASE/api/auth/verify-code")
+check "email sign-up creates an account without a phone" '"phone":null' "$EMAIL_SIGNUP"
+MAILER="Authorization: Bearer $(printf '%s' "$EMAIL_SIGNUP" | sed -n 's/.*"token":"\([0-9a-f]*\)".*/\1/p')"
+expect "an app account has no linked history" '"channels":["website"]' -H "$MAILER" "$BASE/api/account/overview"
 expect "channel email rejects a phone" 'Enter a valid email address.' -X POST -d '{"channel":"email","identifier":"+77011000001"}' "$BASE/api/auth/send-code"
 check "send-code limits one address" '"success":true' "$(curl -s -X POST -H 'X-Forwarded-For: 10.250.0.1' -d '{"phone":"+77011000006"}' "$BASE/api/auth/send-code")"
 check "send-code limits one address" 'Please wait before requesting' "$(curl -s -X POST -H 'X-Forwarded-For: 10.250.0.1' -d '{"phone":"+77011000007"}' "$BASE/api/auth/send-code")"
@@ -231,6 +234,13 @@ expect "verify-contact marks the email verified" '"email_verified":true' -H "$AU
 post -d '{"phone":"+77011000002"}' "$BASE/api/auth/send-code" > /dev/null
 expect "verify-contact refuses a taken phone" 'An account with this phone number already exists.' -X POST -H "$AUTH" -d "{\"phone\":\"+77011000002\",\"code\":\"$(code_for +77011000002)\"}" "$BASE/api/account/verify-contact"
 expect "verify-contact needs a token" 'You need to sign in' -X POST -d '{"phone":"+77011000002","code":"123456"}' "$BASE/api/account/verify-contact"
+post -H "$MAILER" -d '{"vin":"JA4J4UA84NZ667788","make":"Mitsubishi","model":"Outlander","year":2022}' "$BASE/api/account/vehicles" > /dev/null
+post -H "$MAILER" -d '{"vin":"KNAPB81ABJ7650001","make":"Kia","model":"Rio","year":2020}' "$BASE/api/account/vehicles" > /dev/null
+expect "verify-contact links a Telegram customer by phone" '"merged":true' -X POST -H "$MAILER" -d "{\"phone\":\"+77011000006\",\"code\":\"$(code_for +77011000006)\"}" "$BASE/api/account/verify-contact"
+expect "linked account keeps the app name and email" '"email":"new.client@example.kz"' -H "$MAILER" "$BASE/api/auth/me"
+expect "linked account names the Telegram history" '"channels":["telegram"]' -H "$MAILER" "$BASE/api/account/overview"
+expect "linked account keeps the app car" '"vin":"KNAPB81ABJ7650001"' -H "$MAILER" "$BASE/api/account/overview"
+check "linked account keeps one car per VIN" '1' "$(curl -s -H "$MAILER" "$BASE/api/account/overview" | grep -o '"vin":"JA4J4UA84NZ667788"' | wc -l | tr -d ' ')"
 
 PNG='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFUlEQVR4nGP4z8DQAMIMDAz//4MwADfmBvtNyy9AAAAAAElFTkSuQmCC'
 UPLOAD=$(post -d "{\"images\":[\"$PNG\",\"bm90IGFuIGltYWdl\"]}" "$BASE/api/images/bulk-upload")

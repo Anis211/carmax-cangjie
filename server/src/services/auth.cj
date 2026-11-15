@@ -27,6 +27,9 @@ const QUOTA_WINDOW_SECONDS = 900
 const QUOTA_RETENTION = "1 day"
 public const PHONE = "phone"
 public const EMAIL = "email"
+const WEBSITE = "website"
+let ACCOUNT_OWNED = [("cars", "user_id"), ("reservations", "client_id"), ("part_quotes", "user_id"),
+    ("part_orders", "user_id"), ("live_sessions", "user_id"), ("notifications", "user_id"), ("auth_sessions", "user_id")]
 
 const NAME_REQUIRED = "Please enter your name."
 const NAME_LENGTH = "Please enter your name (2 to 80 characters)."
@@ -295,7 +298,7 @@ public class Auth {
             draft.isVerified = true
         }
         draft.name = name
-        draft.chatSource = "website"
+        draft.chatSource = WEBSITE
         draft.chatExternalId = "web:${identifier.value}"
         users.insert(draft)
     }
@@ -307,13 +310,43 @@ public class Auth {
         let otpId = checkCode(identifier, text(body, "code"), request.ip)
         if (let Some(owner) <- findAccount(identifier)) {
             if (owner.id != user.id) {
-                throw ApiError(409, if (identifier.channel == EMAIL) { EMAIL_TAKEN } else { PHONE_TAKEN })
+                if (!canAbsorb(user, owner, identifier)) {
+                    throw ApiError(409, if (identifier.channel == EMAIL) { EMAIL_TAKEN } else { PHONE_TAKEN })
+                }
+                let merged = db.transaction<User> { absorb(user, owner) }
+                finalize(otpId)
+                return ok(jsonOf([("user", publicUser(merged)), ("merged", JsonBool(true))]))
             }
         }
         let updated = db.json("update users set ${identifier.column} = $1, ${identifier.verifiedColumn} = true, updated_at = now() " +
             "where id = $2 returning row_to_json(users)::text", [identifier.value, user.id.toString()])
         finalize(otpId)
         ok(jsonOf([("user", publicUser(User(updated.asObject())))]))
+    }
+
+    func canAbsorb(user: User, owner: User, identifier: Identifier): Bool {
+        identifier.channel == PHONE && user.chatSource == WEBSITE && owner.chatSource != WEBSITE &&
+            !(owner.email.isSome() && owner.emailVerified)
+    }
+
+    func absorb(user: User, owner: User): User {
+        let ids: Array<?String> = [user.id.toString(), owner.id.toString()]
+        db.query("update live_sessions l set car_id = kept.id from cars dropped join cars kept " +
+            "on kept.vin = dropped.vin and kept.user_id = $2 where dropped.user_id = $1 and l.car_id = dropped.id", ids)
+        db.query("delete from cars dropped using cars kept where dropped.user_id = $1 and kept.user_id = $2 " +
+            "and kept.vin = dropped.vin", ids)
+        for ((table, column) in ACCOUNT_OWNED) {
+            db.query("update ${table} set ${column} = $2 where ${column} = $1", ids)
+        }
+        let source = User(db.json("delete from users where id = $1 returning row_to_json(users)::text",
+            [user.id.toString()]).asObject())
+        User(db.json("update users set name = $2, email = coalesce($3, email), " +
+            "email_verified = case when $3 is null then email_verified else $4::boolean end, " +
+            "city = coalesce($5, city), country = coalesce($6, country), " +
+            "pinned_car_id = coalesce($7::int, pinned_car_id), is_verified = true, updated_at = now() " +
+            "where id = $1 returning row_to_json(users)::text",
+            [owner.id.toString(), source.name, source.email, source.emailVerified.toString(), source.city,
+                source.country, source.pinnedCarId.map { id => id.toString() }]).asObject())
     }
 
     func me(request: Request): Response {
