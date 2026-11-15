@@ -1,6 +1,6 @@
 import { promptAction } from '@kit.ArkUI';
 import { api, ApiError } from '../../core/ApiClient';
-import { CarHistory, OrderItem, PartOrder, RepairPart, RepairWork, Visit } from '../../core/Models';
+import { CarHistory, ImportedEntry, OrderItem, PartOrder, RepairPart, RepairWork, Visit } from '../../core/Models';
 import { formatDate, formatMoney } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, GAP, HEADING_SIZE, KICKER_SIZE, PAGE_PADDING } from '../../core/Theme';
 import { AppButton } from '../../components/AppButton';
@@ -116,7 +116,7 @@ export struct CarPage {
         AppButton({ label: 'Привязать обратно', secondary: true, loading: this.rebinding, action: () => this.rebind() })
       }
     }
-    if (history.visits.length === 0 && history.orders.length === 0) {
+    if (history.visits.length === 0 && history.orders.length === 0 && history.imported.length === 0) {
       EmptyState({
         title: 'Записей пока нет',
         text: 'Здесь появятся все визиты, выполненные работы и установленные запчасти, как только вы приедете в сервис.'
@@ -153,6 +153,29 @@ export struct CarPage {
         }, (item: OrderItem) => `${item.id}`)
       }
     }, (order: PartOrder) => `${order.id}`)
+    if (history.imported.length > 0) {
+      this.imported(history.imported)
+    }
+  }
+
+  @Builder
+  imported(entries: ImportedEntry[]) {
+    Card() {
+      Text('По VIN').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
+      Text('История до вас').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+      Text('Перенесено из записей предыдущих владельцев. Не учитывается в вашей скидочной карте.')
+        .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      ForEach(entries, (entry: ImportedEntry) => {
+        Column({ space: 2 }) {
+          Text(entry.title).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
+          Text([entry.kind === 'work' ? 'Работа в сервисе' : entry.brand ?? '',
+            entry.quantity !== null ? `${entry.quantity} шт.` : '', entry.date !== null ? formatDate(entry.date) : '']
+            .filter((part: string) => part !== '').join(' · ')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+      }, (entry: ImportedEntry) => `${entry.id}`)
+    }
   }
 
   build() {

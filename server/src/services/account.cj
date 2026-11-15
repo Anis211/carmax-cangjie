@@ -56,6 +56,19 @@ let PINNED_ORDER = "(exists (select 1 from reservations v where v.id = o.reserva
     "or exists (select 1 from part_order_items i where i.part_order_id = o.id and upper(i.vin) = $2))"
 let PINNED_SESSION = "(s.car_id = $3::int or exists (select 1 from reservations v where v.id = s.reservation_id " +
     "and upper(v.client_car_vin) = $2))"
+let IMPORT_HISTORY = "with offered as (" +
+    "select 'part' as kind, i.id as source_id, o.purchase_date as occurred_at, i.name as title, i.brand, " +
+    "i.quantity, i.price as amount, i.status from part_order_items i join part_orders o on o.id = i.part_order_id " +
+    "where upper(i.vin) = $2 and o.user_id <> $3 " +
+    "union all select 'work', w.id, r.date, coalesce(nullif(w.service_type, ''), w.description), null, null, " +
+    "w.cost, w.status from reservation_repair_works w join reservations r on r.id = w.reservation_id " +
+    "where upper(r.client_car_vin) = $2 and r.client_id <> $3 and w.status = 'completed'), " +
+    "inserted as (insert into car_history_imports (car_id, kind, source_id, occurred_at, title, brand, quantity, " +
+    "amount, status) select $1, kind, source_id, occurred_at, title, brand, quantity, amount, status from offered " +
+    "on conflict do nothing) select count(*)::text from offered"
+let IMPORTED_HISTORY = "coalesce((select jsonb_agg(jsonb_build_object('id', h.id, 'kind', h.kind, " +
+    "'date', h.occurred_at, 'title', h.title, 'brand', h.brand, 'quantity', h.quantity, 'status', h.status) " +
+    "order by h.occurred_at desc nulls last, h.id desc) from car_history_imports h where h.car_id = $3::int), '[]')"
 let DELIVERED_ORDER = "exists (select 1 from part_order_items d where d.part_order_id = o.id " +
     "and d.status in ('received', 'installed'))"
 
@@ -256,7 +269,7 @@ public class Account {
                 }
                 car.unboundAt = None
                 return ok(jsonOf([("car", cars.update(car).toJson()), ("created", JsonBool(false)),
-                    ("rebound", JsonBool(true))]))
+                    ("rebound", JsonBool(true)), ("imported_count", JsonInt(importHistory(car)))]))
             }
         }
         let draft = Car()
@@ -272,7 +285,14 @@ public class Account {
         draft.transmission = clip(text(body, "transmission"), MAX_TEXT)
         draft.driveType = clip(text(body, "drive_type"), MAX_TEXT)
         draft.fuelType = clip(text(body, "fuel_type"), MAX_TEXT)
-        ok(jsonOf([("car", cars.insert(draft).toJson()), ("created", JsonBool(true))]), status: 201)
+        let car = cars.insert(draft)
+        ok(jsonOf([("car", car.toJson()), ("created", JsonBool(true)), ("imported_count", JsonInt(importHistory(car)))]),
+            status: 201)
+    }
+
+    func importHistory(car: Car): Int64 {
+        Int64.parse(db.query(IMPORT_HISTORY, [car.id.toString(), car.vin.toAsciiUpper(), car.userId.toString()])[0] ??
+            "0")
     }
 
     func ownedCar(request: Request, user: User): Car {
@@ -291,10 +311,11 @@ public class Account {
         let car = ownedCar(request, user)
         let updated = db.json("update cars set unbound_at = case when $2::boolean then null else now() end " +
             "where id = $1 returning row_to_json(cars)::text", [car.id.toString(), bound.toString()])
-        if (!bound) {
-            db.query("update users set pinned_car_id = null, updated_at = now() where id = $1 and pinned_car_id = $2::int",
-                [user.id.toString(), car.id.toString()])
+        if (bound) {
+            return ok(jsonOf([("car", updated), ("imported_count", JsonInt(importHistory(car)))]))
         }
+        db.query("update users set pinned_car_id = null, updated_at = now() where id = $1 and pinned_car_id = $2::int",
+            [user.id.toString(), car.id.toString()])
         ok(jsonOf([("car", updated)]))
     }
 
@@ -304,8 +325,8 @@ public class Account {
         let visitsOfCar = visits("r.client_id = $1 and r.client_car_vin = $2")
         let ordersOfCar = orders(
             "o.user_id = $1 and o.reservation_id in (select id from reservations where client_id = $1 and client_car_vin = $2)")
-        let data = db.json("select jsonb_build_object('visits', ${visitsOfCar}, 'orders', ${ordersOfCar})::text",
-            [user.id.toString(), car.vin]).asObject()
+        let data = db.json("select jsonb_build_object('visits', ${visitsOfCar}, 'orders', ${ordersOfCar}, " +
+            "'imported', ${IMPORTED_HISTORY})::text", [user.id.toString(), car.vin, car.id.toString()]).asObject()
         data.put("car", car.toJson())
         ok(withVisitDiscounts(data))
     }

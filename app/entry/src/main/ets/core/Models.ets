@@ -116,6 +116,16 @@ export interface CarHistory {
   car: Car;
   visits: Visit[];
   orders: PartOrder[];
+  imported: ImportedEntry[];
+}
+
+export interface ImportedEntry {
+  id: number;
+  kind: string;
+  date: string | null;
+  title: string;
+  brand: string | null;
+  quantity: number | null;
 }
 
 export interface LifespanEstimate {

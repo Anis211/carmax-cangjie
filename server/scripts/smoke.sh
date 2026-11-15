@@ -113,6 +113,16 @@ expect "focus unpins" '"pinned_car_id":null' -X PATCH -H "$AUTH" -d '{"car_id":n
 expect "focus without a car unpins" '"pinned_car_id":null' -X PATCH -H "$AUTH" -d '{}' "$BASE/api/account/vehicle-focus"
 expect "unpinned overview has no priority copy" '"priority":null' -H "$AUTH" "$BASE/api/account/overview"
 expect "vehicle history" '"reservation_id":"DEMO-C1-PAST"' -H "$AUTH" "$BASE/api/account/vehicles/1/history"
+NEXT_OWNER="Authorization: Bearer $(login +77011000009 "Новый Владелец")"
+SECOND_HAND=$(post -H "$NEXT_OWNER" -d '{"vin":"JT2BF22K1W0123456","make":"Toyota","model":"Camry","year":2019}' "$BASE/api/account/vehicles")
+check "adding a second-hand car imports its history" '"imported_count":2' "$SECOND_HAND"
+SECOND_HAND_ID=$(printf '%s' "$SECOND_HAND" | sed -n 's/.*"car":{"id":\([0-9]*\).*/\1/p')
+expect "imported history shows the previous owner's completed work" '"title":"Диагностика двигателя"' -H "$NEXT_OWNER" "$BASE/api/account/vehicles/$SECOND_HAND_ID/history"
+check "imported history hides what the previous owner paid" 'no-amount' "$(curl -s -H "$NEXT_OWNER" "$BASE/api/account/vehicles/$SECOND_HAND_ID/history" | grep -q '"amount"' || echo no-amount)"
+post -H "$NEXT_OWNER" -d '{"bound":false}' "$BASE/api/account/vehicles/$SECOND_HAND_ID/binding" > /dev/null
+expect "rebinding imports again without duplicates" '"imported_count":2' -X POST -H "$NEXT_OWNER" -d '{"bound":true}' "$BASE/api/account/vehicles/$SECOND_HAND_ID/binding"
+check "imported history has no duplicates" '2' "$(curl -s -H "$NEXT_OWNER" "$BASE/api/account/vehicles/$SECOND_HAND_ID/history" | grep -o '"kind":"work"' | wc -l | tr -d ' ')"
+expect "own history is never imported" '"imported":[]' -H "$AUTH" "$BASE/api/account/vehicles/1/history"
 expect "part lifespan" '"min_km":30000' -X POST -H "$AUTH" -d '{"part_ids":[1,6]}' "$BASE/api/account/vehicles/1/part-lifespan"
 expect "part lifespan rejects foreign parts" 'Unknown parts for this vehicle' -X POST -H "$AUTH" -d '{"part_ids":[5]}' "$BASE/api/account/vehicles/1/part-lifespan"
 
