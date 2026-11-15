@@ -90,6 +90,7 @@ export struct Landing {
       .justifyContent(FlexAlign.Center)
       AppButton({ label: 'Войти или создать аккаунт', action: () => this.nav.pushPath({ name: 'SignIn' }) })
       AppButton({ label: 'Каталог запчастей', secondary: true, action: () => this.nav.pushPath({ name: 'Catalog' }) })
+      AppButton({ label: 'Личный кабинет', secondary: true, action: () => AppStorage.setOrCreate('home', 'Guest') })
     }
     .alignItems(HorizontalAlign.Start)
   }

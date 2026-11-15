@@ -82,6 +82,8 @@ struct Index {
         Landing()
       } else if (this.home === 'Account') {
         Account()
+      } else if (this.home === 'Guest') {
+        Account({ guest: true })
       } else if (this.home === 'Admin') {
         AdminShell()
       } else {

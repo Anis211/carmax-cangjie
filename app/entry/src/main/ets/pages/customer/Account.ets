@@ -5,8 +5,9 @@ import {
   AppNotification, Car, DiscountCardResult, EventPage, NotificationList, Overview, SessionEvent, VehicleFocus
 } from '../../core/Models';
 import { carTitle, formatDateTime } from '../../core/Format';
-import { BODY_SIZE, CAPTION_SIZE, CONTROL_HEIGHT, GAP, HEADING_SIZE, PAGE_PADDING } from '../../core/Theme';
+import { BODY_SIZE, CAPTION_SIZE, CONTROL_HEIGHT, GAP, HEADING_SIZE, PAGE_PADDING, TITLE_SIZE } from '../../core/Theme';
 import { AppButton } from '../../components/AppButton';
+import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
 import { AddVehicleDialog } from './AddVehicleDialog';
 import { HomeTab } from './HomeTab';
@@ -20,6 +21,7 @@ const RECONNECT_MS = 15000;
 const STREAM_PATH = '/api/account/events/stream';
 const SIDEBAR_WIDTH = 280;
 const ICON_SIZE = 22;
+const MASCOT_SIZE = 72;
 
 interface Section {
   id: string;
@@ -33,6 +35,13 @@ const SECTIONS: Section[] = [
   { id: 'visits', label: 'Визиты' },
   { id: 'sessions', label: 'Ремонт онлайн' }
 ];
+
+const GUEST_TABS = ['home'];
+const GUEST_LOCKED_FEATURES = [
+  'Гараж и данные автомобилей', 'Заказы запчастей', 'Записи в сервис', 'Ремонт онлайн', 'История обслуживания',
+  'Скидочная карта'
+];
+const LOCKED_HINT = 'Доступно после входа';
 
 interface Shortcut {
   target: string;
@@ -48,6 +57,7 @@ const SHORTCUTS: Shortcut[] = [
 @Component
 export struct Account {
   @Consume('nav') nav: NavPathStack;
+  @Prop guest: boolean = false;
   @StorageProp('userName') userName: string = '';
   @StorageLink('colorMode') colorMode: number = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
   @State tab: string = 'home';
@@ -72,6 +82,9 @@ export struct Account {
   });
 
   aboutToAppear(): void {
+    if (this.guest) {
+      return;
+    }
     this.load();
     this.catchUp();
     this.listen();
@@ -182,7 +195,20 @@ export struct Account {
     getContext(this).getApplicationContext().setColorMode(this.colorMode);
   }
 
+  locked(id: string): boolean {
+    return this.guest && !GUEST_TABS.includes(id);
+  }
+
+  signIn(): void {
+    this.showSidebar = false;
+    this.nav.pushPath({ name: 'SignIn' });
+  }
+
   selectTab(id: string): void {
+    if (this.locked(id)) {
+      this.signIn();
+      return;
+    }
     this.tab = id;
     this.showSidebar = false;
   }
@@ -200,47 +226,82 @@ export struct Account {
   }
 
   @Builder
+  menuRow(label: string, locked: boolean, active: boolean, action: () => void) {
+    Row({ space: 8 }) {
+      Text(label).fontSize(BODY_SIZE).layoutWeight(1)
+        .fontColor(active ? $r('app.color.accent_text') : locked ? $r('app.color.muted') : $r('app.color.copy'))
+      if (locked) {
+        SymbolGlyph($r('sys.symbol.lock')).fontSize(CAPTION_SIZE).fontColor([$r('app.color.muted')])
+      }
+    }
+    .width('100%')
+    .height(CONTROL_HEIGHT)
+    .padding({ left: 12, right: 12 })
+    .borderRadius(10)
+    .backgroundColor(active ? $r('app.color.accent_wash') : Color.Transparent)
+    .accessibilityText(locked ? `${label}. ${LOCKED_HINT}` : label)
+    .enabled(!locked)
+    .onClick(action)
+  }
+
+  @Builder
+  guestHome() {
+    Card() {
+      Row({ space: GAP }) {
+        Column({ space: 6 }) {
+          Text('Добро пожаловать').fontSize(HEADING_SIZE).fontColor($r('app.color.copy'))
+          Text('в Carmax.').fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent_text'))
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Image($r('app.media.maxibot')).width(MASCOT_SIZE).height(MASCOT_SIZE).accessibilityText('Maxibot')
+      }
+      Text('Это ваш личный кабинет Carmax. Войдите по номеру телефона или email, чтобы увидеть свои данные.')
+        .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.lock')).fontSize(CAPTION_SIZE).fontColor([$r('app.color.accent_text')])
+        Text('Войдите, чтобы открыть').fontSize(CAPTION_SIZE).fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.accent_text'))
+      }
+      ForEach(GUEST_LOCKED_FEATURES, (feature: string) => {
+        Text(`• ${feature}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
+      }, (feature: string) => feature)
+      AppButton({ label: 'Войти или создать аккаунт', action: () => this.signIn() })
+    }
+  }
+
+  @Builder
   sidebar() {
     Column({ space: 4 }) {
       Text('Разделы').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
         .margin({ bottom: GAP })
       ForEach(SECTIONS, (section: Section) => {
-        Text(section.label)
-          .width('100%')
-          .height(CONTROL_HEIGHT)
-          .padding({ left: 12 })
-          .borderRadius(10)
-          .fontSize(BODY_SIZE)
-          .fontColor(this.tab === section.id ? $r('app.color.accent_text') : $r('app.color.copy'))
-          .backgroundColor(this.tab === section.id ? $r('app.color.accent_wash') : Color.Transparent)
-          .onClick(() => this.selectTab(section.id))
+        this.menuRow(section.label, this.locked(section.id), this.tab === section.id, () => this.selectTab(section.id))
       }, (section: Section) => section.id)
       Divider().margin({ top: GAP, bottom: GAP })
       ForEach(SHORTCUTS, (shortcut: Shortcut) => {
-        Text(shortcut.label)
-          .width('100%')
-          .height(CONTROL_HEIGHT)
-          .padding({ left: 12 })
-          .fontSize(BODY_SIZE)
-          .fontColor($r('app.color.copy'))
-          .onClick(() => {
-            this.showSidebar = false;
-            this.nav.pushPath({ name: shortcut.target });
-          })
+        this.menuRow(shortcut.label, this.guest, false, () => {
+          this.showSidebar = false;
+          this.nav.pushPath({ name: shortcut.target });
+        })
       }, (shortcut: Shortcut) => shortcut.target)
       Divider().margin({ top: GAP, bottom: GAP })
-      Text('Настройки аккаунта')
-        .width('100%')
-        .height(CONTROL_HEIGHT)
-        .padding({ left: 12 })
-        .fontSize(BODY_SIZE)
-        .fontColor($r('app.color.copy'))
-        .onClick(() => {
+      if (this.guest) {
+        this.menuRow('Главная страница Carmax', false, false, () => {
+          AppStorage.setOrCreate('home', 'Landing');
+        })
+      } else {
+        this.menuRow('Настройки аккаунта', false, false, () => {
           this.showSidebar = false;
           this.showProfile = true;
         })
+      }
       Blank()
-      AppButton({ label: 'Выйти из аккаунта', secondary: true, action: () => signOut() })
+      if (this.guest) {
+        AppButton({ label: 'Войти или создать аккаунт', action: () => this.signIn() })
+      } else {
+        AppButton({ label: 'Выйти из аккаунта', secondary: true, action: () => signOut() })
+      }
     }
     .padding(PAGE_PADDING)
     .height('100%')
@@ -295,10 +356,12 @@ export struct Account {
       this.iconButton($r('sys.symbol.line_3_horizontal'), 'Открыть боковое меню', () => this.showSidebar = true)
       Text('CARMAX').fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent_text'))
         .layoutWeight(1)
-      Badge({ count: this.unread, position: BadgePosition.RightTop, style: { badgeSize: 16 } }) {
-        this.iconButton($r('sys.symbol.bell'), `Уведомления: ${this.unread}`, () => this.openNotifications())
+      if (!this.guest) {
+        Badge({ count: this.unread, position: BadgePosition.RightTop, style: { badgeSize: 16 } }) {
+          this.iconButton($r('sys.symbol.bell'), `Уведомления: ${this.unread}`, () => this.openNotifications())
+        }
+        .bindSheet($$this.showNotifications, this.notificationSheet(), { detents: [SheetSize.MEDIUM, SheetSize.LARGE] })
       }
-      .bindSheet($$this.showNotifications, this.notificationSheet(), { detents: [SheetSize.MEDIUM, SheetSize.LARGE] })
       this.iconButton(this.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ?
         $r('sys.symbol.sun_max') : $r('sys.symbol.moon'), 'Сменить тему', () => this.toggleTheme())
     }
@@ -334,7 +397,9 @@ export struct Account {
 
   @Builder
   content() {
-    if (this.overview === null) {
+    if (this.guest) {
+      this.guestHome()
+    } else if (this.overview === null) {
       if (this.error === '') {
         LoadingProgress().width(48).height(48).color($r('app.color.accent'))
       } else {
