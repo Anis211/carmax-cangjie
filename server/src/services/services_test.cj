@@ -235,7 +235,6 @@ class CatalogShapeTest {
         let process = session.get("process").getOrThrow().asObject()
         @Expect(jsonText(process, "current_work_id"), "W2")
         @Expect(process.get("completed").getOrThrow().asInt().getValue(), 1)
-        @Expect(process.get("remaining").getOrThrow().asInt().getValue(), 3)
         @Expect(jsonText(session, "next_step"), "Завершить: Колодки")
         let totals = session.get("totals").getOrThrow().asObject()
         @Expect(totals.get("repair").getOrThrow().asFloat().getValue(), 59000.0)

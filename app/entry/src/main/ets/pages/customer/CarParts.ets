@@ -6,8 +6,10 @@ import { formatDate, statusTone } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, GAP, KICKER_SIZE, PAGE_PADDING } from '../../core/Theme';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
+import { Skeleton } from '../../components/Skeleton';
 import { StatusPill, toneText } from '../../components/StatusPill';
 
+const BOARD_SKELETON = [96, 120, 120, 120];
 const MAX_PARTS = 8;
 const TRACK_HEIGHT = 8;
 
@@ -112,7 +114,7 @@ export struct CarParts {
           Text('Срок считается от даты установки при пробеге около 15 000 км в год. Это ориентир по графику, ' +
             'а не оценка состояния детали.').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
           if (this.loading) {
-            LoadingProgress().width(48).height(48).color($r('app.color.accent'))
+            Skeleton({ blocks: BOARD_SKELETON })
           } else if (this.error !== '') {
             EmptyState({ title: 'Не удалось загрузить', text: this.error })
           } else if (this.rows.length === 0) {

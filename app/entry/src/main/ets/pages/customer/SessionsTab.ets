@@ -87,8 +87,10 @@ export struct SessionsTab {
         Text(`Далее: ${this.nextWork(session)?.name}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
       }
       Row({ space: GAP }) {
-        Text(`Работы: ${session.process.completed} из ${session.process.total}`).fontSize(CAPTION_SIZE)
-          .fontColor($r('app.color.copy'))
+        Text('Работы:').fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
+        Text(`${session.process.completed}`).fontSize(CAPTION_SIZE).fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.copy')).contentTransition(new NumericTextTransition())
+        Text(`из ${session.process.total}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
         Progress({ value: session.process.completed, total: Math.max(session.process.total, 1),
           type: ProgressType.Linear })
           .color($r('app.color.accent'))
@@ -185,7 +187,7 @@ export struct SessionsTab {
           text: 'Когда мастер Carmax начнёт сеанс, его ход появится здесь в реальном времени.' })
       }
       ForEach(this.sessions, (session: LiveSession) => {
-        Card() {
+        Card({ live: this.live(session) }) {
           Row() {
             Text(carTitle(session.vehicle.make, session.vehicle.model, 'Сеанс ремонта'))
               .fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy')).layoutWeight(1)

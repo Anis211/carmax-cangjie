@@ -17,7 +17,7 @@ public func withSessionProgress(session: JsonObject): JsonObject {
         work.put("stage", JsonString(workStage(work, current, next)))
     }
     session.put("process", jsonOf([("total", JsonInt(works.size)), ("completed", JsonInt(completed)),
-        ("remaining", JsonInt(works.size - completed)), ("current_work_id", optionalText(current)),
+        ("current_work_id", optionalText(current)),
         ("next_work_id", optionalText(next))]))
     session.put("next_step", JsonString(nextStep(ended, works, jsonObjects(session.get("unassigned_parts")))))
     session.put("totals", sessionTotals(works, jsonObjects(session.get("unassigned_parts"))))
@@ -92,7 +92,7 @@ func sessionTotals(works: ArrayList<JsonObject>, unassigned: ArrayList<JsonObjec
         parts += number(part, "price")
     }
     jsonOf([("repair", JsonFloat(repair)), ("parts", JsonFloat(parts)), ("total", JsonFloat(repair + parts)),
-        ("pending_lines", JsonInt(pending)), ("all_final", JsonBool(pending == 0))])
+        ("pending_lines", JsonInt(pending))])
 }
 
 func optionalText(value: ?String): JsonValue {

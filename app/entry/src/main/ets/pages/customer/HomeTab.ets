@@ -1,6 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import {
-  Car, DiscountCardResult, LiveSession, LoyaltyTier, Overview, OverviewPriority, PartOrder, RepairWork, Visit
+  Car, DiscountCardResult, LiveSession, LoyaltyTier, Overview, OverviewPriority, pinnedCar, PartOrder, RepairWork, Visit
 } from '../../core/Models';
 import { carTitle, formatDate, formatMoney } from '../../core/Format';
 import {
@@ -61,7 +61,7 @@ export struct HomeTab {
   }
 
   pinned(): Car | null {
-    return this.overview.garage.find((car: Car) => car.id === this.overview.pinned_car_id) ?? null;
+    return pinnedCar(this.overview);
   }
 
   stats(): Stat[] {
@@ -153,17 +153,17 @@ export struct HomeTab {
   }
 
   @Builder
-  pinButton(car: Car) {
+  pinButton(car: Car, pinned: boolean) {
     Button({ type: ButtonType.Capsule }) {
-      Text(car.id === this.overview.pinned_car_id ? 'Показать все' : 'Закрепить').fontSize(CAPTION_SIZE)
-        .fontColor(car.id === this.overview.pinned_car_id ? $r('app.color.accent_text') : $r('app.color.copy'))
+      Text(pinned ? 'Показать все' : 'Закрепить').fontSize(CAPTION_SIZE)
+        .fontColor(pinned ? $r('app.color.accent_text') : $r('app.color.copy'))
     }
     .padding({ left: 12, right: 12 })
-    .backgroundColor(car.id === this.overview.pinned_car_id ? $r('app.color.accent_wash') : $r('app.color.panel'))
+    .backgroundColor(pinned ? $r('app.color.accent_wash') : $r('app.color.panel'))
     .border({ width: 1, color: $r('app.color.line') })
-    .accessibilityText(car.id === this.overview.pinned_car_id ? 'Показать все автомобили' :
+    .accessibilityText(pinned ? 'Показать все автомобили' :
       `Выбрать ${car.make} ${car.model}`)
-    .onClick(() => this.focus(car.id === this.overview.pinned_car_id ? null : car.id))
+    .onClick(() => this.focus(pinned ? null : car.id))
   }
 
   @Builder
@@ -190,7 +190,7 @@ export struct HomeTab {
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
           .onClick(() => this.nav.pushPath({ name: 'CarPage', param: car.id }))
-          this.pinButton(car)
+          this.pinButton(car, car.id === this.overview.pinned_car_id)
         }
         .width('100%')
       }, (car: Car) => `${car.id}`)
@@ -204,6 +204,7 @@ export struct HomeTab {
         Column({ space: 4 }) {
           Text(stat.label).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
           Text(`${stat.value}`).fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+            .contentTransition(new NumericTextTransition())
         }
         .alignItems(HorizontalAlign.Start)
         .constraintSize({ minWidth: STAT_MIN_WIDTH })

@@ -120,7 +120,6 @@ export interface SessionActivity {
 
 export interface LiveSession {
   id: number;
-  car_id: number | null;
   status: string;
   updated_at: string;
   vehicle: SessionVehicle;
@@ -143,6 +142,10 @@ export interface Overview {
   channels: string[];
 }
 
+export function pinnedCar(overview: Overview): Car | null {
+  return overview.garage.find((car: Car) => car.id === overview.pinned_car_id) ?? null;
+}
+
 export interface OverviewPriority {
   orders: PartOrder[];
   visits: Visit[];
@@ -157,7 +160,6 @@ export interface Profile {
   phone_verified: boolean;
   email_verified: boolean;
   city: string;
-  country: string;
 }
 
 export interface ProfileResult {

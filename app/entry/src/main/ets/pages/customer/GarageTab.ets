@@ -1,6 +1,6 @@
 import { promptAction } from '@kit.ArkUI';
 import { api, ApiError } from '../../core/ApiClient';
-import { Car, Overview } from '../../core/Models';
+import { Car, Overview, pinnedCar } from '../../core/Models';
 import { formatDate } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, GAP, HEADING_SIZE, KICKER_SIZE, TITLE_SIZE } from '../../core/Theme';
 import { AppButton } from '../../components/AppButton';
@@ -23,7 +23,7 @@ export struct GarageTab {
   };
 
   pinned(): Car | null {
-    return this.overview.garage.find((car: Car) => car.id === this.overview.pinned_car_id) ?? null;
+    return pinnedCar(this.overview);
   }
 
   @Builder

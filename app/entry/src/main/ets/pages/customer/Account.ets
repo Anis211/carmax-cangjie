@@ -2,13 +2,14 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
 import { api, ApiError, openStream, signOut } from '../../core/ApiClient';
 import {
-  AppNotification, Car, DiscountCardResult, EventPage, NotificationList, Overview, VehicleFocus
+  AppNotification, Car, DiscountCardResult, EventPage, NotificationList, Overview, pinnedCar, VehicleFocus
 } from '../../core/Models';
 import { carTitle, formatDateTime } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, CONTROL_HEIGHT, GAP, HEADING_SIZE, PAGE_PADDING, TITLE_SIZE } from '../../core/Theme';
 import { AppButton } from '../../components/AppButton';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
+import { Skeleton } from '../../components/Skeleton';
 import { AddVehicleDialog } from './AddVehicleDialog';
 import { HomeTab } from './HomeTab';
 import { GarageTab } from './GarageTab';
@@ -22,6 +23,14 @@ const STREAM_PATH = '/api/account/events/stream';
 const SIDEBAR_WIDTH = 280;
 const ICON_SIZE = 22;
 const MASCOT_SIZE = 72;
+const PORTAL_SKELETON = [180, 120, 96, 96];
+const TAB_SLIDE_MS = 260;
+const TAB_SLIDE_SHIFT = 24;
+const TAB_SLIDE = TransitionEffect.asymmetric(
+  TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: TAB_SLIDE_SHIFT }))
+    .animation({ duration: TAB_SLIDE_MS, curve: Curve.EaseOut }),
+  TransitionEffect.IDENTITY
+);
 
 interface Section {
   id: string;
@@ -114,11 +123,7 @@ export struct Account {
   }
 
   pinnedCar(): Car | null {
-    const overview = this.overview;
-    if (overview === null) {
-      return null;
-    }
-    return overview.garage.find((car: Car) => car.id === overview.pinned_car_id) ?? null;
+    return this.overview === null ? null : pinnedCar(this.overview);
   }
 
   async focus(carId: number | null): Promise<void> {
@@ -399,14 +404,26 @@ export struct Account {
       this.guestHome()
     } else if (this.overview === null) {
       if (this.error === '') {
-        LoadingProgress().width(48).height(48).color($r('app.color.accent'))
+        Skeleton({ blocks: PORTAL_SKELETON })
       } else {
         EmptyState({ title: 'Не удалось загрузить кабинет', text: this.error, actionLabel: 'Повторить',
           action: () => this.load() })
       }
-    } else if (this.tab === 'home') {
+    } else {
+      ForEach([this.tab], (tab: string) => {
+        Column({ space: GAP }) {
+          this.tabBody()
+        }
+        .transition(TAB_SLIDE)
+      }, (tab: string) => tab)
+    }
+  }
+
+  @Builder
+  tabBody() {
+    if (this.tab === 'home') {
       HomeTab({
-        overview: this.overview, card: this.card, name: this.userName,
+        overview: this.overview!, card: this.card, name: this.userName,
         selectTab: (id: string): void => this.selectTab(id), addVehicle: (): void => this.vehicleDialog.open(),
         focus: (carId: number | null): void => {
           this.focus(carId);
@@ -414,7 +431,7 @@ export struct Account {
       })
     } else if (this.tab === 'garage') {
       GarageTab({
-        overview: this.overview, changed: (): void => {
+        overview: this.overview!, changed: (): void => {
           this.load();
         }, addVehicle: (): void => this.vehicleDialog.open(),
         focus: (carId: number | null): void => {
@@ -423,13 +440,13 @@ export struct Account {
       })
     } else if (this.tab === 'orders') {
       this.scopeStrip('Заказы для выбранного автомобиля', 'Сначала новые заказы по всему гаражу')
-      OrdersTab({ orders: this.overview.orders })
+      OrdersTab({ orders: this.overview!.orders })
     } else if (this.tab === 'visits') {
       this.scopeStrip('Визиты для выбранного автомобиля', 'Сначала новые визиты по всему гаражу')
-      VisitsTab({ visits: this.overview.visits })
+      VisitsTab({ visits: this.overview!.visits })
     } else {
       this.scopeStrip('Сеансы ремонта выбранного автомобиля', 'Текущие сеансы показаны первыми')
-      SessionsTab({ sessions: this.overview.sessions })
+      SessionsTab({ sessions: this.overview!.sessions })
     }
   }
 

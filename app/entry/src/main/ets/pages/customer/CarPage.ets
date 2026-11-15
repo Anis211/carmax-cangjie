@@ -7,7 +7,10 @@ import { AppButton } from '../../components/AppButton';
 import { Card } from '../../components/Card';
 import { fact } from '../../components/Fact';
 import { EmptyState } from '../../components/EmptyState';
+import { Skeleton } from '../../components/Skeleton';
 import { StatusPill } from '../../components/StatusPill';
+
+const HISTORY_SKELETON = [96, 160, 160];
 
 @Component
 export struct CarPage {
@@ -187,7 +190,7 @@ export struct CarPage {
           } else if (this.error !== '') {
             EmptyState({ title: 'Автомобиль не найден', text: this.error })
           } else {
-            LoadingProgress().width(48).height(48).color($r('app.color.accent'))
+            Skeleton({ blocks: HISTORY_SKELETON })
           }
         }
         .padding(PAGE_PADDING)
