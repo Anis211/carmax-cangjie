@@ -678,3 +678,34 @@ public func jevPickPartName(names: Array<String>, transport!: Transport = httpsT
     let index = Int64.tryParse(choice[1..]) ?? return None
     if (index >= 0 && index < unique.size) { unique[index] } else { None }
 }
+
+const READ_REPLY_CONFIDENCE = 0.9
+const MAX_ASKED_TEXT = 400
+const MAX_REPLY_TEXT = 300
+const MAX_OPTION_TEXT = 160
+
+public func jevReadReply(question: String, reply: String, options: Array<(String, String)>,
+    transport!: Transport = httpsTransport): ?String {
+    let asked = clipText(question, MAX_ASKED_TEXT)
+    let said = clipText(reply, MAX_REPLY_TEXT)
+    let ids = options |> map { option: (String, String) => option[0] } |> collectArray
+    if (asked == "" || said == "" || ids.size < 2 || ids.contains("other")) {
+        return None
+    }
+    let criteria = jsonObjectOf([("other", JsonString("Neither: a question back, a new request, or unclear"))])
+    for ((id, label) in options) {
+        criteria.put(id, JsonString(clipText(label, MAX_OPTION_TEXT)))
+    }
+    let questions = jsonObjectOf([("answer", jsonObjectOf([("type", JsonString("choice")),
+        ("instructions", JsonString("The shop asked `question` and the customer replied `reply`. Which answer does the reply give?")),
+        ("criteria", criteria)]))])
+    let answers = runJevQuestions("pending-reply", jsonObjectOf([("question", JsonString(asked)), ("reply", JsonString(said))]),
+        questions, cacheable: true, transport: transport) ?? return None
+    let choice = confidentChoice(answerOf(answers, "answer"), READ_REPLY_CONFIDENCE) ?? return None
+    if (ids.contains(choice)) { choice } else { None }
+}
+
+public func jevYesNoReply(question: String, reply: String, transport!: Transport = httpsTransport): ?String {
+    jevReadReply(question, reply, [("accepted", "Yes -- the customer agrees"), ("declined", "No -- the customer declines")],
+        transport: transport)
+}

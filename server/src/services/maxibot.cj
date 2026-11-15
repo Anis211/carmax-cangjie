@@ -60,6 +60,7 @@ public class Maxibot {
 
     public func register(router: Router): Unit {
         router.post(USER_QUESTION_PATH, userQuestion)
+        router.post("/api/maxi/prompt-response", promptResponse)
     }
 
     func userQuestion(request: Request): Response {
@@ -86,6 +87,40 @@ public class Maxibot {
             return fail(500, "Internal server error")
         }
         ok(jsonOf([("response", JsonString(reply)), ("matchedPartIds", JsonArray()), ("oemCandidates", JsonArray())]))
+    }
+
+    func promptResponse(request: Request): Response {
+        let user = auth.requireUser(request)
+        let body = request.json()
+        let channel = if (body.get("conversationChannel").isNone()) { "web" } else { jsonText(body, "conversationChannel") }
+        if (channel != "web" && channel != "telegram") {
+            throw ApiError(400, "Unsupported conversation channel.")
+        }
+        let kind = jsonText(body, "kind")
+        if (kind != PROMPT_REPAIR_DISCOUNT) {
+            throw ApiError(400, "Unsupported prompt kind.")
+        }
+        let nonce = jsonText(body, "nonce")
+        if (nonce.size < 8 || nonce.size > 16 || !(nonce.toRuneArray() |> all { r: Rune =>
+            r.isAsciiLetter() || r.isAsciiNumber() || r == r'_' || r == r'-' })) {
+            throw ApiError(400, "Malformed prompt reference.")
+        }
+        let decision = parseRepairDiscountAnswer(jsonText(body, "optionId")) ??
+            throw ApiError(400, "Choose one of the offered options.")
+        let chatRowId = chatRowIdOf("${(CHANNEL_OFFSETS.get(channel) ?? 0) + user.id}") ??
+            return ok(jsonOf([("status", JsonString("stale"))]))
+        match (answerRepairDiscountPrompt(db, chatRowId, decision, nonce: nonce)) {
+            case Some(parked) => ok(jsonOf([("status", JsonString("applied")),
+                ("queryText", parked.map { q: String => (JsonString(q) as JsonValue).getOrThrow() } ?? JsonNull())]))
+            case None => ok(jsonOf([("status", JsonString("stale"))]))
+        }
+    }
+
+    func chatRowIdOf(chatId: String): ?Int64 {
+        match (db.json("select id from chats where source = 'website' and external_id = $1", [chatId])) {
+            case id: JsonInt => id.getValue()
+            case _ => None
+        }
     }
 
     func chatIdOf(request: Request, body: JsonObject): String {
