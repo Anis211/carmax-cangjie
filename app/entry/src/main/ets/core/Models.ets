@@ -93,6 +93,21 @@ export interface OverviewPriority {
   sessions: LiveSession[];
 }
 
+export interface Profile {
+  id: number;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  phone_verified: boolean;
+  email_verified: boolean;
+  city: string;
+  country: string;
+}
+
+export interface ProfileResult {
+  user: Profile;
+}
+
 export interface VehicleFocus {
   pinned_car_id: number | null;
 }

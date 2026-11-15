@@ -29,7 +29,7 @@ const EVENTS_PAGE = 100
 const MAX_TEXT = 80
 const MAX_COLOR = 40
 const MAX_PLATE = 32
-const MAX_EMAIL = 254
+const MAX_PLACE = 80
 const VEHICLE_NOT_FOUND = "Vehicle was not found"
 const VEHICLE_NOT_IN_GARAGE = "That vehicle is not in your garage"
 const SECONDS_PER_MONTH = 2629746
@@ -190,20 +190,44 @@ public class Account {
     func updateProfile(request: Request): Response {
         let user = auth.requireUser(request)
         let body = request.json()
-        if (body.get("name").isSome()) {
-            user.name = validName(text(body, "name"))
+        let name = body.get("name").map { _ => validName(text(body, "name")) }
+        let email = contactEdit(body, "email", INVALID_EMAIL, normalizeEmail).flatMap { next: ?String =>
+            if (next == user.email) { None<?String> } else { Some(next) } }
+        let phone = contactEdit(body, "phone", INVALID_PHONE, normalizePhone).flatMap { next: ?String =>
+            if (next == user.phone) { None<?String> } else { Some(next) } }
+        checkContactFree("email", email, user, EMAIL_TAKEN)
+        checkContactFree("phone", phone, user, PHONE_TAKEN)
+        if ((email ?? user.email).isNone() && (phone ?? user.phone).isNone()) {
+            throw ApiError(409, CONTACT_REQUIRED, data: jsonOf([("field", JsonString("contact"))]))
         }
-        if (body.get("email").isSome()) {
-            let email = text(body, "email").trimAscii().toAsciiLower()
-            if (email == "") {
-                user.email = None
-            } else if (isEmail(email)) {
-                user.email = email
-            } else {
-                throw ApiError(400, "Enter a valid email address.", data: jsonOf([("field", JsonString("email"))]))
+        let city = body.get("city").map { _ => clip(text(body, "city"), MAX_PLACE) }
+        let country = body.get("country").map { _ => clip(text(body, "country"), MAX_PLACE) }
+        let updated = db.json("update users set name = coalesce($2, name), " +
+            "email = case when $3::boolean then $4 else email end, " +
+            "email_verified = email_verified and not $3::boolean, " +
+            "phone = case when $5::boolean then $6 else phone end, " +
+            "is_verified = is_verified and not $5::boolean, " +
+            "city = case when $7::boolean then $8 else city end, " +
+            "country = case when $9::boolean then $10 else country end, updated_at = now() " +
+            "where id = $1 returning row_to_json(users)::text",
+            [user.id.toString(), name, email.isSome().toString(), email ?? None, phone.isSome().toString(),
+                phone ?? None, city.isSome().toString(), city ?? None, country.isSome().toString(), country ?? None])
+        let needs = ArrayList<JsonValue>()
+        if ((email ?? None).isSome()) {
+            needs.add(JsonString("email"))
+        }
+        if ((phone ?? None).isSome()) {
+            needs.add(JsonString("phone"))
+        }
+        ok(jsonOf([("user", publicUser(User(updated.asObject()))), ("needs_verification", JsonArray(needs))]))
+    }
+
+    func checkContactFree(column: String, change: ??String, user: User, taken: String): Unit {
+        if (let Some(Some(value)) <- change) {
+            if (!db.query("select 1 from users where ${column} = $1 and id <> $2", [value, user.id.toString()]).isEmpty()) {
+                throw ApiError(409, taken, data: jsonOf([("field", JsonString(column))]))
             }
         }
-        ok(jsonOf([("user", publicUser(users.update(user)))]))
     }
 
     func addVehicle(request: Request): Response {
@@ -580,10 +604,15 @@ func notificationIds(value: JsonValue): String {
     "{${String.join(ids.toArray(), delimiter: ",")}}"
 }
 
-func isEmail(email: String): Bool {
-    let parts = email.split("@")
-    parts.size == 2 && parts[0].size > 0 && parts[1].contains(".") && !parts[1].startsWith(".") &&
-        !parts[1].endsWith(".") && email.size <= MAX_EMAIL && !email.contains(" ")
+func contactEdit(body: JsonObject, key: String, invalid: String, normalize: (String) -> ?String): ??String {
+    if (body.get(key).isNone()) {
+        return None
+    }
+    let raw = text(body, key).trimAscii()
+    if (raw == "") {
+        return Some(None)
+    }
+    Some(normalize(raw) ?? throw ApiError(400, invalid, data: jsonOf([("field", JsonString(key))])))
 }
 
 func clip(value: String, maxLength: Int64): ?String {

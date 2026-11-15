@@ -36,6 +36,9 @@ create table if not exists cars (
     unbound_at timestamptz,
     unique (user_id, vin)
 );
+alter table users add column if not exists email_verified boolean not null default false;
+alter table users add column if not exists city text;
+alter table users add column if not exists country text;
 alter table users add column if not exists pinned_car_id integer references cars (id) on delete set null;
 
 create table if not exists chats (

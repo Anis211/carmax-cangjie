@@ -63,6 +63,10 @@ public struct Identifier {
     public prop column: String {
         get() { if (channel == EMAIL) { "email" } else { "phone" } }
     }
+
+    public prop verifiedColumn: String {
+        get() { if (channel == EMAIL) { "email_verified" } else { "is_verified" } }
+    }
 }
 
 public func resolveIdentifier(raw: String, channel: String): Identifier {
@@ -285,11 +289,12 @@ public class Auth {
         let draft = User()
         if (identifier.channel == EMAIL) {
             draft.email = identifier.value
+            draft.emailVerified = true
         } else {
             draft.phone = identifier.value
+            draft.isVerified = true
         }
         draft.name = name
-        draft.isVerified = true
         draft.chatSource = "website"
         draft.chatExternalId = "web:${identifier.value}"
         users.insert(draft)
@@ -305,7 +310,7 @@ public class Auth {
                 throw ApiError(409, if (identifier.channel == EMAIL) { EMAIL_TAKEN } else { PHONE_TAKEN })
             }
         }
-        let updated = db.json("update users set ${identifier.column} = $1, is_verified = true, updated_at = now() " +
+        let updated = db.json("update users set ${identifier.column} = $1, ${identifier.verifiedColumn} = true, updated_at = now() " +
             "where id = $2 returning row_to_json(users)::text", [identifier.value, user.id.toString()])
         finalize(otpId)
         ok(jsonOf([("user", publicUser(User(updated.asObject())))]))
@@ -376,7 +381,9 @@ public func quotaWait(row: JsonObject, policy: QuotaPolicy): Int64 {
 public func publicUser(user: User): JsonValue {
     jsonOf([("id", JsonInt(user.id)), ("name", JsonString(user.name)),
         ("phone", user.phone.map { p => JsonString(p) } ?? JsonNull()),
-        ("email", user.email.map { e => JsonString(e) } ?? JsonNull()), ("phone_verified", JsonBool(user.isVerified))])
+        ("email", user.email.map { e => JsonString(e) } ?? JsonNull()), ("phone_verified", JsonBool(user.isVerified)),
+        ("email_verified", JsonBool(user.emailVerified)), ("city", JsonString(user.city ?? "")),
+        ("country", JsonString(user.country ?? ""))])
 }
 
 func sha256(text: String): String {

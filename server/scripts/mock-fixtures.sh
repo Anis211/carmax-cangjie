@@ -14,6 +14,7 @@ A="Authorization: Bearer $T"
 get() { curl -s -H "$A" "localhost:8080/api/$1" > "$OUT/$2.json"; }
 post() { curl -s -X POST -H "$A" -d "$2" "localhost:8080/api/$1" > "$OUT/$3.json"; }
 get account/overview account_overview
+get account/profile account_profile
 get account/notifications account_notifications
 get account/discount-card account_discount-card
 get account/vehicles/1/history account_vehicles_1_history

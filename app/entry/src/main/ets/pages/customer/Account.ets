@@ -14,6 +14,7 @@ import { GarageTab } from './GarageTab';
 import { OrdersTab } from './OrdersTab';
 import { VisitsTab } from './VisitsTab';
 import { SessionsTab } from './SessionsTab';
+import { ProfileSheet } from './ProfileSheet';
 
 const RECONNECT_MS = 15000;
 const STREAM_PATH = '/api/account/events/stream';
@@ -58,6 +59,7 @@ export struct Account {
   @State notifications: AppNotification[] = [];
   @State showSidebar: boolean = false;
   @State showNotifications: boolean = false;
+  @State showProfile: boolean = false;
   private lastEventId: number = 0;
   private wantedPin: number | null | undefined = undefined;
   private pinning: boolean = false;
@@ -226,6 +228,17 @@ export struct Account {
             this.nav.pushPath({ name: shortcut.target });
           })
       }, (shortcut: Shortcut) => shortcut.target)
+      Divider().margin({ top: GAP, bottom: GAP })
+      Text('Настройки аккаунта')
+        .width('100%')
+        .height(CONTROL_HEIGHT)
+        .padding({ left: 12 })
+        .fontSize(BODY_SIZE)
+        .fontColor($r('app.color.copy'))
+        .onClick(() => {
+          this.showSidebar = false;
+          this.showProfile = true;
+        })
       Blank()
       AppButton({ label: 'Выйти из аккаунта', secondary: true, action: () => signOut() })
     }
@@ -291,6 +304,12 @@ export struct Account {
     }
     .width('100%')
     .padding({ left: 8, right: 8 })
+    .bindSheet($$this.showProfile, this.profileSheet(), { detents: [SheetSize.LARGE] })
+  }
+
+  @Builder
+  profileSheet() {
+    ProfileSheet()
   }
 
   @Builder

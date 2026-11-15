@@ -12,6 +12,9 @@ public class User <: Record & Entity<User> {
     public mut prop name: String { get() { string("name") } set(v) { set("name", v) } }
     public mut prop email: ?String { get() { optString("email") } set(v) { set("email", v) } }
     public mut prop isVerified: Bool { get() { bool("is_verified") } set(v) { set("is_verified", v) } }
+    public mut prop emailVerified: Bool { get() { bool("email_verified") } set(v) { set("email_verified", v) } }
+    public mut prop city: ?String { get() { optString("city") } set(v) { set("city", v) } }
+    public mut prop country: ?String { get() { optString("country") } set(v) { set("country", v) } }
     public mut prop chatSource: String { get() { string("chat_source") } set(v) { set("chat_source", v) } }
     public mut prop chatExternalId: String { get() { string("chat_external_id") } set(v) { set("chat_external_id", v) } }
     public mut prop firstVisit: ?String { get() { optString("first_visit") } set(v) { set("first_visit", v) } }

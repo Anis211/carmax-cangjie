@@ -80,6 +80,15 @@ expect "overview live session" '"source":"booking"' -H "$AUTH" "$BASE/api/accoun
 expect "profile" '"phone":"+77011000001"' -H "$AUTH" "$BASE/api/account/profile"
 expect "profile rejects a bad email" 'Enter a valid email address.' -X PATCH -H "$AUTH" -d '{"email":"nope"}' "$BASE/api/account/profile"
 expect "profile updates the email" '"email":"aigul.s@example.kz"' -X PATCH -H "$AUTH" -d '{"email":"Aigul.S@example.kz"}' "$BASE/api/account/profile"
+expect "profile asks to verify a changed email" '"needs_verification":["email"]' -X PATCH -H "$AUTH" -d '{"email":"aigul.home@example.kz"}' "$BASE/api/account/profile"
+expect "profile leaves a changed email unverified" '"email_verified":false' -H "$AUTH" "$BASE/api/account/profile"
+expect "profile ignores an unchanged email" '"needs_verification":[]' -X PATCH -H "$AUTH" -d '{"email":"aigul.home@example.kz"}' "$BASE/api/account/profile"
+expect "profile keeps the phone verified" '"phone_verified":true' -H "$AUTH" "$BASE/api/account/profile"
+expect "profile rejects a bad phone" 'Enter a valid phone number.' -X PATCH -H "$AUTH" -d '{"phone":"12"}' "$BASE/api/account/profile"
+expect "profile refuses a taken phone" 'An account with this phone number already exists.' -X PATCH -H "$AUTH" -d '{"phone":"+77011000002"}' "$BASE/api/account/profile"
+expect "profile refuses a taken email" 'An account with this email already exists.' -X PATCH -H "Authorization: Bearer $(login +77011000005)" -d '{"email":"aigul.home@example.kz"}' "$BASE/api/account/profile"
+expect "profile keeps one contact" 'Enter a phone number or an email address.' -X PATCH -H "$AUTH" -d '{"email":"","phone":""}' "$BASE/api/account/profile"
+expect "profile saves the city" '"city":"Алматы"' -X PATCH -H "$AUTH" -d '{"city":"  Алматы "}' "$BASE/api/account/profile"
 
 expect "vehicles rejects a bad VIN" 'Enter a valid 17-character VIN' -X POST -H "$AUTH" -d '{"vin":"123"}' "$BASE/api/account/vehicles"
 expect "vehicles adds a car" '"created":true' -X POST -H "$AUTH" -d '{"vin":"KNAPB81ABJ7650000","make":"Kia","model":"Rio","year":2020}' "$BASE/api/account/vehicles"
@@ -208,6 +217,7 @@ check "rate limit sets Retry-After" 'Retry-After:' "$(curl -s -i -X POST -H 'X-F
 post -d '{"email":"aigul.work@example.kz"}' "$BASE/api/auth/send-code" > /dev/null
 expect "verify-contact rejects a wrong code" '"attempts_remaining":4' -X POST -H "$AUTH" -d '{"email":"aigul.work@example.kz","code":"000000"}' "$BASE/api/account/verify-contact"
 expect "verify-contact attaches the email" '"email":"aigul.work@example.kz"' -X POST -H "$AUTH" -d "{\"email\":\"aigul.work@example.kz\",\"code\":\"$(code_for aigul.work@example.kz)\"}" "$BASE/api/account/verify-contact"
+expect "verify-contact marks the email verified" '"email_verified":true' -H "$AUTH" "$BASE/api/auth/me"
 post -d '{"phone":"+77011000002"}' "$BASE/api/auth/send-code" > /dev/null
 expect "verify-contact refuses a taken phone" 'An account with this phone number already exists.' -X POST -H "$AUTH" -d "{\"phone\":\"+77011000002\",\"code\":\"$(code_for +77011000002)\"}" "$BASE/api/account/verify-contact"
 expect "verify-contact needs a token" 'You need to sign in' -X POST -d '{"phone":"+77011000002","code":"123456"}' "$BASE/api/account/verify-contact"
