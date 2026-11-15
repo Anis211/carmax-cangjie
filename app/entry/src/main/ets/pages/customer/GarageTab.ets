@@ -22,10 +22,6 @@ export struct GarageTab {
   focus: (carId: number | null) => void = () => {
   };
 
-  pinned(): Car | null {
-    return pinnedCar(this.overview);
-  }
-
   @Builder
   chip(label: string, active: boolean, carId: number | null) {
     Text(label)
@@ -48,7 +44,7 @@ export struct GarageTab {
   focusSelector() {
     Scroll() {
       Row({ space: 8 }) {
-        this.chip('Все автомобили', this.pinned() === null, null)
+        this.chip('Все автомобили', pinnedCar(this.overview) === null, null)
         ForEach(this.overview.garage, (car: Car) => {
           this.chip(`${car.make} ${car.model}`, car.id === this.overview.pinned_car_id, car.id)
         }, (car: Car) => `${car.id}`)
@@ -57,8 +53,8 @@ export struct GarageTab {
     .scrollable(ScrollDirection.Horizontal)
     .scrollBar(BarState.Off)
     .width('100%')
-    Text(this.pinned() === null ? 'Заказы, записи и подбор запчастей показаны по всем автомобилям.' :
-      `Заказы, записи и подбор запчастей показаны только для ${this.pinned()?.make} ${this.pinned()?.model}.`)
+    Text(pinnedCar(this.overview) === null ? 'Заказы, записи и подбор запчастей показаны по всем автомобилям.' :
+      `Заказы, записи и подбор запчастей показаны только для ${pinnedCar(this.overview)?.make} ${pinnedCar(this.overview)?.model}.`)
       .fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
   }
 

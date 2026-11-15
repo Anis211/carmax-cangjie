@@ -60,10 +60,6 @@ export struct HomeTab {
       .map((channel: string) => CHANNEL_LABELS[channel] ?? channel);
   }
 
-  pinned(): Car | null {
-    return pinnedCar(this.overview);
-  }
-
   stats(): Stat[] {
     let completedWorks = 0;
     this.overview.visits.forEach((visit: Visit) => {
@@ -143,7 +139,7 @@ export struct HomeTab {
   }
 
   scopeHint(): string {
-    const car = this.pinned();
+    const car = pinnedCar(this.overview);
     if (this.overview.garage.length === 1) {
       return car === null ? 'Закрепите автомобиль, чтобы все разделы показывали данные только по нему.' :
         'Все разделы показывают данные только по этому автомобилю.';

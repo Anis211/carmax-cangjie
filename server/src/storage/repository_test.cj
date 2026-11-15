@@ -33,21 +33,16 @@ func repositoryRoundTripsRowsThroughPostgres(): Unit {
     @Expect(found.email, Some("aigul@example.kz"))
     @Expect(users.findBy("phone", "+77011000001").size, 1)
 
-    let draftBooking = Reservation()
-    draftBooking.reservationId = "R-1"
-    draftBooking.date = "2026-11-06T12:00:00+05:00"
-    draftBooking.startTime = "10:30"
-    draftBooking.clientId = user.id
-    draftBooking.clientPhone = user.phone ?? ""
-    draftBooking.clientName = user.name
-    draftBooking.carVin = "JT2BF22K1W0123456"
-    draftBooking.notes = ["Оставил ключ", "Позвонить"]
-    let booking = PgRepository<Reservation>(db).insert(draftBooking)
-    @Expect(booking.status, "scheduled")
-    @Expect(booking.notes, ["Оставил ключ", "Позвонить"])
+    let draftCar = Car()
+    draftCar.userId = user.id
+    draftCar.vin = "JT2BF22K1W0123456"
+    draftCar.year = 2019
+    let car = PgRepository<Car>(db).insert(draftCar)
+    @Expect(car.unboundAt.isNone(), true)
+    @Expect(car.mileage.isNone(), true)
 
     @Expect(users.delete(user.id), true)
     @Expect(users.find(user.id).isNone(), true)
-    @Expect(PgRepository<Reservation>(db).all().size, 0)
+    @Expect(PgRepository<Car>(db).all().size, 0)
     db.close()
 }

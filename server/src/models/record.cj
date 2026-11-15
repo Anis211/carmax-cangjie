@@ -68,14 +68,6 @@ public open class Record {
         value(key).map { v => v.asBool().getValue() } ?? false
     }
 
-    protected func strings(key: String): Array<String> {
-        value(key).map { v => v.asArray().getItems().toArray().map { item => item.asString().getValue() } } ?? []
-    }
-
-    protected func json(key: String): JsonValue {
-        data.get(key) ?? JsonNull()
-    }
-
     protected func set(key: String, v: JsonValue): Unit {
         data.put(key, v)
     }
@@ -100,19 +92,7 @@ public open class Record {
         set(key, JsonFloat(v))
     }
 
-    protected func set(key: String, v: ?Float64): Unit {
-        set(key, v.map { n => JsonFloat(n) } ?? JsonNull())
-    }
-
     protected func set(key: String, v: Bool): Unit {
         set(key, JsonBool(v))
-    }
-
-    protected func set(key: String, v: Array<String>): Unit {
-        let items = JsonArray()
-        for (s in v) {
-            items.add(JsonString(s))
-        }
-        set(key, items)
     }
 }

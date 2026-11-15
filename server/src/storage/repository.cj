@@ -4,16 +4,7 @@ import std.collection.*
 import stdx.encoding.json.*
 import carmax_server.models.*
 
-public interface Repository<T> {
-    func all(): Array<T>
-    func find(id: Int64): ?T
-    func findBy(column: String, value: String): Array<T>
-    func insert(item: T): T
-    func update(item: T): T
-    func delete(id: Int64): Bool
-}
-
-public class PgRepository<T> <: Repository<T> where T <: Entity<T> {
+public class PgRepository<T> where T <: Entity<T> {
     let db: Db
 
     public init(db: Db) {
