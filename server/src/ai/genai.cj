@@ -29,6 +29,7 @@ const MAX_ERROR_DETAIL = 400
 const MASK_VISIBLE = 6
 const PLACEHOLDER_KEY = "PASTE_YOUR_"
 let MIN_CALL_TIMEOUT = Duration.second
+public const DEADLINE_EXCEEDED = "deadline_exceeded"
 
 public enum Part {
     | Text(String) | Inline(String, String)
@@ -73,10 +74,12 @@ public class GenResponse {
 
 public class AiError <: Exception {
     public let status: Int64
+    public let code: String
 
-    public init(status: Int64, message: String) {
+    public init(status: Int64, message: String, code!: String = "") {
         super(message)
         this.status = status
+        this.code = code
     }
 }
 
@@ -147,8 +150,8 @@ public func maskIdentifier(value: String): String {
     "${"*" * (runes.size - MASK_VISIBLE)}${String(runes[runes.size - MASK_VISIBLE..])}"
 }
 
-public func chatProvider(): (String, QwenBackend) {
-    let requested = (getVariable("CHAT_PROVIDER") ?? "").trimAscii().toAsciiLower()
+public func chatProvider(requested!: String = (getVariable("CHAT_PROVIDER") ?? "").trimAscii().toAsciiLower()):
+    (String, QwenBackend) {
     let model = nonEmpty(getVariable("AI_CHAT_MODEL")) ?? DEFAULT_CHAT_MODEL
     if (requested == "gemini") {
         let base = nonEmpty(getVariable("GEMINI_CHAT_BASE_URL")).map { url: String => url.trimAscii().trimEnd("/") } ?? DEFAULT_GEMINI_CHAT_BASE_URL
@@ -305,7 +308,7 @@ public func noteOutcome(response: GenResponse, outcome: JsonValue): Unit {
 func send(transport: Transport, url: String, body: JsonObject, headers: Array<(String, String)>, deadline: MonoTime): WebReply {
     let left = deadline - MonoTime.now()
     if (left <= Duration.Zero) {
-        throw AiError(0, "deadline_exceeded")
+        throw AiError(0, "deadline_exceeded", code: DEADLINE_EXCEEDED)
     }
     transport(url, body.toString(), headers, max(left, MIN_CALL_TIMEOUT))
 }
