@@ -709,3 +709,41 @@ public func jevYesNoReply(question: String, reply: String, transport!: Transport
     jevReadReply(question, reply, [("accepted", "Yes -- the customer agrees"), ("declined", "No -- the customer declines")],
         transport: transport)
 }
+
+const MAX_PICK_CARS = 8
+const MAX_PICK_WORDS = 600
+const PICK_CAR_CONFIDENCE = 0.9
+
+public func jevPickSavedCar(cars: Array<JsonObject>, texts: Array<String>, transport!: Transport = httpsTransport): ?Int64 {
+    let listed = cars[..min(cars.size, MAX_PICK_CARS)]
+    let described = listed |> map { car: JsonObject =>
+        jevCar(contextFromSavedCar(car))
+    } |> collectArray
+    if (listed.size < 2 || (described |> any { car: ?JsonObject => car.isNone() })) {
+        return None
+    }
+    let words = String.join(stripVinTokens(String.join(texts, delimiter: "\n")).split(" ", removeEmpty: true), delimiter: " ")
+        .replace("\n", " ")
+    let runes = words.toRuneArray()
+    let recent = String(runes[max(0, runes.size - MAX_PICK_WORDS)..]).trimAscii()
+    if (recent == "") {
+        return None
+    }
+    let criteria = jsonObjectOf([("none", JsonString("The messages do not say which of these cars"))])
+    for (i in 0..described.size) {
+        let car = described[i].getOrThrow()
+        criteria.put("c${i}", JsonString(String.join(["make", "model", "year", "engine"] |> map { key: String => jsonText(car, key) } |>
+            filter { part: String => part != "" } |> collectArray, delimiter: " ")))
+    }
+    let questions = jsonObjectOf([("car", jsonObjectOf([("type", JsonString("choice")), ("instructions",
+        JsonString("Which of the customer's cars are these messages about? Choose none unless the customer named or clearly " +
+            "described one of them.")), ("criteria", criteria)]))])
+    let answers = runJevQuestions("saved-car", jsonObjectOf([("customer", JsonString(recent))]), questions, cacheable: true,
+        transport: transport) ?? return None
+    let choice = confidentChoice(answerOf(answers, "car"), PICK_CAR_CONFIDENCE) ?? return None
+    if (!choice.startsWith("c")) {
+        return None
+    }
+    let index = Int64.tryParse(choice[1..]) ?? return None
+    if (index >= 0 && index < listed.size) { index } else { None }
+}

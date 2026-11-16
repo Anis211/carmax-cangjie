@@ -182,8 +182,13 @@ public func contextFromSavedCar(car: JsonObject): ?CarContext {
         return None
     }
     let engine = jsonText(car, "engine").trimAscii()
-    let specs = [("engine", "engine"), ("transmission", "transmission"), ("drive", "driveType"), ("fuel", "fuelType")] |>
-        map { pair: (String, String) => if (jsonText(car, pair[1]).trimAscii() == "") { "" } else { "${pair[0]}: ${jsonText(car, pair[1]).trimAscii()}" } } |>
+    let field = { camel: String, snake: String =>
+        let value = jsonText(car, camel).trimAscii()
+        if (value == "") { jsonText(car, snake).trimAscii() } else { value }
+    }
+    let specs = [("engine", "engine", "engine"), ("transmission", "transmission", "transmission"), ("drive", "driveType", "drive_type"),
+        ("fuel", "fuelType", "fuel_type")] |>
+        map { spec: (String, String, String) => if (field(spec[1], spec[2]) == "") { "" } else { "${spec[0]}: ${field(spec[1], spec[2])}" } } |>
         filter { line: String => line != "" } |> collectArray
     let year = match (car.get("year")) {
         case Some(number: JsonInt) => Some(number.getValue())
@@ -555,4 +560,92 @@ Return STRICT JSON only, no markdown and no code fences:
 }
 Set "neededInfo" to "" when no further information is required.
 """
+}
+
+let CONVERSATION_CAR_PROMPT = """
+You extract vehicle facts a customer has ALREADY STATED in a car-parts chat.
+
+Read the conversation and report only what the customer explicitly said about their own car.
+
+Rules:
+- Never guess, infer, or complete a partial fact. "Toyota" alone means make only.
+- Never use a car mentioned as an example, comparison, or someone else's.
+- If the customer never stated their car, return every field as null.
+
+Return STRICT JSON only, no markdown, no code fences:
+{"make": null, "model": null, "year": null, "engine": null}
+"""
+const TRANSCRIPT_MESSAGES = 16
+const TRANSCRIPT_CHARS = 6000
+const CAR_EXTRACTION_TOKENS = 200
+const JEV_CUSTOMER_TEXTS = 6
+
+public func contextFromConversation(messages: ArrayList<JsonObject>, agent: ChatAgent, model: String): ?CarContext {
+    let lines = ArrayList<String>()
+    for (message in messages) {
+        let role = jsonText(message, "role")
+        if ((role == "user" || role == "assistant") && jsonText(message, "content").trimAscii() != "") {
+            lines.add("${role}: ${jsonText(message, "content").trimAscii()}")
+        }
+    }
+    var transcript = String.join(lines.toArray()[max(0, lines.size - TRANSCRIPT_MESSAGES)..], delimiter: "\n")
+    if (transcript == "") {
+        return None
+    }
+    let runes = transcript.toRuneArray()
+    if (runes.size > TRANSCRIPT_CHARS) {
+        transcript = String(runes[runes.size - TRANSCRIPT_CHARS..])
+    }
+    let parsed = try {
+        let completion = agent.chat(ArrayList<JsonObject>([jsonObjectOf([("role", JsonString("system")),
+            ("content", JsonString(CONVERSATION_CAR_PROMPT.trimAscii()))]), jsonObjectOf([("role", JsonString("user")),
+            ("content", JsonString(transcript))])]), jsonObjectOf([("model", JsonString(model)),
+            ("max_tokens", JsonInt(CAR_EXTRACTION_TOKENS)), ("temperature", JsonInt(0))]))
+        extractJson(jsonText(firstMessage(completion), "content"))
+    } catch (_: Exception) {
+        return None
+    }
+    let make = jsonText(parsed, "make").trimAscii()
+    let carModel = jsonText(parsed, "model").trimAscii()
+    if (make == "" || carModel == "") {
+        return None
+    }
+    let year = match (parsed.get("year")) {
+        case Some(number: JsonInt) => Some(number.getValue())
+        case Some(text: JsonString) => Int64.tryParse(text.getValue().trimAscii())
+        case _ => None<Int64>
+    }
+    let engine = jsonText(parsed, "engine").trimAscii()
+    CarContext("conversation", make, carModel, year, engine, if (engine == "") { [] } else { ["engine: ${engine}"] })
+}
+
+func customerTexts(messages: ArrayList<JsonObject>): Array<String> {
+    let texts = ArrayList<String>()
+    for (message in messages where jsonText(message, "role") == "user") {
+        match (message.get("content")) {
+            case Some(text: JsonString) => texts.add(text.getValue())
+            case Some(parts: JsonArray) => texts.add(String.join(jsonObjects(parts) |> map { part: JsonObject =>
+                if (jsonText(part, "type") == "text") { jsonText(part, "text") } else { "" } } |> collectArray, delimiter: " "))
+            case _ => ()
+        }
+    }
+    texts.toArray()[max(0, texts.size - JEV_CUSTOMER_TEXTS)..]
+}
+
+public func describeSearchCar(savedCars: Array<JsonObject>, messages: ArrayList<JsonObject>, agent: ?ChatAgent, model: String,
+    pickSaved!: (Array<JsonObject>, Array<String>) -> ?Int64 = { cars: Array<JsonObject>, texts: Array<String> =>
+        jevPickSavedCar(cars, texts) }): ?CarContext {
+    if (savedCars.size == 1) {
+        if (let Some(context) <- contextFromSavedCar(savedCars[0])) {
+            return context
+        }
+    }
+    if (savedCars.size >= 2) {
+        if (let Some(index) <- pickSaved(savedCars, customerTexts(messages))) {
+            if (let Some(context) <- contextFromSavedCar(savedCars[index])) {
+                return context
+            }
+        }
+    }
+    contextFromConversation(messages, agent ?? return None, model)
 }

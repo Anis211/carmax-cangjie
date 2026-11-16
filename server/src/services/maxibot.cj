@@ -97,7 +97,7 @@ public class Maxibot {
             throw ApiError(400, "Unsupported conversation channel.")
         }
         let kind = jsonText(body, "kind")
-        if (kind != PROMPT_REPAIR_DISCOUNT) {
+        if (kind != PROMPT_REPAIR_DISCOUNT && kind != PROMPT_CHOOSE_CAR) {
             throw ApiError(400, "Unsupported prompt kind.")
         }
         let nonce = jsonText(body, "nonce")
@@ -105,14 +105,40 @@ public class Maxibot {
             r.isAsciiLetter() || r.isAsciiNumber() || r == r'_' || r == r'-' })) {
             throw ApiError(400, "Malformed prompt reference.")
         }
+        let chatId = "${(CHANNEL_OFFSETS.get(channel) ?? 0) + user.id}"
+        if (kind == PROMPT_CHOOSE_CAR) {
+            return carChoice(user.id, chatId, nonce, jsonText(body, "optionId").trimAscii())
+        }
         let decision = parseRepairDiscountAnswer(jsonText(body, "optionId")) ??
             throw ApiError(400, "Choose one of the offered options.")
-        let chatRowId = chatRowIdOf("${(CHANNEL_OFFSETS.get(channel) ?? 0) + user.id}") ??
-            return ok(jsonOf([("status", JsonString("stale"))]))
+        let chatRowId = chatRowIdOf(chatId) ?? return ok(jsonOf([("status", JsonString("stale"))]))
         match (answerRepairDiscountPrompt(db, chatRowId, decision, nonce: nonce)) {
             case Some(parked) => ok(jsonOf([("status", JsonString("applied")),
                 ("queryText", parked.map { q: String => (JsonString(q) as JsonValue).getOrThrow() } ?? JsonNull())]))
             case None => ok(jsonOf([("status", JsonString("stale"))]))
+        }
+    }
+
+    func carChoice(userId: Int64, chatId: String, nonce: String, optionId: String): Response {
+        let stale = ok(jsonOf([("status", JsonString("stale"))]))
+        if (optionId == CAR_OPTION_OTHER) {
+            if (switchCarSelectionToAwaitingVin(db, chatId, nonce).isNone()) {
+                return stale
+            }
+            return ok(jsonOf([("status", JsonString("awaiting_vin")), ("message", JsonString(VIN_REQUEST_FOR_NEW_CAR_MESSAGE)),
+                ("queryText", JsonNull())]))
+        }
+        let carId = match (Int64.tryParse(optionId)) {
+            case Some(id) where id > 0 && optionId.size <= 16 && !optionId.startsWith("0") => id
+            case _ => throw ApiError(400, "Choose one of the offered options.")
+        }
+        let queryText = consumeCarSelectionChoice(db, chatId, carId, nonce) ?? return stale
+        match (resolveSelectedCar(db, userId, carId)) {
+            case Some((vin, _)) => ok(jsonOf([("status", JsonString("resumed")), ("queryText", JsonString(queryText)),
+                ("vin", JsonString(vin)), ("carId", JsonInt(carId))]))
+            case None => ok(jsonOf([("status", JsonString("unresolved")), ("message",
+                JsonString("Не удалось определить выбранный автомобиль. Пришлите, пожалуйста, его VIN-код.")),
+                ("queryText", JsonNull())]))
         }
     }
 
