@@ -83,27 +83,7 @@ public class ChatAgent {
     }
 
     func withBackoff(deadline: ?MonoTime, retryable: (AiError) -> Bool, call: () -> JsonObject): JsonObject {
-        var attempt = 0
-        while (true) {
-            try {
-                chatBucket.take()
-                return call()
-            } catch (e: AiError) {
-                if (attempt >= CHAT_RETRIES || PERMANENT_QUOTA_CODES.contains(e.code) || !retryable(e)) {
-                    throw e
-                }
-                let jitter = JITTER_LOW + Random().nextFloat64() * JITTER_SPAN
-                let delay = shorter(backoffBase * (BACKOFF_FACTOR ** Float64(attempt) * jitter), BACKOFF_MAX)
-                if (let Some(end) <- deadline) {
-                    if (MonoTime.now() + delay >= end) {
-                        throw e
-                    }
-                }
-                sleep(delay)
-                attempt++
-            }
-        }
-        throw AiError(0, "unreachable")
+        withRetries(CHAT_RETRIES, backoffBase, deadline, retryable, call)
     }
 
     func complete(target: ChatTarget, messages: ArrayList<JsonObject>, options: JsonObject, budget: ?Duration): JsonObject {
@@ -133,6 +113,34 @@ public class ChatAgent {
         let json = JsonValue.fromStr(reply.body).asObject()
         if (responses) { fromResponses(json) } else { json }
     }
+}
+
+func withRetries<T>(retries: Int64, base: Duration, deadline: ?MonoTime, retryable: (AiError) -> Bool, call: () -> T): T {
+    var attempt = 0
+    while (true) {
+        try {
+            chatBucket.take()
+            return call()
+        } catch (e: AiError) {
+            if (attempt >= retries || isPermanentQuotaError(e) || !retryable(e)) {
+                throw e
+            }
+            let jitter = JITTER_LOW + Random().nextFloat64() * JITTER_SPAN
+            let delay = shorter(base * (BACKOFF_FACTOR ** Float64(attempt) * jitter), BACKOFF_MAX)
+            if (let Some(end) <- deadline) {
+                if (MonoTime.now() + delay >= end) {
+                    throw e
+                }
+            }
+            sleep(delay)
+            attempt++
+        }
+    }
+    throw AiError(0, "unreachable")
+}
+
+public func isPermanentQuotaError(error: AiError): Bool {
+    PERMANENT_QUOTA_CODES.contains(error.code)
 }
 
 public func chatAgent(transport!: Transport = httpsTransport): ?ChatAgent {

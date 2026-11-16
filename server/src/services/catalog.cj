@@ -18,7 +18,6 @@ const CUSTOMER_OFFER_LIMIT = 10
 const DEFAULT_CATALOG_CACHE_SECONDS = 30 * 60
 const QUOTE_ID_BYTES: Int32 = 16
 const MAX_CATALOG_ID = 128
-const MIN_GROUP_NAME = 2
 const SESSION_FINGERPRINT_LENGTH = 16
 let QUOTE_LIFETIME = "2 hours"
 
@@ -236,28 +235,8 @@ func publicVehicle(vin: String, stored: JsonObject): JsonObject {
 }
 
 public func compressGroups(raw: ?JsonValue): JsonArray {
-    let groups = JsonArray()
-    let items = match (raw) {
-        case Some(list: JsonArray) => list.getItems()
-        case _ => return groups
-    }
-    for (item in items) {
-        let group = match (item) {
-            case found: JsonObject => found
-            case _ => continue
-        }
-        let id = jsonScalar(group.get("id")).trimAscii()
-        let name = jsonText(group, "name").trimAscii()
-        let isLink = match (group.get("isLink")) {
-            case Some(flag: JsonBool) => flag.getValue()
-            case _ => continue
-        }
-        if (id == "" || name.toRuneArray().size < MIN_GROUP_NAME) {
-            continue
-        }
-        let parent = jsonScalar(group.get("parentId")).trimAscii()
-        groups.add(jsonOf([("id", JsonString(id)), ("name", JsonString(name)), ("is_link", JsonBool(isLink)),
-            ("parent_id", if (parent == "") { JsonNull() } else { JsonString(parent) })]))
-    }
-    groups
+    JsonArray(catalogGroups(raw) |> map { group: CatalogGroup =>
+        (jsonOf([("id", JsonString(group.id)), ("name", JsonString(group.name)), ("is_link", JsonBool(group.isLink)),
+            ("parent_id", if (group.parentId == "") { JsonNull() } else { JsonString(group.parentId) })]) as JsonValue).getOrThrow()
+    } |> collectArrayList)
 }

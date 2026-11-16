@@ -464,6 +464,9 @@ public func decideCustomerTool(text: String, hasImages!: Bool = false, hasSavedO
 const MAX_JEV_BATCH = 30
 const JEV_PART_TEXT = 120
 const JEV_NAME_TEXT = 90
+const JEV_PARENT_TEXT = 60
+const GROUP_RANK_MIN_PROBABILITY = 0.7
+const GROUP_RANK_LIMIT = 8
 const JEV_CODE_TEXT = 40
 const JEV_YEAR_TEXT = 8
 const OBVIOUS_PART_CONFIDENCE = 0.9
@@ -584,6 +587,38 @@ public func jevAnalogIdentity(referenceName: String, names: Array<String>, scope
     (0..names.size) |> filter { i: Int64 =>
         confidentNoul(answerOf(answers, "i${i}")).map { p: Float64 => p >= IDENTITY_MIN_KEEP } ?? true
     } |> collectArray
+}
+
+public func jevRankGroups(partQuery: String, candidates: Array<(CatalogGroup, String)>, transport!: Transport = httpsTransport):
+    ?Array<String> {
+    let query = clipText(partQuery, JEV_PART_TEXT)
+    let list = candidates |> filter { c: (CatalogGroup, String) => c[0].isLink } |> collectArray
+    let batch = list[..min(list.size, MAX_JEV_BATCH)]
+    if (query == "" || batch.isEmpty()) {
+        return None
+    }
+    let questions = JsonObject()
+    for (i in 0..batch.size) {
+        let (group, parentName) = batch[i]
+        let under = if (parentName == "") { "" } else { " (under \"${clipText(parentName, JEV_PARENT_TEXT)}\")" }
+        questions.put("g${i}", noulQuestion("Would \"${query}\" be listed in the catalog section \"${clipText(group.name, JEV_NAME_TEXT)}\"${under}?"))
+    }
+    let state = jsonObjectOf([("query", JsonString(query)),
+        ("groups", JsonArray(batch |> map { c: (CatalogGroup, String) => (JsonString(clipText(c[0].name, JEV_NAME_TEXT)) as JsonValue).getOrThrow() } |> collectArrayList))])
+    let answers = runJevQuestions("group-rank", state, questions, cacheable: true, transport: transport) ?? return None
+    let ranked = ArrayList<(String, Float64)>()
+    for (i in 0..batch.size) {
+        if (let Some(p) <- noulValue(answerOf(answers, "g${i}"))) {
+            if (p >= GROUP_RANK_MIN_PROBABILITY) {
+                ranked.add((batch[i][0].id, p))
+            }
+        }
+    }
+    sort(ranked, by: { a: (String, Float64), b: (String, Float64) => b[1].compare(a[1]) }, stable: true)
+    if (ranked.isEmpty()) {
+        return None
+    }
+    ranked.toArray()[..min(ranked.size, GROUP_RANK_LIMIT)] |> map { r: (String, Float64) => r[0] } |> collectArray
 }
 
 public func jevObviousPartName(partName: String, transport!: Transport = httpsTransport): Bool {

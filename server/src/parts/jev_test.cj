@@ -272,4 +272,18 @@ class JevTest {
         @Expect(confidentNoul(unsure), None<Float64>)
         @Expect(summarizeAnswers(jsonObjectOf([("a", sure), ("b", unsure)])), "yes=1,no=0,unsure=1")
     }
+
+    @TestCase
+    func ranksCatalogGroupsByWhereThePartIsListed(): Unit {
+        let reply = "{\"model\": \"jev-latest\", \"answers\": {\"g0\": {\"type\": \"noul\", \"noul\": 0.75}, " +
+            "\"g1\": {\"type\": \"noul\", \"noul\": 0.2}, \"g2\": {\"type\": \"noul\", \"noul\": 0.95}}}"
+        withJev("on") {
+            let fake = JevFake([(200, reply)])
+            let groups = [(CatalogGroup("10", "Свечи", true), "Двигатель"), (CatalogGroup("11", "Бампер", true), ""),
+                (CatalogGroup("12", "Свечи зажигания", true), ""), (CatalogGroup("13", "Двигатель", false), "")]
+            @Expect(jevRankGroups("свечи зажигания", groups, transport: fake.send()), Some(["12", "10"]))
+            @Expect(fake.bodies[0].contains("(under "), true)
+            @Expect(jevRankGroups("", groups, transport: fake.send()).isNone(), true)
+        }
+    }
 }

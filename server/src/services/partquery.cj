@@ -433,13 +433,21 @@ public func normalizeExtractionResult(parsed: JsonObject): ?(Array<ExtractedPart
 public class TaskModel {
     public TaskModel(let db: Db, let agent: ChatAgent, let model!: String = catalogMatchModel()) {}
 
-    public func ask(namespace: String, prompt: String, maxTokens: Int64, accept!: String = "json"): String {
-        let messages = ArrayList<JsonObject>([jsonOf([("role", JsonString("user")), ("content", JsonString(prompt))])])
-        let options = jsonOf([("model", JsonString(model)), ("max_tokens", JsonInt(maxTokens)), ("temperature", JsonInt(0))])
+    public func ask(namespace: String, prompt: String, maxTokens: Int64, accept!: String = "json", system!: String = ""): String {
+        let messages = ArrayList<JsonObject>()
+        if (system != "") {
+            messages.add(jsonOf([("role", JsonString("system")), ("content", JsonString(system))]))
+        }
+        messages.add(jsonOf([("role", JsonString("user")), ("content", JsonString(prompt))]))
+        let options = jsonOf([("model", JsonString(model)), ("temperature", JsonInt(0))])
+        let tokenLimit: JsonValue = if (maxTokens > 0) { JsonInt(maxTokens) } else { JsonNull() }
+        if (maxTokens > 0) {
+            options.put("max_tokens", JsonInt(maxTokens))
+        }
         let cacheOn = (getVariable("LLM_RESPONSE_CACHE") ?? "on").toAsciiLower() != "off"
         let identity = jsonOf([("model", JsonString(model)),
             ("messages", JsonArray(messages |> map { m: JsonObject => (m as JsonValue).getOrThrow() } |> collectArrayList)),
-            ("response_format", JsonNull()), ("max_tokens", JsonInt(maxTokens))])
+            ("response_format", JsonNull()), ("max_tokens", tokenLimit)])
         let key = "llm-cache:${namespace}:${sha256(identity.toString())}"
         if (cacheOn) {
             if (let Some(hit) <- readAiCache(db, key)) {

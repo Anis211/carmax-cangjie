@@ -6,16 +6,16 @@ import std.unittest.testmacro.*
 import stdx.encoding.json.*
 import carmax_server.util.*
 
-func groupOf(id: String, name: String, link!: Bool = true): JsonObject {
-    jsonObjectOf([("id", JsonString(id)), ("name", JsonString(name)), ("isLink", JsonBool(link))])
+func groupOf(id: String, name: String, link!: Bool = true): CatalogGroup {
+    CatalogGroup(id, name, link)
 }
 
 func phraseTexts(intent: SearchIntent): Array<String> {
     intent.phrases |> map { p: SearchPhrase => p.text } |> collectArray
 }
 
-func rankedNames(intent: SearchIntent, groups: Array<JsonObject>): Array<String> {
-    rankGroupsByIntent(intent, groups)[0] |> map { g: JsonObject => jsonText(g, "name") } |> collectArray
+func rankedNames(intent: SearchIntent, groups: Array<CatalogGroup>): Array<String> {
+    rankGroupsByIntent(intent, groups)[0] |> map { g: CatalogGroup => g.name } |> collectArray
 }
 
 @Test
@@ -61,7 +61,7 @@ class SearchIntentTest {
         let groups = [groupOf("1", "Радиатор отопителя салона в сборе с трубками"), groupOf("2", "Радиатор"),
             groupOf("3", "Радиатор охлаждения", link: false), groupOf("4", "Свечи зажигания")]
         let (ranked, top) = rankGroupsByIntent(buildSearchIntent("радиатор"), groups)
-        @Expect(ranked |> map { g: JsonObject => jsonText(g, "id") } |> collectArray, ["2", "1"])
+        @Expect(ranked |> map { g: CatalogGroup => g.id } |> collectArray, ["2", "1"])
         @Expect(top > 0.5, true)
         let (none, zero) = rankGroupsByIntent(buildSearchIntent("лямбда зонд"), groups)
         @Expect((none.size, zero) == (0, 0.0), true)

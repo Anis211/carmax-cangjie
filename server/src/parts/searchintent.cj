@@ -709,24 +709,16 @@ public func scoreGroupName(intent: SearchIntent, groupName: String): Float64 {
     score
 }
 
-public func rankGroupsByIntent(intent: SearchIntent, groups: Array<JsonObject>, limit!: Int64 = DEFAULT_GROUP_LIMIT,
-    minimumScore!: Float64 = DEFAULT_MINIMUM_SCORE): (Array<JsonObject>, Float64) {
-    let scored = ArrayList<(JsonObject, Float64)>()
-    for (group in groups where isSearchableGroup(group)) {
-        let score = scoreGroupName(intent, jsonText(group, "name"))
+public func rankGroupsByIntent(intent: SearchIntent, groups: Array<CatalogGroup>, limit!: Int64 = DEFAULT_GROUP_LIMIT,
+    minimumScore!: Float64 = DEFAULT_MINIMUM_SCORE): (Array<CatalogGroup>, Float64) {
+    let scored = ArrayList<(CatalogGroup, Float64)>()
+    for (group in groups where group.isLink) {
+        let score = scoreGroupName(intent, group.name)
         if (score >= minimumScore) {
             scored.add((group, score))
         }
     }
-    sort(scored, by: { a: (JsonObject, Float64), b: (JsonObject, Float64) => b[1].compare(a[1]) }, stable: true)
+    sort(scored, by: { a: (CatalogGroup, Float64), b: (CatalogGroup, Float64) => b[1].compare(a[1]) }, stable: true)
     let top = if (scored.isEmpty()) { 0.0 } else { scored[0][1] }
-    (scored.toArray()[..min(scored.size, max(0, limit))] |> map { e: (JsonObject, Float64) => e[0] } |> collectArray, top)
-}
-
-public func isSearchableGroup(group: JsonObject): Bool {
-    let link = match (group.get("isLink")) {
-        case Some(flag: JsonBool) => flag.getValue()
-        case _ => false
-    }
-    link && jsonText(group, "name").trimAscii() != ""
+    (scored.toArray()[..min(scored.size, max(0, limit))] |> map { e: (CatalogGroup, Float64) => e[0] } |> collectArray, top)
 }
