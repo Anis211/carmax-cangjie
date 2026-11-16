@@ -218,6 +218,16 @@ public func resolveCarContext(vinCar: ?JsonObject, savedCars: Array<JsonObject>,
     throw CarDetailsNeeded()
 }
 
+public func resolveSearchCarContext(vinCar: ?JsonObject, savedCars: Array<JsonObject>, vin: String, messages: ArrayList<JsonObject>,
+    agent: ?ChatAgent, model: String, pickSaved!: (Array<JsonObject>, Array<String>) -> ?Int64 = { cars: Array<JsonObject>,
+        texts: Array<String> => jevPickSavedCar(cars, texts) }): CarContext {
+    try {
+        return resolveCarContext(vinCar, savedCars, vin)
+    } catch (_: CarDetailsNeeded) {}
+    let pickable = if (savedCars.size == 1) { Array<JsonObject>() } else { savedCars }
+    describeSearchCar(pickable, messages, agent, model, pickSaved: pickSaved) ?? throw CarDetailsNeeded()
+}
+
 public func clientCarFromContext(context: CarContext): ?ClientCar {
     let year = context.year ?? return None
     if (context.make.trimAscii() == "" || context.model.trimAscii() == "" || !isPlausibleVehicleYear(year)) {

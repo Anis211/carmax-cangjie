@@ -163,9 +163,31 @@ public func vehicleCatalog(db: Db, vin: String): JsonObject {
     if (jsonText(car, "ssd") == "" || jsonText(car, "vehicleId") == "" || jsonText(car, "catalogId") == "") {
         throw VendorError("catalog_unavailable", false)
     }
-    let stored = jsonOf([("vehicle", car), ("groups", compressGroups(fresh.get("groups")))])
+    let stored = jsonOf([("vehicle", car), ("vinCar", vinCarOf(fresh) ?? JsonNull()), ("groups", compressGroups(fresh.get("groups")))])
     writeCatalogCache(db, catalogKey(db, vin), stored)
     stored
+}
+
+public func catalogVinCar(stored: JsonObject): ?JsonObject {
+    match (stored.get("vinCar")) {
+        case Some(car: JsonObject) => car
+        case _ => None
+    }
+}
+
+func vinCarOf(fresh: JsonObject): ?JsonObject {
+    let lookup = match (fresh.get("vinLookup")) {
+        case Some(found: JsonObject) => found
+        case _ => return None
+    }
+    for (key in ["response_text", "data"]) {
+        if (let Some(response) <- (lookup.get(key).flatMap { v: JsonValue => v as JsonObject })) {
+            if (let Some(car) <- (response.get("car").flatMap { v: JsonValue => v as JsonObject })) {
+                return car
+            }
+        }
+    }
+    None
 }
 
 public func dropVehicleCatalog(db: Db, vin: String): Unit {
