@@ -100,6 +100,9 @@ class PartNameTest {
         let colloquial = check("телевизор", FakeGenAI().answer("{\"isPart\": true, \"canonicalName\": \"Панель передка\"}"))
         @Expect(colloquial.canonicalName, "Панель передка")
         @Expect(check("кошка", FakeGenAI().answer("{\"isPart\": false, \"canonicalName\": \"ШРУС\"}")).canonicalName, "")
+        let unasked = FakeGenAI().answer("{\"isPart\": false}")
+        let known = check("тормозные колодки задние", unasked)
+        @Expect((known.verdict, known.source, unasked.requests.size) == ("part", "lexicon", 0), true)
     }
 
     @TestCase

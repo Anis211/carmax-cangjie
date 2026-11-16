@@ -541,7 +541,11 @@ public func professionalizePartName(partName: String, task: ?TaskModel): (String
         text
     }
     let candidate = usableProfessionalName(named)
-    if (candidate == "") { (original, false) } else { (candidate, candidate != original) }
+    if (candidate == "" || (namesKnownPart(original) && !namesKnownPart(candidate))) {
+        (original, false)
+    } else {
+        (candidate, candidate != original)
+    }
 }
 
 public class SearchPartName {

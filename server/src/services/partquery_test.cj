@@ -147,6 +147,8 @@ class PartQueryTest {
         @Expect(pairOf(professionalizePartName("тормозная камера", truck)), "тормозная камера|false")
         let vague = taskWith(db, ["Фильтр масляный или воздушный"], ArrayList<String>())
         @Expect(pairOf(professionalizePartName("фильтр", vague)), "фильтр|false")
+        let packaging = taskWith(db, ["Комплект задних фрикционных тормозных накладок"], ArrayList<String>())
+        @Expect(pairOf(professionalizePartName("колодки задние", packaging)), "колодки задние|false")
         db.close()
     }
 

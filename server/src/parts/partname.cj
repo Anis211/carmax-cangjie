@@ -153,6 +153,13 @@ public func verifyPartNameOnWeb(db: Db, partName: String, client: GenAI, carDesc
     if (candidate == "") {
         return PartNameVerdict.unknown("no_part_name")
     }
+    if (namesKnownPart(candidate)) {
+        let known = PartNameVerdict()
+        known.verdict = "part"
+        known.applied = true
+        known.source = "lexicon"
+        return known
+    }
     let key = "gemini:part-name:${freeText(candidate)}"
     if (cache) {
         if (let Some(hit) <- readAiCache(db, key)) {
