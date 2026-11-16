@@ -285,6 +285,9 @@ expect "catalog part lookup validates its request" 'invalid_request' -X POST -H 
 expect "analog check is admin-only" 'Admin key required' -X POST -H "$AUTH" -d '{}' "$BASE/api/search/verifyAnalogCompatibility"
 expect "analog check refuses a caller-chosen target" 'caller_target_rejected' -X POST -H "$ADMIN" -d '{"oemCode":"X"}' "$BASE/api/search/verifyAnalogCompatibility"
 expect "analog check validates its request" 'invalid_request' -X POST -H "$ADMIN" -d '{"ssd":"x"}' "$BASE/api/search/verifyAnalogCompatibility"
+expect "catalog search is admin-only" 'Admin key required' -X POST -H "$AUTH" -d '{}' "$BASE/api/search/catalogSearch"
+expect "catalog search needs a part name" 'Missing required fields' -X POST -H "$ADMIN" -d '{"vin":"JT2BF22K1W0123456"}' "$BASE/api/search/catalogSearch"
+expect "catalog search runs every stage" '"matchSource":"none"' -X POST -H "$ADMIN" -d '{"vin":"JT2BF22K1W0123456","partName":"колодки тормозные"}' "$BASE/api/search/catalogSearch"
 expect "calendar top-up is admin-only" 'Admin key required' -X POST -H "$AUTH" "$BASE/api/add"
 expect "calendar top-up" '"success":true' -X POST -H "$ADMIN" "$BASE/api/add"
 

@@ -40,7 +40,7 @@ public class CatalogService {
         let vin = requestVin(request.json())
         throttle(catalogLookups, "catalog:${user.id}")
         vendorCall { =>
-            let stored = vehicleCatalog(vin)
+            let stored = vehicleCatalog(db, vin)
             ok(jsonOf([("vehicle", publicVehicle(vin, stored)), ("groups", stored.get("groups") ?? JsonArray())]))
         }
     }
@@ -52,13 +52,13 @@ public class CatalogService {
         let groupId = catalogId(body, "group_id")
         throttle(catalogLookups, "catalog:${user.id}")
         vendorCall { =>
-            let car = vehicleOf(vehicleCatalog(vin))
+            let car = vehicleOf(vehicleCatalog(db, vin))
             let details = rosskoDetails(db, jsonText(car, "ssd"), jsonText(car, "vehicleId"), jsonText(car, "catalogId"), groupId)
             let found = match (details.get("parsed")) {
                 case Some(parsed: JsonObject) => jsonObjects(parsed.get("units"))
                 case _ => ArrayList<JsonObject>()
             }
-            let remembered = readAiCache(db, unitsKey(vin)) ?? JsonObject()
+            let remembered = readAiCache(db, unitsKey(db, vin)) ?? JsonObject()
             let listed = JsonArray()
             for (unit in found) {
                 let id = jsonScalar(unit.get("id"))
@@ -70,7 +70,7 @@ public class CatalogService {
                 listed.add(jsonOf([("id", JsonString(id)), ("name", JsonString(jsonText(unit, "name"))),
                     ("image_url", imageOf(jsonText(unit, "imageUrl")))]))
             }
-            writeCatalogCache(unitsKey(vin), remembered)
+            writeCatalogCache(db, unitsKey(db, vin), remembered)
             ok(jsonOf([("units", listed)]))
         }
     }
@@ -82,8 +82,8 @@ public class CatalogService {
         let unitId = catalogId(body, "unit_id")
         throttle(catalogLookups, "catalog:${user.id}")
         vendorCall { =>
-            let car = vehicleOf(vehicleCatalog(vin))
-            let unit = match (readAiCache(db, unitsKey(vin)).flatMap { known: JsonObject => known.get(unitId) }) {
+            let car = vehicleOf(vehicleCatalog(db, vin))
+            let unit = match (readAiCache(db, unitsKey(db, vin)).flatMap { known: JsonObject => known.get(unitId) }) {
                 case Some(found: JsonObject) => found
                 case _ => return fail(404, "unit_not_found")
             }
@@ -152,36 +152,40 @@ public class CatalogService {
         ok(jsonOf([("article", JsonString(article)), ("offers", listed),
             ("from_snapshot", JsonBool(ranked |> any { offer: RankedOffer => offer.cached }))]))
     }
+}
 
-    func vehicleCatalog(vin: String): JsonObject {
-        if (let Some(hit) <- readAiCache(db, catalogKey(vin))) {
-            return hit
-        }
-        let fresh = rosskoCatalog(db, vin, includeCategories: false)
-        let car = vehicleOf(fresh)
-        if (jsonText(car, "ssd") == "" || jsonText(car, "vehicleId") == "" || jsonText(car, "catalogId") == "") {
-            throw VendorError("catalog_unavailable", false)
-        }
-        let stored = jsonOf([("vehicle", car), ("groups", compressGroups(fresh.get("groups")))])
-        writeCatalogCache(catalogKey(vin), stored)
-        stored
+public func vehicleCatalog(db: Db, vin: String): JsonObject {
+    if (let Some(hit) <- readAiCache(db, catalogKey(db, vin))) {
+        return hit
     }
+    let fresh = rosskoCatalog(db, vin, includeCategories: false)
+    let car = vehicleOf(fresh)
+    if (jsonText(car, "ssd") == "" || jsonText(car, "vehicleId") == "" || jsonText(car, "catalogId") == "") {
+        throw VendorError("catalog_unavailable", false)
+    }
+    let stored = jsonOf([("vehicle", car), ("groups", compressGroups(fresh.get("groups")))])
+    writeCatalogCache(db, catalogKey(db, vin), stored)
+    stored
+}
 
-    func catalogKey(vin: String): String {
-        "rossko:catalog:${vin}:${sessionFingerprint()}"
-    }
+public func dropVehicleCatalog(db: Db, vin: String): Unit {
+    dropAiCache(db, catalogKey(db, vin))
+}
 
-    func unitsKey(vin: String): String {
-        "rossko:units:${vin}:${sessionFingerprint()}"
-    }
+func catalogKey(db: Db, vin: String): String {
+    "rossko:catalog:${vin}:${sessionFingerprint(db)}"
+}
 
-    func sessionFingerprint(): String {
-        sha256(rosskoAuth(db))[..SESSION_FINGERPRINT_LENGTH]
-    }
+func unitsKey(db: Db, vin: String): String {
+    "rossko:units:${vin}:${sessionFingerprint(db)}"
+}
 
-    func writeCatalogCache(key: String, value: JsonObject): Unit {
-        writeAiCache(db, key, value, ttlVariable: "ROSSKO_CATALOG_CACHE_TTL_SECONDS", defaultSeconds: DEFAULT_CATALOG_CACHE_SECONDS)
-    }
+func sessionFingerprint(db: Db): String {
+    sha256(rosskoAuth(db))[..SESSION_FINGERPRINT_LENGTH]
+}
+
+func writeCatalogCache(db: Db, key: String, value: JsonObject): Unit {
+    writeAiCache(db, key, value, ttlVariable: "ROSSKO_CATALOG_CACHE_TTL_SECONDS", defaultSeconds: DEFAULT_CATALOG_CACHE_SECONDS)
 }
 
 func vendorCall(body: () -> Response): Response {

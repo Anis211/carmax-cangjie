@@ -38,3 +38,11 @@ public func writeAiCache(db: Db, key: String, value: JsonObject, ttlVariable!: S
 public func freeText(value: String): String {
     cleanText(value).toLower()
 }
+
+public func dropAiCache(db: Db, key: String): Unit {
+    try {
+        db.query("delete from ai_cache where key = $1", [key])
+    } catch (e: PgError) {
+        println("[AiCache] drop failed: ${e.message}")
+    }
+}

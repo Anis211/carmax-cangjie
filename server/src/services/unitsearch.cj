@@ -441,6 +441,81 @@ public class UnitSearch {
         result
     }
 
+    public func searchGroupsByImage(groups: Array<CatalogGroup>, maxUnits: Int64): (UnitSearchResult, Int64) {
+        let result = UnitSearchResult()
+        var checked = 0
+        for (group in groups where group.id != "") {
+            if (checked >= maxUnits || stopped()) {
+                break
+            }
+            println("[VISUAL] Opening leaf group \"${group.name}\" (id=${group.id}) for units...")
+            for (unit in unitsOf(group) where jsonText(unit, "ssd") != "" && jsonScalar(unit.get("id")) != "") {
+                if (checked >= maxUnits || stopped()) {
+                    break
+                }
+                checked++
+                let prepared = PreparedUnit(group, unit)
+                let fetched = try { fetchUnitInfo(unit) } catch (e: Exception) {
+                    println("[VISUAL] Error processing unit ${prepared.unitId()}: ${e.message}")
+                    continue
+                }
+                let info = fetched ?? continue
+                prepared.info = info
+                result.unitsRead.add(info)
+                if (let Some(part) <- visualMatch(prepared)) {
+                    result.parsed = part
+                    result.candidates = [part]
+                    result.raw = part.toString()
+                    result.context = compatibilityContext(prepared)
+                    result.diagramSelection = jsonObjectOf([("unitId", JsonString(prepared.unitId())),
+                        ("imageUrl", JsonString(prepared.imageUrl)), ("componentPosition", JsonNull()), ("applied", JsonBool(true)),
+                        ("changed", JsonBool(false)), ("reason", JsonString("visual_diagram_match")), ("separation", JsonNull())])
+                    println("[VISUAL] Found matching part via diagram image: ${jsonScalar(part.get("partNumber"))}")
+                    return (result, checked)
+                }
+            }
+        }
+        result.stopped = stopped()
+        (result, checked)
+    }
+
+    func visualMatch(prepared: PreparedUnit): ?JsonObject {
+        let diagram = prepared.diagramParts()
+        let rows = prepared.rosskoParts()
+        if (diagram.isEmpty() || rows.isEmpty()) {
+            println("[VISUAL] No diagram parts or rosskoParts found for unit ${prepared.unitId()}")
+            return None
+        }
+        let meta = match (prepared.info.flatMap { parsed: JsonObject => parsed.get("unit") }) {
+            case Some(found: JsonObject) => found
+            case _ => JsonObject()
+        }
+        prepared.imageUrl = toSourceResolution(nonBlankText(jsonText(meta, "imageUrl")) ?? jsonText(prepared.unit, "imageUrl"))
+        let visual = searchPartOnDiagramImage(prepared.imageUrl, prepared.unitId(), diagram, intent, checkImage)
+        println("[VISUAL] unit ${prepared.unitId()}: found=${visual.found} code=${visual.codeOnImage} reason=${visual.reason}")
+        if (!visual.found) {
+            return None
+        }
+        let target = try {
+            resolvePartSelector(ArrayList<JsonObject>(diagram), prepared.unitId(), PartSelector.CodeOnImage(visual.codeOnImage))
+        } catch (e: SelectionError) {
+            println("[VISUAL] unit ${prepared.unitId()}: resolvePartSelector failed (${e.code}) for code ${visual.codeOnImage}")
+            return None
+        }
+        let matched = rows |> filter { row: JsonObject => candidateMatchesDiagramPart(row, target.oemCode, target.nsiPartId) } |> first
+        let part = match (matched) {
+            case Some(found) => found
+            case None =>
+                println("[VISUAL] unit ${prepared.unitId()}: visual match ${target.oemCode} not found in rosskoParts")
+                return None
+        }
+        if (filterPartsForQuery(query, [part]).isEmpty()) {
+            println("[VISUAL] unit ${prepared.unitId()}: visual match ${jsonScalar(part.get("partNumber"))} rejected by directional gate")
+            return None
+        }
+        part
+    }
+
     func unitsOf(group: CatalogGroup): Array<JsonObject> {
         if (stopped()) {
             return []

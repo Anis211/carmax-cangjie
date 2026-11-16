@@ -62,6 +62,42 @@ public class Search {
         router.post("/api/search/warehouse-availability", warehouseAvailability)
         router.post("/api/search/resolveCatalogPart", resolveCatalogPart)
         router.post("/api/search/verifyAnalogCompatibility", verifyAnalogCompatibility)
+        router.post("/api/search/catalogSearch", catalogSearch)
+    }
+
+    func catalogSearch(request: Request): Response {
+        auth.requireAdmin(request)
+        let body = request.json()
+        let partName = jsonText(body, "partName").trimAscii()
+        let vin = jsonText(body, "vin").trimAscii()
+        if (partName == "" || (vin == "" && jsonText(body, "mode") != "session_analogs")) {
+            return fail(400, "Missing required fields: vin and partName")
+        }
+        if (jsonText(body, "mode") == "session_analogs") {
+            return fail(400, "mode_not_supported")
+        }
+        let budget = match (body.get("budgetMs")) {
+            case Some(n: JsonInt) where n.getValue() > 0 => Some(Duration.millisecond * n.getValue())
+            case Some(n: JsonFloat) where n.getValue() > 0.0 => Some(Duration.millisecond * Int64(n.getValue()))
+            case _ => None<Duration>
+        }
+        let catalog = try {
+            vehicleCatalog(db, vin)
+        } catch (e: VendorError) {
+            println("[catalogSearch] catalog failed error_class=${e.code}")
+            return catalogSearchFailure(e.code)
+        }
+        try {
+            ok(CatalogSearchRun.live(db, chatAgent(), budget: budget).run(partName, catalog).json())
+        } catch (e: Exception) {
+            println("[catalogSearch] Part matching error: ${e.message}")
+            dropVehicleCatalog(db, vin)
+            catalogSearchFailure(match (e) {
+                case vendor: VendorError => vendor.code
+                case ai: AiError => ai.code
+                case _ => ""
+            })
+        }
     }
 
     func verifyAnalogCompatibility(request: Request): Response {
@@ -302,4 +338,9 @@ func fitsText(value: ?JsonValue, limit: Int64, required!: Bool): Bool {
         case Some(found: JsonString) => found.getValue().toRuneArray().size <= limit
         case _ => false
     }
+}
+
+func catalogSearchFailure(code: String): Response {
+    let vinRejected = code == "vin_not_found" || code == "invalid_vin_syntax"
+    fail(if (vinRejected) { 422 } else { 500 }, "Failed to match part group", data: jsonOf([("code", JsonString(code))]))
 }
