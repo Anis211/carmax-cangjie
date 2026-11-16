@@ -57,6 +57,18 @@ public func activeCarTag(vin: String): String {
     }
 }
 
+public func vendorTierTag(article: String): String {
+    let normalized = normalizeArticle(article)
+    if (normalized == "") { "" } else { "[SYSTEM_META: vendor_tier_all=\"${normalized}\"]" }
+}
+
+public func hasExpandedAllVendorTiers(stored: ArrayList<JsonObject>, article: String): Bool {
+    let tag = vendorTierTag(article)
+    tag != "" && (stored |> any { message: JsonObject =>
+        jsonText(message, "role") == "assistant" && jsonText(message, "text").contains(tag)
+    })
+}
+
 public func readActiveCarVin(stored: ArrayList<JsonObject>, now!: DateTime = DateTime.now()): ?String {
     for (i in stored.size - 1..=0 : -1) {
         let message = stored[i]

@@ -10,6 +10,7 @@ import std.unittest.*
 import std.unittest.testmacro.*
 import stdx.encoding.json.*
 import carmax_server.storage.*
+import carmax_server.util.*
 import carmax_server.vendors.*
 
 func json(text: String): JsonObject {
@@ -364,6 +365,43 @@ class VendorFanOutTest {
         @Expect(ranked[0].vendorPrice, 11500.0)
         @Expect(ranked[0].price, applyRetailMargin(11500.0))
         @Expect(ranked[1].vendorPrice, 30000.0)
+        File.writeTo("${dir}/calls", Array<Byte>())
+        setVariable("PYTHON_EXE", "${dir}/python")
+        let secondary = try { fetchVendorOffers(db, "0446533471", "колодки", skipRossko: true) } finally { removeVariable("PYTHON_EXE") }
+        @Expect(String.fromUtf8(File.readFrom("${dir}/calls")).contains("rossko_link"), false)
+        @Expect(secondary.analogs.toArray() |> map { o: VendorOffer => o.brand } |> collectArray, ["TRW"])
+        let payload = JsonValue.fromStr("{\"products\": [{\"id\": 1, \"article\": \"0446533471\", \"brand\": \"TOYOTA\", " +
+            "\"stocks\": [{\"basePrice\": 30000, \"name\": \"Астана\"}]}], \"analogs\": []}").asObject()
+        File.writeTo("${dir}/calls", Array<Byte>())
+        setVariable("PYTHON_EXE", "${dir}/python")
+        let direct = try { fetchVendorOffers(db, "0446533471", "колодки", rosskoPayload: payload) } finally { removeVariable("PYTHON_EXE") }
+        @Expect(String.fromUtf8(File.readFrom("${dir}/calls")).contains("rossko_link"), false)
+        @Expect(direct.analogs.toArray() |> any { o: VendorOffer => o.brand == "TOYOTA" }, true)
+        File.writeTo("${dir}/calls", Array<Byte>())
+        setVariable("PYTHON_EXE", "${dir}/python")
+        let found = try { searchRosskoArticle(db, "04465-33471") } finally { removeVariable("PYTHON_EXE") }
+        @Expect(jsonObjects(found.get("products")).size, 1)
+        @Expect(String.fromUtf8(File.readFrom("${dir}/calls")).contains("rossko_link"), true)
+        let refused = try { searchRosskoArticle(db, "   "); "" } catch (e: VendorError) { e.code }
+        @Expect(refused, "invalid_part_number")
+    }
+}
+
+@Test
+class OfferUnionTest {
+    @TestCase
+    func keepsWhatTheCustomerReadAndMakesRoomForNewOffers(): Unit {
+        let prior = ["A1", "B2", "C3", "D4"] |> map { a: String => stocked("rossko", "BR${a}", a, 1000.0, 1, "2026-08-01") } |> collectArray
+        let again = stocked("shatem", "BRA1", "A1", 900.0, 2, "2026-08-02")
+        again.name = "другое имя"
+        let fresh = [stocked("rossko", "NEW", "X9", 1000.0, 1, "2026-08-01"), again]
+        let union = unionProgressiveOffers(prior, fresh, pageSize: 3)
+        @Expect(union.toArray() |> map { o: VendorOffer => o.article } |> collectArray, ["A1", "B2", "X9", "C3", "D4"])
+        @Expect(union[0].previouslyShown && !union[2].previouslyShown, true)
+        @Expect(union[0].name, "BRA1 A1")
+        @Expect(union[0].stocks.size, 2)
+        let nothingNew = unionProgressiveOffers(prior, [again], pageSize: 3)
+        @Expect(nothingNew.toArray() |> map { o: VendorOffer => o.article } |> collectArray, ["A1", "B2", "C3", "D4"])
     }
 }
 

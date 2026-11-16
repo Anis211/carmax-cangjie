@@ -44,6 +44,7 @@ public class VendorOffer {
     public var compatibility: JsonValue = JsonNull()
     public var evidence: JsonValue = JsonNull()
     public var cached = false
+    public var previouslyShown = false
 }
 
 public class OriginalPart {
@@ -268,6 +269,70 @@ public func mergeOfferResults(results: Array<VendorResult>): MergedOffers {
         offers.add(merged[key])
     }
     MergedOffers(original, sortOffersByAvailability(offers), total, discarded)
+}
+
+public const OFFER_PAGE_SIZE = 7
+const RESERVED_FOR_FRESH = 3
+
+public func mergedOfferKey(offer: VendorOffer): String {
+    let article = normalizeArticle(offer.article)
+    let brand = cleanText(offer.brand).toLower()
+    if (article != "" && brand != "") {
+        "a:${article}|${brand}"
+    } else if (article != "") {
+        "a:${article}"
+    } else if (brand != "") {
+        "bn:${brand}|${cleanText(offer.name).toLower()}"
+    } else {
+        "n:${cleanText(offer.name).toLower()}"
+    }
+}
+
+public func unionMergedOffers(lists: Array<Iterable<VendorOffer>>): ArrayList<VendorOffer> {
+    let merged = HashMap<String, VendorOffer>()
+    let order = ArrayList<String>()
+    for (list in lists) {
+        for (offer in list) {
+            let key = mergedOfferKey(offer)
+            match (merged.get(key)) {
+                case None =>
+                    merged[key] = copyOffer(offer)
+                    order.add(key)
+                case Some(previous) =>
+                    if (previous.article == "") { previous.article = offer.article }
+                    if (previous.brand == "") { previous.brand = offer.brand }
+                    if (previous.guid == "") { previous.guid = offer.guid }
+                    if (previous.name == "") { previous.name = offer.name }
+                    previous.isOriginal = previous.isOriginal || offer.isOriginal
+                    previous.cached = previous.cached || offer.cached
+                    absorb(previous, offer)
+                    for (source in offer.sources where !previous.sources.contains(source)) {
+                        previous.sources.add(source)
+                    }
+            }
+        }
+    }
+    sortOffersByAvailability(ArrayList<VendorOffer>(order |> map { key: String => merged[key] } |> collectArray))
+}
+
+public func unionProgressiveOffers(prior: Array<VendorOffer>, fresh: Array<VendorOffer>, pageSize!: Int64 = OFFER_PAGE_SIZE):
+    ArrayList<VendorOffer> {
+    let page = max(1, pageSize)
+    let alreadyRead = HashSet<String>(prior |> map { offer: VendorOffer => mergedOfferKey(offer) } |> collectArray)
+    let unseen = ArrayList<VendorOffer>()
+    let read = ArrayList<VendorOffer>()
+    for (offer in unionMergedOffers([prior, fresh])) {
+        offer.previouslyShown = alreadyRead.contains(mergedOfferKey(offer))
+        if (offer.previouslyShown) { read.add(offer) } else { unseen.add(offer) }
+    }
+    if (unseen.isEmpty()) {
+        return read
+    }
+    let lead = max(0, page - min(unseen.size, min(RESERVED_FOR_FRESH, page)))
+    let ordered = ArrayList<VendorOffer>(read.toArray()[..min(lead, read.size)])
+    ordered.add(all: unseen)
+    ordered.add(all: read.toArray()[min(lead, read.size)..])
+    ordered
 }
 
 public func sortOffersByAvailability(offers: ArrayList<VendorOffer>, now!: DateTime = DateTime.now()): ArrayList<VendorOffer> {
@@ -537,6 +602,7 @@ func copyOffer(source: VendorOffer): VendorOffer {
     copy.compatibility = source.compatibility
     copy.evidence = source.evidence
     copy.cached = source.cached
+    copy.previouslyShown = source.previouslyShown
     copy
 }
 

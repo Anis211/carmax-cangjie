@@ -12,6 +12,7 @@ import carmax_server.vendors.*
 public const SHATEM_AGREEMENT = "KSAGR00684"
 let VENDOR_TIMEOUT = Duration.minute
 const RETRY_ATTEMPTS = 3
+const SHATEM_ATTEMPTS = 2
 const RETRY_BACKOFF = 1.7
 const RETRY_JITTER_MILLIS = 200
 let RETRY_FIRST_DELAY = Duration.millisecond * 700
@@ -53,9 +54,13 @@ public func runWithRetry<T>(name: String, attempts: Int64, body: (Int64) -> T): 
 }
 
 public func fetchVendorWithRetry<A, T>(name: String, fetchAuth: (Bool) -> A, fetchAnalog: (A) -> T): T {
+    fetchVendorWithRetries(name, RETRY_ATTEMPTS, fetchAuth, fetchAnalog)
+}
+
+func fetchVendorWithRetries<A, T>(name: String, attempts: Int64, fetchAuth: (Bool) -> A, fetchAnalog: (A) -> T): T {
     let breaker = vendorBreaker(name)
     let forceRefresh = AtomicBool(false)
-    runWithRetry(name, RETRY_ATTEMPTS) { _: Int64 =>
+    runWithRetry(name, attempts) { _: Int64 =>
         breaker.exec { =>
             let auth = try {
                 fetchAuth(forceRefresh.load())
@@ -76,21 +81,26 @@ public func fetchVendorWithRetry<A, T>(name: String, fetchAuth: (Bool) -> A, fet
     }
 }
 
-public func fetchVendorOffers(db: Db, vendorQuery: String, query: String, offerCache!: Bool = false): MergedOffers {
-    println("[SessionAnalogs] querying 4 vendor bridges in parallel: rossko, alatrade, shatem, autotrade...")
-    let searches = [
-        settleVendor("rossko") { =>
-            fetchVendorWithRetry("rossko", { refresh: Bool => rosskoAuth(db, forceRefresh: refresh) }) { session: String =>
+public func fetchVendorOffers(db: Db, vendorQuery: String, query: String, offerCache!: Bool = false, skipRossko!: Bool = false,
+    rosskoPayload!: ?JsonObject = None): MergedOffers {
+    let vendors = if (skipRossko) { VENDOR_PRIORITY[1..] } else { VENDOR_PRIORITY }
+    println("[SessionAnalogs] querying ${vendors.size} vendor bridges in parallel: ${String.join(vendors, delimiter: ", ")}...")
+    let rossko = { => settleVendor("rossko") { =>
+        match (rosskoPayload) {
+            case Some(payload) => mapRosskoOffers(payload, vendorQuery)
+            case None => fetchVendorWithRetry("rossko", { refresh: Bool => rosskoAuth(db, forceRefresh: refresh) }) { session: String =>
                 withinVendorTimeout { => mapRosskoOffers(rosskoLink(db, vendorQuery, partName: query, session: session), vendorQuery) }
             }
-        },
+        }
+    } }
+    let secondary = [
         settleVendor("alatrade") { =>
             fetchVendorWithRetry("alatrade", { refresh: Bool => alatradeAuth(db, forceRefresh: refresh) }) { auth: AlatradeAuth =>
                 withinVendorTimeout { => mapAlatradeOffers(alatradeSearch(auth, vendorQuery, partName: query), vendorQuery) }
             }
         },
         settleVendor("shatem") { =>
-            fetchVendorWithRetry("shatem", { refresh: Bool => shatemAuth(db, forceRefresh: refresh) }) { auth: ShatemAuth =>
+            fetchVendorWithRetries("shatem", SHATEM_ATTEMPTS, { refresh: Bool => shatemAuth(db, forceRefresh: refresh) }) { auth: ShatemAuth =>
                 withinVendorTimeout { => mapShatemOffers(shatemSearch(auth, vendorQuery, agreement: SHATEM_AGREEMENT), vendorQuery) }
             }
         },
@@ -100,13 +110,30 @@ public func fetchVendorOffers(db: Db, vendorQuery: String, query: String, offerC
             }
         }
     ]
+    let searches = if (skipRossko) { secondary } else { [rossko()].concat(secondary) }
     let results = searches |> map { search: Future<VendorResult> => search.get() } |> collectArray
     if (offerCache) {
         for (i in 0..results.size) {
-            results[i] = withOfferCacheFallback(db, VENDOR_PRIORITY[i], vendorQuery, results[i])
+            results[i] = withOfferCacheFallback(db, vendors[i], vendorQuery, results[i])
         }
     }
     mergeOfferResults(results)
+}
+
+public func searchRosskoArticle(db: Db, rawInput: String): JsonObject {
+    let candidates = articleCandidates(rawInput)
+    if (candidates.isEmpty()) {
+        throw VendorError("invalid_part_number", false)
+    }
+    let ask = { session: String => rosskoLink(db, candidates[0], partName: rawInput.trimAscii(), candidates: candidates, session: session) }
+    try {
+        ask(rosskoAuth(db))
+    } catch (e: VendorError) {
+        if (!AUTH_REJECTED_CODES.contains(e.code)) {
+            throw e
+        }
+        ask(rosskoAuth(db, forceRefresh: true))
+    }
 }
 
 func settleVendor(name: String, search: () -> VendorResult): Future<VendorResult> {
@@ -146,7 +173,7 @@ public func readVendorOfferCache(db: Db, vendor: String, article: String): ?Vend
 }
 
 public func writeVendorOfferCache(db: Db, vendor: String, article: String, result: VendorResult): Bool {
-    if (normalizeArticle(article) == "" || result.failed || result.analogs.isEmpty()) {
+    if (normalizeArticle(article) == "" || result.failed || !(result.analogs |> any { offer: VendorOffer => hasAvailableStock(offer) })) {
         return false
     }
     writeAiCache(db, vendorOfferCacheKey(vendor, article), vendorResultJson(result), ttlVariable: "VENDOR_OFFER_CACHE_TTL_SECONDS",

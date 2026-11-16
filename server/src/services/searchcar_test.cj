@@ -47,6 +47,17 @@ func addCar(db: Db, userId: Int64, vin: String, make: String, model: String): Un
 @Test
 class SearchCarTest {
     @TestCase
+    func remembersWhichArticlesHadEverySupplierSearched(): Unit {
+        let said = { role: String, text: String => jsonObjectOf([("role", JsonString(role)), ("text", JsonString(text))]) }
+        let history = ArrayList<JsonObject>([said("user", "покажи ещё [SYSTEM_META: vendor_tier_all=\"0446533471\"]"),
+            said("assistant", "Вот варианты\n${vendorTierTag("04465-33471")}")])
+        @Expect(hasExpandedAllVendorTiers(history, "0446533471"), true)
+        @Expect(hasExpandedAllVendorTiers(ArrayList<JsonObject>([history[0]]), "0446533471"), false)
+        @Expect(hasExpandedAllVendorTiers(history, "GDB3425"), false)
+        @Expect(vendorTierTag("—"), "")
+    }
+
+    @TestCase
     func fingerprintsOnlyAReusableConfiguration(): Unit {
         let (none, missing) = vehicleFingerprint(config("TOYOTA", "COROLLA", 2015))
         @Expect(none.isNone(), true)
