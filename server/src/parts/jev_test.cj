@@ -286,4 +286,21 @@ class JevTest {
             @Expect(jevRankGroups("", groups, transport: fake.send()).isNone(), true)
         }
     }
+
+    @TestCase
+    func picksUnitRowsOnlyOnAConfidentYes(): Unit {
+        let reply = "{\"model\": \"jev-latest\", \"answers\": {\"r0\": {\"type\": \"noul\", \"noul\": 0.8}, " +
+            "\"r1\": {\"type\": \"noul\", \"noul\": 0.97}, \"r2\": {\"type\": \"noul\", \"noul\": 0.4}}}"
+        let rows = [jsonObjectOf([("partNumber", JsonString("A-1")), ("goodsName", JsonString("Колодки тормозные | зад |"))]),
+            jsonObjectOf([("partNumber", JsonString("A-2")), ("goodsName", JsonString("Колодки тормозные задние"))]),
+            jsonObjectOf([("partNumber", JsonString("A-3")), ("goodsName", JsonString("Пружина колодки"))]),
+            jsonObjectOf([("partNumber", JsonString("")), ("goodsName", JsonString("Без номера"))])]
+        withJev("on") {
+            let fake = JevFake([(200, reply)])
+            let picks = jevPickUnitParts(buildSearchIntent("колодки задние"), rows, transport: fake.send())
+            @Expect(picks.map { found: Array<JsonObject> => found |> map { p: JsonObject => jsonText(p, "partNumber") } |> collectArray },
+                Some(["A-2", "A-1"]))
+            @Expect(fake.bodies[0].contains("rear axle"), true)
+        }
+    }
 }

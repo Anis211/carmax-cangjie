@@ -467,6 +467,14 @@ const JEV_NAME_TEXT = 90
 const JEV_PARENT_TEXT = 60
 const GROUP_RANK_MIN_PROBABILITY = 0.7
 const GROUP_RANK_LIMIT = 8
+const MAX_UNIT_ROWS = 20
+const JEV_CONSTRAINT_TEXT = 10
+const UNIT_PICK_MIN_YES = 0.75
+const UNIT_PICK_RULE = "Is this catalog row the part described by `request` itself? Answer no for a " +
+    "different part of the same system, or for a component, fastener, seal, " +
+    "spring or accessory of that part. A row with no side fits either side. " +
+    "Customers use loose names: a silent block (сайлентблок) is a bushing (втулка), " +
+    "and a strut (стойка амортизатора) is the shock absorber (амортизатор) itself."
 const JEV_CODE_TEXT = 40
 const JEV_YEAR_TEXT = 8
 const OBVIOUS_PART_CONFIDENCE = 0.9
@@ -619,6 +627,49 @@ public func jevRankGroups(partQuery: String, candidates: Array<(CatalogGroup, St
         return None
     }
     ranked.toArray()[..min(ranked.size, GROUP_RANK_LIMIT)] |> map { r: (String, Float64) => r[0] } |> collectArray
+}
+
+public func jevPickUnitParts(intent: SearchIntent, parts: Array<JsonObject>, transport!: Transport = httpsTransport): ?Array<JsonObject> {
+    let request = clipText(intent.originalQuery, JEV_PART_TEXT)
+    let rows = parts |> filter { part: JsonObject =>
+        partDisplayName(part).trimAscii() != "" && jsonScalar(part.get("partNumber")).trimAscii() != ""
+    } |> collectArray
+    if (request == "" || rows.isEmpty() || rows.size > MAX_UNIT_ROWS) {
+        return None
+    }
+    let state = jsonObjectOf([("request", JsonString(request))])
+    for ((key, value) in [("axle", intent.constraints.vehicleAxle), ("side", intent.constraints.vehicleSide),
+        ("position", intent.constraints.componentPosition)] where value != "") {
+        state.put(key, JsonString(clipText(value, JEV_CONSTRAINT_TEXT)))
+    }
+    let questions = JsonObject()
+    for (i in 0..rows.size) {
+        questions.put("r${i}", noulQuestion("Catalog row \"${clipText(partDisplayName(rows[i]), JEV_NAME_TEXT)}\"${rowPlacement(rows[i])}. ${UNIT_PICK_RULE}"))
+    }
+    let answers = runJevQuestions("unit-part", state, questions, cacheable: true, transport: transport) ?? return None
+    let picks = ArrayList<(JsonObject, Float64)>()
+    for (i in 0..rows.size) {
+        if (let Some(p) <- confidentNoul(answerOf(answers, "r${i}"))) {
+            if (p >= UNIT_PICK_MIN_YES) {
+                picks.add((rows[i], p))
+            }
+        }
+    }
+    if (picks.isEmpty()) {
+        return None
+    }
+    sort(picks, by: { a: (JsonObject, Float64), b: (JsonObject, Float64) => b[1].compare(a[1]) }, stable: true)
+    picks.toArray()[..min(picks.size, MAX_PART_CANDIDATES)] |> map { pick: (JsonObject, Float64) => pick[0] } |> collectArray
+}
+
+func rowPlacement(part: JsonObject): String {
+    let signals = detectDirectionalSignals(partDisplayName(part), part.get("features") ?? JsonNull())
+    let bits = ArrayList<String>()
+    for ((present, label) in [(signals.front, "front axle"), (signals.rear, "rear axle"), (signals.left, "left side"),
+        (signals.right, "right side")] where present) {
+        bits.add(label)
+    }
+    if (bits.isEmpty()) { "" } else { " (${String.join(bits.toArray(), delimiter: ", ")})" }
 }
 
 public func jevObviousPartName(partName: String, transport!: Transport = httpsTransport): Bool {

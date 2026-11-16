@@ -433,7 +433,8 @@ public func normalizeExtractionResult(parsed: JsonObject): ?(Array<ExtractedPart
 public class TaskModel {
     public TaskModel(let db: Db, let agent: ChatAgent, let model!: String = catalogMatchModel()) {}
 
-    public func ask(namespace: String, prompt: String, maxTokens: Int64, accept!: String = "json", system!: String = ""): String {
+    public func ask(namespace: String, prompt: String, maxTokens: Int64, accept!: String = "json", system!: String = "",
+        jsonObject!: Bool = false): String {
         let messages = ArrayList<JsonObject>()
         if (system != "") {
             messages.add(jsonOf([("role", JsonString("system")), ("content", JsonString(system))]))
@@ -444,10 +445,14 @@ public class TaskModel {
         if (maxTokens > 0) {
             options.put("max_tokens", JsonInt(maxTokens))
         }
+        let responseFormat: JsonValue = if (jsonObject) { jsonOf([("type", JsonString("json_object"))]) } else { JsonNull() }
+        if (jsonObject) {
+            options.put("response_format", responseFormat)
+        }
         let cacheOn = (getVariable("LLM_RESPONSE_CACHE") ?? "on").toAsciiLower() != "off"
         let identity = jsonOf([("model", JsonString(model)),
             ("messages", JsonArray(messages |> map { m: JsonObject => (m as JsonValue).getOrThrow() } |> collectArrayList)),
-            ("response_format", JsonNull()), ("max_tokens", tokenLimit)])
+            ("response_format", responseFormat), ("max_tokens", tokenLimit)])
         let key = "llm-cache:${namespace}:${sha256(identity.toString())}"
         if (cacheOn) {
             if (let Some(hit) <- readAiCache(db, key)) {
