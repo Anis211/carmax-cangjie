@@ -54,8 +54,8 @@ public func parseIdentityCheckResponse(raw: String, candidateCount: Int64): ?Arr
     kept.toArray()
 }
 
-func identityBatch(name: String, candidates: Array<IdentityCandidate>, checkIdentity: (String) -> String, jev: IdentityJev):
-    IdentityVerdict {
+func identityBatch(name: String, candidates: Array<IdentityCandidate>, checkIdentity: (String) -> String, jev: IdentityJev,
+    failOpenOnAllRejected: Bool): IdentityVerdict {
     let everyone = (0..candidates.size) |> collectArray
     try {
         match (jev(name, candidates |> map { c: IdentityCandidate => c.name } |> collectArray)) {
@@ -79,11 +79,16 @@ func identityBatch(name: String, candidates: Array<IdentityCandidate>, checkIden
             println("[AnalogIdentityCheck] unparseable model response")
             return IdentityVerdict(everyone, false)
     }
+    if (failOpenOnAllRejected && kept.isEmpty()) {
+        println("[AnalogIdentityCheck] all ${candidates.size} candidate(s) rejected against unvalidated request text \"${name}\" -- treating as inconclusive and keeping them")
+        return IdentityVerdict(everyone, false)
+    }
     IdentityVerdict(kept, true)
 }
 
 public func verifyPartIdentity(requestedPartName: String, candidates: Array<IdentityCandidate>, checkIdentity: (String) -> String,
-    jev!: IdentityJev = { reference: String, names: Array<String> => jevAnalogIdentity(reference, names) }): IdentityVerdict {
+    jev!: IdentityJev = { reference: String, names: Array<String> => jevAnalogIdentity(reference, names) },
+    failOpenOnAllRejected!: Bool = false): IdentityVerdict {
     let name = requestedPartName.trimAscii()
     if (name == "" || looksLikeArticle(name) || candidates.isEmpty()) {
         return IdentityVerdict((0..candidates.size) |> collectArray, false)
@@ -93,7 +98,7 @@ public func verifyPartIdentity(requestedPartName: String, candidates: Array<Iden
     var start = 0
     while (start < candidates.size) {
         let end = min(start + MAX_IDENTITY_CHECK_CANDIDATES, candidates.size)
-        let verdict = identityBatch(name, candidates[start..end], checkIdentity, jev)
+        let verdict = identityBatch(name, candidates[start..end], checkIdentity, jev, failOpenOnAllRejected)
         let offset = start
         kept.add(all: verdict.kept |> map { i: Int64 => i + offset } |> collectArray)
         applied = applied || verdict.applied

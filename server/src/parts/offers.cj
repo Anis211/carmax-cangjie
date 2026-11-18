@@ -45,10 +45,11 @@ public class VendorOffer {
     public var evidence: JsonValue = JsonNull()
     public var cached = false
     public var previouslyShown = false
+    public var storedCompatibility: JsonValue = JsonNull()
 }
 
 public class OriginalPart {
-    OriginalPart(public let name: String, public let brand: String, public let guid: String, public let article: String) {}
+    public OriginalPart(public let name: String, public let brand: String, public let guid: String, public let article: String) {}
 }
 
 public class VendorResult {
@@ -57,7 +58,7 @@ public class VendorResult {
 }
 
 public class MergedOffers {
-    MergedOffers(public let original: ?OriginalPart, public let analogs: ArrayList<VendorOffer>,
+    public MergedOffers(public let original: ?OriginalPart, public let analogs: ArrayList<VendorOffer>,
         public let stocklessDiscardCount: Int64, public let stocklessDiscardBySource: HashMap<String, Int64>) {}
 }
 
@@ -587,7 +588,7 @@ func flattenShatemPrices(rows: ?JsonValue, selected: ?JsonObject, original: Bool
     flat
 }
 
-func copyOffer(source: VendorOffer): VendorOffer {
+public func copyOffer(source: VendorOffer): VendorOffer {
     let copy = VendorOffer()
     copy.source = source.source
     copy.sources = ArrayList<String>(source.sources)
@@ -603,10 +604,11 @@ func copyOffer(source: VendorOffer): VendorOffer {
     copy.evidence = source.evidence
     copy.cached = source.cached
     copy.previouslyShown = source.previouslyShown
+    copy.storedCompatibility = source.storedCompatibility
     copy
 }
 
-func absorb(target: VendorOffer, other: VendorOffer): Unit {
+public func absorb(target: VendorOffer, other: VendorOffer): Unit {
     for (picture in other.pictures where !target.pictures.contains(picture)) {
         target.pictures.add(picture)
     }
