@@ -8,6 +8,7 @@ import std.time.*
 import stdx.encoding.json.*
 import carmax_server.ai.*
 import carmax_server.http.*
+import carmax_server.parts.*
 import carmax_server.storage.*
 import carmax_server.util.*
 
@@ -38,24 +39,34 @@ public class MaxibotTurn {
     public let texts: Array<String>
     public let imageCount: Int64
     public let userId: ?Int64
+    public let args: JsonObject
 
-    public MaxibotTurn(chatId: String, texts: Array<String>, imageCount: Int64, userId!: ?Int64 = None) {
+    public MaxibotTurn(chatId: String, texts: Array<String>, imageCount: Int64, userId!: ?Int64 = None,
+        args!: JsonObject = JsonObject()) {
         this.chatId = chatId
         this.texts = texts
         this.imageCount = imageCount
         this.userId = userId
+        this.args = args
     }
+}
+
+public class MaxibotReply {
+    public MaxibotReply(public let text: String, public let prompt: ?JsonObject) {}
 }
 
 public class Maxibot {
     let db: Db
     let auth: Auth
     let agent: () -> ?ChatAgent
+    let partOffers: ?(PartSearchJob) -> OfferCheckResult
 
-    public init(db: Db, auth: Auth, agent!: () -> ?ChatAgent = { => chatAgent() }) {
+    public init(db: Db, auth: Auth, agent!: () -> ?ChatAgent = { => chatAgent() },
+        partOffers!: ?(PartSearchJob) -> OfferCheckResult = None) {
         this.db = db
         this.auth = auth
         this.agent = agent
+        this.partOffers = partOffers
     }
 
     public func register(router: Router): Unit {
@@ -76,7 +87,8 @@ public class Maxibot {
             }
         }
         let texts = jsonStrings(body.get("userMessages"))
-        let turn = MaxibotTurn(chatId, texts, jsonStrings(body.get("userImages")).size, userId: userId)
+        let turn = MaxibotTurn(chatId, texts, jsonStrings(body.get("userImages")).size, userId: userId,
+            args: (body.get("functionArgs") ?? JsonObject()) as JsonObject ?? JsonObject())
         let reply = try {
             answer(turn)
         } catch (e: AiError) {
@@ -86,7 +98,12 @@ public class Maxibot {
             }
             return fail(500, "Internal server error")
         }
-        ok(jsonOf([("response", JsonString(reply)), ("matchedPartIds", JsonArray()), ("oemCandidates", JsonArray())]))
+        let answered = jsonOf([("response", JsonString(reply.text)), ("matchedPartIds", JsonArray()), ("oemCandidates", JsonArray())])
+        if (let Some(prompt) <- reply.prompt) {
+            answered.put("promptSent", JsonBool(true))
+            answered.put("prompt", prompt)
+        }
+        ok(answered)
     }
 
     func promptResponse(request: Request): Response {
@@ -162,31 +179,58 @@ public class Maxibot {
         }
     }
 
-    public func answer(turn: MaxibotTurn): String {
+    public func answer(turn: MaxibotTurn): MaxibotReply {
         let client = agent() ?? throw AiError(500, "AI clients failed to initialize")
+        let stored = loadChatMessages(turn.chatId)
         let messages = ArrayList<JsonObject>([jsonOf([("role", JsonString("system")),
             ("content", JsonString(systemPrompt(describeBusinessNow())))])])
-        messages.add(all: promptHistory(loadChatMessages(turn.chatId)))
+        messages.add(all: promptHistory(stored))
         let spoken = if (turn.texts.isEmpty()) { [""] } else { turn.texts }
         for (text in spoken) {
             messages.add(jsonOf([("role", JsonString("user")), ("content", JsonArray([jsonOf([("type", JsonString("text")),
                 ("text", JsonString(text))])]))]))
         }
         let lastText = if (turn.texts.isEmpty()) { "" } else { turn.texts[turn.texts.size - 1] }
-        let routed = match (detectCustomerStatusIntent(lastText)) {
-            case Some(categories) => preResolvedStatusCall(categories)
-            case None => firstMessage(client.chat(messages, jsonOf([("temperature", JsonInt(0)),
-                ("tools", JsonArray([customerStatusTool()])), ("tool_choice", JsonString("auto"))])))
+        let resumedQuery = chatRowIdOf(turn.chatId).flatMap { row: Int64 => settleRepairDiscountReply(db, row, lastText) }
+            .flatMap { settled: (String, ?String) => settled[1] }
+        let freshLookup = requiresFreshCatalogLookup(lastText, turn.imageCount)
+        let bareName = if (resumedQuery.isNone() && freshLookup && turn.imageCount == 0 && turn.texts.size == 1 &&
+            extractVin(lastText).isNone() && HashSet<String>(collectHistoryVins(stored)).size <= 1) {
+            bareSearchName(lastText)
+        } else {
+            None<String>
         }
-        let notices = ArrayList<String>()
-        var modelText = stripSystemMetaTags(jsonText(routed, "content"))
+        let routed = match ((detectCustomerStatusIntent(lastText), bareName)) {
+            case (Some(categories), _) => preResolvedStatusCall(categories)
+            case (None, Some(name)) => preResolvedSearchCall(name)
+            case (None, None) => routeWithModel(client, messages, if (resumedQuery.isSome() || freshLookup) {
+                SCRAPE_TOOL
+            } else {
+                jevCustomerTool(lastText, turn.imageCount > 0)
+            })
+        }
+        var reply = MaxibotReply(stripSystemMetaTags(jsonText(routed, "content")), None)
+        var activeVin = ""
         if (let Some(call) <- (jsonObjects(routed.get("tool_calls")) |> first)) {
-            modelText = ""
-            notices.add(runTool(call, turn))
+            let function = (call.get("function") ?? JsonObject()) as JsonObject ?? JsonObject()
+            let arguments = try { JsonValue.fromStr(jsonText(function, "arguments")).asObject() } catch (_: Exception) {
+                JsonObject()
+            }
+            reply = match (jsonText(function, "name")) {
+                case "check_customer_status" => MaxibotReply(customerStatus(normalizeStatusCategories(arguments.get("categories")),
+                    turn), None)
+                case "scrape_website" =>
+                    let searched = PartSearch(db, client, offers: partOffers).run(turn, chatRowFor(turn.chatId), arguments,
+                        resumedQuery, stored, messages)
+                    activeVin = searched.activeVin
+                    match (searched.toolResult) {
+                        case Some(result) => MaxibotReply(phraseToolResult(client, messages, routed, call, result), searched.prompt)
+                        case None => MaxibotReply(searched.text, searched.prompt)
+                    }
+                case _ => MaxibotReply("", None)
+            }
         }
-        notices.add(modelText)
-        let reply = sanitizeClientText(String.join(notices |> map { part: String => part.trimAscii() } |>
-            filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"))
+        let text = sanitizeClientText(reply.text.trimAscii())
         let userText = if (!turn.texts.isEmpty()) {
             String.join(turn.texts, delimiter: "\n")
         } else if (turn.imageCount > 0) {
@@ -194,21 +238,46 @@ public class Maxibot {
         } else {
             ""
         }
-        saveTurn(turn.chatId, userText, reply)
-        reply
+        let tag = activeCarTag(activeVin)
+        saveTurn(turn.chatId, userText, if (tag == "") { text } else { "${text}\n${tag}" })
+        MaxibotReply(text, reply.prompt)
     }
 
-    func runTool(call: JsonObject, turn: MaxibotTurn): String {
-        let name = jsonText((call.get("function") ?? JsonObject()) as JsonObject ?? JsonObject(), "name")
-        let arguments = try {
-            JsonValue.fromStr(jsonText((call.get("function") ?? JsonObject()) as JsonObject ?? JsonObject(), "arguments"))
-                .asObject()
-        } catch (_: Exception) {
-            JsonObject()
+    func routeWithModel(client: ChatAgent, messages: ArrayList<JsonObject>, named: ?String): JsonObject {
+        let tools = [customerStatusTool(), scrapeTool()] |> filter { tool: JsonObject =>
+            named.isNone() || jsonText((tool.get("function") ?? JsonObject()) as JsonObject ?? JsonObject(), "name") == (named ?? "")
+        } |> map { tool: JsonObject => (tool as JsonValue).getOrThrow() } |> collectArrayList
+        let choice: JsonValue = match (named) {
+            case Some(name) => jsonOf([("type", JsonString("function")), ("function", jsonOf([("name", JsonString(name))]))])
+            case None => JsonString("auto")
         }
-        match (name) {
-            case "check_customer_status" => customerStatus(normalizeStatusCategories(arguments.get("categories")), turn)
-            case _ => ""
+        firstMessage(client.chat(messages, jsonOf([("temperature", JsonInt(0)), ("tools", JsonArray(tools)),
+            ("tool_choice", choice)])))
+    }
+
+    func phraseToolResult(client: ChatAgent, messages: ArrayList<JsonObject>, routed: JsonObject, call: JsonObject,
+        result: JsonObject): String {
+        let replyMessages = ArrayList<JsonObject>(messages)
+        replyMessages.add(routed)
+        replyMessages.add(jsonOf([("role", JsonString("tool")), ("tool_call_id", call.get("id") ?? JsonNull()),
+            ("name", JsonString(SCRAPE_TOOL)), ("content", JsonString(result.toString()))]))
+        try {
+            stripSystemMetaTags(jsonText(firstMessage(client.chat(replyMessages, jsonOf([("max_tokens", JsonInt(TOOL_REPLY_TOKENS)),
+                ("temperature", JsonInt(0))]))), "content"))
+        } catch (e: AiError) {
+            println("[Catalog] could not phrase the failure; sending the plain one (${e.code})")
+            SEARCH_UNAVAILABLE_MESSAGE
+        }
+    }
+
+    func jevCustomerTool(text: String, hasImages: Bool): ?String {
+        try {
+            decideCustomerTool(text, hasImages: hasImages).toolName.flatMap { name: String =>
+                if (name == SCRAPE_TOOL || name == "check_customer_status") { name } else { None }
+            }
+        } catch (e: Exception) {
+            println("[JEV][customer] routing failed: ${e.message}")
+            None
         }
     }
 
@@ -226,6 +295,11 @@ public class Maxibot {
         }
     }
 
+    func chatRowFor(chatId: String): Int64 {
+        Int64.parse(jsonScalar(db.json("insert into chats (source, external_id) values ('website', $1) " +
+            "on conflict (source, external_id) do update set updated_at = now() returning id::text", [chatId])))
+    }
+
     func loadChatMessages(chatId: String): ArrayList<JsonObject> {
         jsonObjects(db.json("select coalesce(jsonb_agg(jsonb_build_object('role', m.role, 'text', m.text) order by m.id), " +
             "'[]')::text from chats c join chat_messages m on m.chat_id = c.id where c.source = 'website' and c.external_id = $1",
@@ -234,11 +308,8 @@ public class Maxibot {
 
     func saveTurn(chatId: String, userText: String, reply: String): Unit {
         db.transaction<Unit> {
-            let chat = db.json("insert into chats (source, external_id) values ('website', $1) " +
-                "on conflict (source, external_id) do update set updated_at = now() returning id::text", [chatId])
-            let id = jsonScalar(chat)
             db.query("insert into chat_messages (chat_id, text, role) values ($1::int, $2, 'user'), ($1::int, $3, 'assistant')",
-                [id, clip(userText, MAX_STORED_TEXT) ?? "", clip(reply, MAX_STORED_TEXT) ?? ""])
+                [chatRowFor(chatId).toString(), clip(userText, MAX_STORED_TEXT) ?? "", clip(reply, MAX_STORED_TEXT) ?? ""])
             ()
         }
     }
