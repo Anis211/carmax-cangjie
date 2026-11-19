@@ -164,11 +164,15 @@ func clientStock(stock: Stock, loyaltyPercent: Float64): Stock {
     priced.deliveryStart = stock.deliveryStart
     priced.deliveryEnd = stock.deliveryEnd
     let cost = numeric(stock.partPrice)
-    priced.partPrice = if (isPriceable(cost)) {
-        JsonFloat(discountedPrice(applyRetailMargin(cost), loyaltyPercent))
-    } else {
-        stock.partPrice
+    if (!isPriceable(cost)) {
+        priced.partPrice = stock.partPrice
+        return priced
     }
+    let retail = applyRetailMargin(cost)
+    let charged = discountedPrice(retail, loyaltyPercent)
+    priced.partPrice = JsonFloat(charged)
+    priced.vendorPartPrice = cost
+    priced.listPartPrice = if (charged == retail) { None } else { retail }
     priced
 }
 
@@ -551,7 +555,7 @@ public func formatOfferNavLevel(page: Int64, group: ?Int64): String {
 
 public class OfferNavView {
     public OfferNavView(public let level: String, public let text: String, public let kind: String, public let groupCount: Int64,
-        public let parent: ?String, public let next: ?String) {}
+        public let parent: ?String, public let next: ?String, public let offerIndexes: Array<Int64>) {}
 
     public func descriptor(id: String): JsonObject {
         let link = { value: ?String => value.map { v: String => (JsonString(v) as JsonValue).getOrThrow() } ?? JsonNull() }
@@ -592,7 +596,7 @@ public func renderOfferNavLevel(snapshot: OfferNavSnapshot, levelText: String, n
     if (group.isNone() && groups.size > 1) {
         let text = formatCountryGroupSummary(offers, snapshot.resolved, snapshot.discountPercent, now: now)
         return OfferNavView(formatOfferNavLevel(page, None), withPageNotes(text, snapshot, page, offers), "groups", groups.size,
-            previous, next)
+            previous, next, [])
     }
     let index = group ?? 0
     if (index >= groups.size) {
@@ -600,8 +604,12 @@ public func renderOfferNavLevel(snapshot: OfferNavSnapshot, levelText: String, n
     }
     let text = formatCountryGroupExpansion(groups[index], snapshot.discountPercent, now: now)
     let inside = group.isSome() && groups.size > 1
+    let indexes = groups[index].offers.toArray() |> map { offer: VendorOffer =>
+        ((0..snapshot.offers.size) |> filter { i: Int64 => refEq(snapshot.offers[i], offer) } |> first) ?? -1
+    } |> collectArray
     OfferNavView(formatOfferNavLevel(page, group), if (inside) { text } else { withPageNotes(text, snapshot, page, offers) },
-        "offers", groups.size, if (inside) { formatOfferNavLevel(page, None) } else { previous }, if (inside) { None } else { next })
+        "offers", groups.size, if (inside) { formatOfferNavLevel(page, None) } else { previous }, if (inside) { None } else { next },
+        indexes)
 }
 
 public class OfferNavTag {
@@ -621,40 +629,45 @@ public func readOfferNavTag(message: String): ?OfferNavTag {
     OfferNavTag(fields[0], fields[1], if (fields[2] == "groups") { "groups" } else { "offers" }, link(fields[3]), link(fields[4]))
 }
 
-public func offerNavOpenLevel(snapshot: OfferNavSnapshot, level: String, entry: ?Int64): ?String {
-    let n = entry ?? return level
+public class NavAction {
+    public NavAction(public let open: ?String, public let pick: ?Int64) {}
+}
+
+public func offerNavEntry(snapshot: OfferNavSnapshot, level: String, entry: ?Int64): ?NavAction {
+    let n = entry ?? return NavAction(level, None)
     let rendered = renderOfferNavLevel(snapshot, level) ?? return None
     let (page, _) = parseOfferNavLevel(rendered.level) ?? return None
-    if (rendered.kind == "groups" && n >= 1 && n <= rendered.groupCount) {
-        formatOfferNavLevel(page, n - 1)
+    if (rendered.kind == "groups") {
+        return if (n >= 1 && n <= rendered.groupCount) { NavAction(formatOfferNavLevel(page, n - 1), None) } else { None }
+    }
+    if (n >= 1 && n <= rendered.offerIndexes.size && rendered.offerIndexes[n - 1] >= 0) {
+        NavAction(None, rendered.offerIndexes[n - 1])
     } else {
         None
     }
 }
 
-public func typedOfferNavLevel(snapshot: OfferNavSnapshot, tag: OfferNavTag, text: String): ?String {
+public func typedOfferNavAction(snapshot: OfferNavSnapshot, tag: OfferNavTag, text: String): ?NavAction {
     let value = lower(text.trimAscii())
     if (value == "") {
         return None
     }
     if (let Some(parent) <- tag.parent) {
         if (BACK_REPLY.find(value).isSome()) {
-            return parent
+            return NavAction(parent, None)
         }
     }
     if (let Some(next) <- tag.next) {
         if (isVendorExpansionIntent(value) || NEXT_REPLY.find(value).isSome()) {
-            return next
+            return NavAction(next, None)
         }
     }
     let rendered = renderOfferNavLevel(snapshot, tag.level) ?? return None
-    if (rendered.kind != "groups") {
-        return None
+    let targets = if (rendered.kind == "groups") { rendered.groupCount } else { rendered.offerIndexes.size }
+    if (let Some(ordinal) <- findOrdinalValue(value, targets)) {
+        return offerNavEntry(snapshot, tag.level, ordinal)
     }
-    if (let Some(ordinal) <- findOrdinalValue(value, rendered.groupCount)) {
-        return offerNavOpenLevel(snapshot, tag.level, ordinal)
-    }
-    if (value.toRuneArray().size > MAX_NAV_LABEL_TEXT) {
+    if (rendered.kind != "groups" || value.toRuneArray().size > MAX_NAV_LABEL_TEXT) {
         return None
     }
     let (page, _) = parseOfferNavLevel(rendered.level) ?? return None
@@ -662,7 +675,7 @@ public func typedOfferNavLevel(snapshot: OfferNavSnapshot, tag: OfferNavTag, tex
     let groups = groupOffersByCountry(snapshot.offers[start..end], snapshot.resolved)
     for (i in 0..groups.size) {
         if (value.contains(lower(groups[i].label))) {
-            return formatOfferNavLevel(page, i)
+            return NavAction(formatOfferNavLevel(page, i), None)
         }
     }
     None

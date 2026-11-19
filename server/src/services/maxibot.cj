@@ -26,6 +26,10 @@ const DEFAULT_HISTORY_MESSAGES = 24
 const DEFAULT_HISTORY_CHARS = 12_000
 const MIN_HISTORY_MESSAGES = 4
 const MAX_NAV_ENTRY = 99
+const PART_REQUEST_LOOKBACK = 8
+let ORDER_INTENT = Regex("беру|возьму|закажу|куплю|order|buy|take|want|confirm|reserve|book|(?:^|[^a-z])(?:ctr|mann|bmw|kayaba|ngk|bosch)(?:$|[^a-z])")
+let PICK_OR_YES_NO_REPLY = Regex("^\\s*(?:(?:вариант|номер|№)\\s*)?\\d{1,2}\\s*(?:\\.|\\))?\\s*$|^\\s*(?:да|нет|ок|ok|давай|перв${LETTER}*|" +
+    "втор${LETTER}*|трет${LETTER}*|четв${LETTER}*|пят${LETTER}*|покажи\\s+ещ(?:е|ё))(?:$|\\s|\\.|,|!)")
 const PHOTO_ONLY_TEXT = "[Фото]"
 let ALLOWED_KEYS = ["userMessages", "userImages", "source", "chatId", "functionArgs", "debugTrace", "debugTerminalTrace",
     "conversationChannel"]
@@ -60,6 +64,7 @@ public class MaxibotReply {
     public var offerNav: ?JsonObject = None
     public var noMoreOffers = false
     public var images: Array<String> = []
+    public var autoContinue: ?JsonObject = None
 
     public MaxibotReply(public var text: String) {}
 }
@@ -120,6 +125,9 @@ public class Maxibot {
         }
         if (reply.noMoreOffers) {
             answered.put("noMoreOffers", JsonBool(true))
+        }
+        if (let Some(next) <- reply.autoContinue) {
+            answered.put("autoContinue", next)
         }
         if (!reply.images.isEmpty()) {
             answered.put("images", JsonArray(reply.images |> map { url: String => (JsonString(url) as JsonValue).getOrThrow() } |>
@@ -220,58 +228,125 @@ public class Maxibot {
         } else {
             ""
         }
+        let lastAssistant = lastAssistantText(stored) ?? ""
         let chatRow = chatRowIdOf(turn.chatId)
-        let resumedQuery = chatRow.flatMap { row: Int64 => settleRepairDiscountReply(db, row, lastText) }
-            .flatMap { settled: (String, ?String) => settled[1] }
+        let settled = chatRow.flatMap { row: Int64 => settleRepairDiscountReply(db, row, lastText) }
+        let resumedQuery = settled.flatMap { answer: (String, ?String) => answer[1] }
+        let statusIntent = detectCustomerStatusIntent(lastText)
         let carried = if (wantsDifferentCar(lastText)) { "" } else { readActiveCarVin(stored) ?? "" }
-        if (resumedQuery.isNone() && turn.imageCount == 0) {
-            if (let Some((view, navId)) <- navigateOffers(turn, stored, lastText)) {
-                let reply = MaxibotReply(sanitizeClientText(view.text.trimAscii()))
-                reply.offerNav = view.descriptor(navId)
-                saveTurn(turn.chatId, userText, withTags(reply.text, [view.tag(navId), activeCarTag(carried)]))
-                return reply
+        let loyalty = loyaltyPercentOf(db, turn.userId)
+        var plan = CartPlan()
+        plan.chatRowId = chatRow
+        if (settled.isNone() && statusIntent.isNone()) {
+            plan = CartPlanner(db, TaskModel(db, client), { id: String => chatRowFor(id) }).plan(CartTurn(chatRow, turn.chatId,
+                lastText, turn.imageCount > 0, lastAssistant, loyalty, lastPartRequest(stored),
+                turn.args.get("offerNav").flatMap { value: JsonValue => value as JsonObject }, carried))
+        }
+        if (let Some(query) <- resumedQuery) {
+            if (let Some(row) <- chatRow) {
+                resumeQueueHead(plan, row, query)
             }
         }
+        let notices = ArrayList<String>(plan.notices)
+        let tags = ArrayList<String>()
+        if (plan.answered) {
+            let reply = MaxibotReply(sanitizeClientText(String.join(notices.toArray(), delimiter: "\n\n").trimAscii()))
+            if (let Some(view) <- plan.navView) {
+                reply.offerNav = view.descriptor(plan.navId)
+                tags.add(view.tag(plan.navId))
+            }
+            addPlanTags(tags, plan, carried)
+            tags.add(activeCarTag(carried))
+            saveTurn(turn.chatId, userText, withTags(reply.text, tags.toArray()))
+            return reply
+        }
         let saved = chatRow.flatMap { row: Int64 => latestSearch(db, row) }
+        let substituteTarget = plan.activeQueueItem.map { item: QueueItem => item.query } ??
+            (if (jsonText(turn.args, "partName1") != "") { jsonText(turn.args, "partName1") } else { lastText })
+        let substitutionResume = readSubstitutionTag(lastAssistant).flatMap { pending: PartSubstitute =>
+            if (sameSubstituteName(pending.to, substituteTarget)) { pending } else { None }
+        }
+        if (let Some(resumed) <- substitutionResume) {
+            notices.add("🔁 ${resumed.note}")
+        }
         let expansionAsked = saved.isSome() && isVendorExpansionIntent(lastText)
         let showMore = jsonTruthy(turn.args.get("showMore"))
         let freshLookup = requiresFreshCatalogLookup(lastText, turn.imageCount) || expansionAsked || showMore
-        let bareName = if (resumedQuery.isNone() && !expansionAsked && !showMore && freshLookup && turn.imageCount == 0 &&
-            turn.texts.size == 1 && extractVin(lastText).isNone() && HashSet<String>(collectHistoryVins(stored)).size <= 1) {
+        let pickTool = if (plan.inFlight && saved.isSome() && isBareOrdinalReply(lastText) &&
+            findOrdinalValue(lastText, saved.getOrThrow().analogs.size).isSome()) {
+            Some("add_to_cart")
+        } else {
+            None<String>
+        }
+        let forced: ?String = if (statusIntent.isSome()) {
+            "check_customer_status"
+        } else if (resumedQuery.isSome()) {
+            SCRAPE_TOOL
+        } else if (plan.forcedTool.isSome()) {
+            plan.forcedTool
+        } else if (substitutionResume.isSome() || freshLookup) {
+            SCRAPE_TOOL
+        } else {
+            pickTool
+        }
+        let bareName = if (forced == Some(SCRAPE_TOOL) && freshLookup && !expansionAsked && !showMore && plan.forcedTool.isNone() &&
+            !plan.inFlight && substitutionResume.isNone() && resumedQuery.isNone() && turn.imageCount == 0 && turn.texts.size == 1 &&
+            extractVin(lastText).isNone() && HashSet<String>(collectHistoryVins(stored)).size <= 1) {
             bareSearchName(lastText)
         } else {
             None<String>
         }
         let suppliedExpansion = showMore && looksLikeArticle(jsonText(turn.args, "partNumber")) &&
             jsonText(turn.args, "partName1").trimAscii() != ""
-        let routed = match ((detectCustomerStatusIntent(lastText), bareName)) {
-            case (Some(categories), _) => preResolvedStatusCall(categories)
-            case (None, _) where suppliedExpansion => preResolvedSearchCall(jsonText(turn.args, "partName1").trimAscii())
-            case (None, Some(name)) => preResolvedSearchCall(name)
-            case (None, None) => routeWithModel(client, messages, if (resumedQuery.isSome() || freshLookup) {
-                SCRAPE_TOOL
-            } else {
-                jevCustomerTool(lastText, turn.imageCount > 0)
-            })
+        let backendTool = plan.forcedTool.flatMap { name: String =>
+            if (name == "checkout_cart" || name == "review_cart" || name == ASK_MORE_PARTS_TOOL) { name } else { None }
+        }
+        var routed = match (statusIntent) {
+            case Some(categories) => preResolvedStatusCall(categories)
+            case None where backendTool.isSome() => preResolvedCall(backendTool.getOrThrow(), plan.forcedArgs)
+            case None where suppliedExpansion => preResolvedSearchCall(jsonText(turn.args, "partName1").trimAscii())
+            case None where bareName.isSome() => preResolvedSearchCall(bareName.getOrThrow())
+            case None => routeWithModel(client, messages, forced ?? jevCustomerTool(lastText, turn.imageCount > 0))
+        }
+        if (jsonObjects(routed.get("tool_calls")).isEmpty() && plan.inFlight && ORDER_INTENT.find(lower(lastText)).isSome()) {
+            messages.add(jsonOf([("role", JsonString("user")), ("content", JsonString("USER INTENT: pick a part from the list " +
+                "just shown. Use add_to_cart with the chosen analog (include its article). Do not order yet."))]))
+            routed = routeWithModel(client, messages, Some("add_to_cart"))
         }
         var reply = MaxibotReply(stripSystemMetaTags(jsonText(routed, "content")))
         var carVin = carried
-        let tags = ArrayList<String>()
+        var autoContinue: ?(String, String) = None
+        var morePartsPending = plan.morePartsPending
         if (let Some(call) <- (jsonObjects(routed.get("tool_calls")) |> first)) {
             let function = (call.get("function") ?? JsonObject()) as JsonObject ?? JsonObject()
             let arguments = try { JsonValue.fromStr(jsonText(function, "arguments")).asObject() } catch (_: Exception) {
                 JsonObject()
             }
-            reply = match (jsonText(function, "name")) {
+            let name = jsonText(function, "name")
+            reply = match (name) {
                 case "check_customer_status" => MaxibotReply(customerStatus(normalizeStatusCategories(arguments.get("categories")),
                     turn))
                 case "scrape_website" =>
-                    let searched = PartSearch(db, client, offers: partOffers).run(turn,
-                        chatRowFor(turn.chatId), arguments, resumedQuery, stored, messages,
-                        inferred: if (expansionAsked) { saved } else { None })
+                    let forcedQuery = if (resumedQuery.isSome()) { resumedQuery } else {
+                        plan.activeQueueItem.map { item: QueueItem => item.query }
+                    }
+                    let searched = PartSearch(db, client, offers: partOffers).run(turn, chatRowFor(turn.chatId), arguments,
+                        forcedQuery, stored, messages, inferred: if (expansionAsked) { saved } else { None },
+                        substituteAllowed: substitutionResume.isNone())
                     carVin = searched.activeVin ?? carried
                     tags.add(searched.navTag)
                     tags.add(vendorTierTag(searched.vendorTierArticle))
+                    if (let Some(found) <- searched.substitution) {
+                        tags.add(substitutionTag(found))
+                        if (plan.activeQueueItem.isNone()) {
+                            autoContinue = ("part_substitution", found.to)
+                        }
+                    }
+                    if (searched.searchAttempted) {
+                        if (let Some(item) <- plan.activeQueueItem) {
+                            autoContinue = advanceQueue(plan, item, searched, notices) ?? autoContinue
+                        }
+                    }
                     let searchedReply = MaxibotReply(match (searched.toolResult) {
                         case Some(result) => phraseToolResult(client, messages, routed, call, result)
                         case None => searched.text
@@ -286,46 +361,194 @@ public class Maxibot {
                         case None => OfferPhotos(db, turn.baseUrl)
                     }
                     let (result, urls) = pictureToolResult(db, chatRow, lastText,
-                        arguments.get("partData").flatMap { data: JsonValue => data as JsonObject } ?? JsonObject(),
-                        loyaltyPercentOf(db, turn.userId), photos)
+                        arguments.get("partData").flatMap { data: JsonValue => data as JsonObject } ?? JsonObject(), loyalty, photos)
                     let shown = MaxibotReply(phraseToolResult(client, messages, routed, call, result))
                     shown.images = urls
                     shown
+                case _ where CART_TOOLS.contains(name) =>
+                    let outcome = cartTool(name, arguments, chatRowFor(turn.chatId), loyalty, notices)
+                    autoContinue = outcome.autoContinue ?? autoContinue
+                    morePartsPending = morePartsPending || outcome.morePartsPending
+                    MaxibotReply(match (outcome.result) {
+                        case Some(result) => phraseToolResult(client, messages, routed, call, result)
+                        case None => ""
+                    })
                 case _ => MaxibotReply("")
             }
         }
-        reply.text = sanitizeClientText(reply.text.trimAscii())
+        notices.add(reply.text)
+        reply.text = sanitizeClientText(String.join(notices.toArray() |> map { part: String => part.trimAscii() } |>
+            filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"))
+        plan.morePartsPending = morePartsPending
+        addPlanTags(tags, plan, carVin)
         tags.add(activeCarTag(carVin))
         saveTurn(turn.chatId, userText, withTags(reply.text, tags.toArray()))
+        if (let Some((reason, query)) <- autoContinue) {
+            reply.autoContinue = jsonOf([("reason", JsonString(reason)), ("query", JsonString(query))])
+        }
         reply
     }
 
-    func navigateOffers(turn: MaxibotTurn, stored: ArrayList<JsonObject>, lastText: String): ?(OfferNavView, String) {
-        let request = turn.args.get("offerNav").flatMap { value: JsonValue => value as JsonObject }
-        let tag = lastAssistantText(stored).flatMap { text: String => readOfferNavTag(text) }
-        let navId = request.map { r: JsonObject => jsonText(r, "id") } ?? tag.map { t: OfferNavTag => t.id } ?? return None
-        let snapshot = loadOfferNav(db, navId) ?? return None
-        let level = match ((request, tag)) {
-            case (Some(r), _) =>
-                let entry = match (r.get("n")) {
-                    case Some(n: JsonInt) where n.getValue() >= 1 && n.getValue() <= MAX_NAV_ENTRY => Some(n.getValue())
-                    case Some(_: JsonNull) => None<Int64>
-                    case None => None<Int64>
-                    case _ => return None
-                }
-                if (parseOfferNavLevel(jsonText(r, "level")).isNone()) {
-                    return None
-                }
-                offerNavOpenLevel(snapshot, jsonText(r, "level"), entry)
-            case (None, Some(t)) => typedOfferNavLevel(snapshot, t, lastText)
-            case _ => None<String>
+    func resumeQueueHead(plan: CartPlan, chatRow: Int64, query: String): Unit {
+        let found = getPartQueue(db, chatRow)
+        if (found.isNone()) {
+            return
         }
-        let view = level.flatMap { opened: String => renderOfferNavLevel(snapshot, opened) } ?? return None
-        (view, snapshot.id)
+        let queue = found.getOrThrow()
+        if (let Some(head) <- queue.current()) {
+            if (head.status == "pending" && lower(head.query.trimAscii()) == lower(query.trimAscii())) {
+                plan.queue = queue
+                plan.cart = getCart(db, chatRow)
+                plan.activeQueueItem = head
+                plan.notices.add("🔎 Позиция ${head.position + 1} из ${queue.total}: ${head.query}")
+            }
+        }
+    }
+
+    func advanceQueue(plan: CartPlan, item: QueueItem, searched: PartSearchReply, notices: ArrayList<String>): ?(String, String) {
+        if (let Some(article) <- searched.searchedArticle) {
+            setQueueItemStatus(db, item.id, "searched", searchedArticle: article)
+            return None
+        }
+        if (searched.outage) {
+            return None
+        }
+        if (let Some(found) <- searched.substitution) {
+            renameQueueItem(db, item.id, found.to)
+            return ("part_substitution", found.to)
+        }
+        setQueueItemStatus(db, item.id, "skipped")
+        let next = plan.chatRowId.flatMap { row: Int64 => getPartQueue(db, row) }.flatMap { queue: PartQueue =>
+            queue.items |> filter { candidate: QueueItem => candidate.status == "pending" } |> first
+        }
+        match (next) {
+            case Some(pending) =>
+                notices.add("⚠️ Не нашёл: ${item.query}. Перехожу к следующей позиции.")
+                ("queue_advance_after_miss", pending.query)
+            case None =>
+                notices.add("⚠️ Не нашёл: ${item.query}.")
+                None
+        }
+    }
+
+    func addPlanTags(tags: ArrayList<String>, plan: CartPlan, vin: String): Unit {
+        if (let Some(pending) <- plan.setQuantity) {
+            tags.add(pending.tag())
+        }
+        if (let Some(names) <- plan.companionsPending) {
+            tags.add(companionsTag(names))
+        }
+        if (plan.kitAckPending) {
+            tags.add(kitAckTag())
+        }
+        if (let Some((partName, items)) <- plan.shopParts) {
+            tags.add(shopPartsTag(partName, items, vin))
+        }
+        if (plan.morePartsPending) {
+            tags.add(MORE_PARTS_TAG)
+        }
+    }
+
+    func cartTool(name: String, arguments: JsonObject, chatRow: Int64, loyalty: Float64, notices: ArrayList<String>): CartToolOutcome {
+        let outcome = CartToolOutcome()
+        let discount = readChatRepairDiscount(db, chatRow)
+        try {
+            match (name) {
+                case "add_to_cart" =>
+                    let searches = jsonObjects(db.json("select coalesce(jsonb_agg(to_jsonb(r) order by r.id), '[]')::text from " +
+                        "chat_search_results r where r.chat_id = $1::int", [chatRow.toString()])).toArray() |>
+                        filterMap { row: JsonObject => savedSearchOf(row) } |> collectArray
+                    let incoming = jsonObjects(arguments.get("items")).toArray() |> map { entry: JsonObject =>
+                        let (price, listed, vendor) = resolveQuotedPrice(searches, jsonText(entry, "article"), jsonText(entry, "brand"),
+                            jsonText(entry, "partName"), optionalNumber(entry.get("partPrice")) ?? 0.0, loyalty)
+                        let item = CartItem()
+                        item.partName = jsonText(entry, "partName")
+                        item.brand = jsonText(entry, "brand")
+                        item.article = jsonText(entry, "article")
+                        item.orderQuantity = Int64.tryParse(jsonScalar(entry.get("orderQuantity"))) ??
+                            Int64(optionalNumber(entry.get("orderQuantity")) ?? 1.0)
+                        item.partPrice = price
+                        item.listPartPrice = listed
+                        item.vendorPartPrice = vendor
+                        item
+                    } |> collectArray
+                    if (incoming.isEmpty()) {
+                        outcome.result = cartResult("error", "No parts were given. Ask the customer which option they want.")
+                        return outcome
+                    }
+                    let cart = addCartItems(db, chatRow, incoming)
+                    let queued = getPartQueue(db, chatRow).map { queue: PartQueue => queue.items } ?? []
+                    let answeredItem = queued |> filter { item: QueueItem => item.status == "searched" } |> first
+                    if (let Some(answered) <- answeredItem) {
+                        setQueueItemStatus(db, answered.id, "selected")
+                    }
+                    let remaining = getPartQueue(db, chatRow).map { queue: PartQueue => queue.open() } ?? []
+                    let next = remaining |> filter { item: QueueItem => item.status == "pending" } |> first
+                    if (let Some(pending) <- next) {
+                        outcome.autoContinue = ("queue_advance", pending.query)
+                    }
+                    let left = String.join(remaining |> map { item: QueueItem => item.query } |> collectArray, delimiter: ", ")
+                    outcome.result = cartResult("saved", match (next) {
+                        case Some(pending) => "Saved. The backend is ALREADY searching the next part (\"${pending.query}\") right now. " +
+                            "Confirm the save in one short sentence. Do NOT claim to be searching, do not announce the next position, " +
+                            "and do not ask the customer to continue."
+                        case None where !remaining.isEmpty() => "Saved. ${remaining.size} part(s) still to search: ${left}. Tell the " +
+                            "customer what is next."
+                        case None => "Saved. The backend has already asked the customer whether they need more parts (printed " +
+                            "above your reply). Do NOT repeat that question, do not ask anything else, and do not call checkout_cart."
+                    })
+                    notices.add("✅ Добавлено в заказ (${cart.map { c: Cart => c.itemCount } ?? 0} поз.)")
+                    if (remaining.isEmpty()) {
+                        notices.add(MORE_PARTS_QUESTION)
+                        outcome.morePartsPending = true
+                    }
+                case "remove_from_cart" =>
+                    let position = Int64(optionalNumber(arguments.get("position")) ?? 0.0)
+                    let cart = getCart(db, chatRow)
+                    let items = cart.map { c: Cart => c.items } ?? []
+                    if (position < 1 || position > items.size) {
+                        outcome.result = cartResult("not_found", "There is no line at that position. Show the list again with " +
+                            "review_cart.")
+                        return outcome
+                    }
+                    let updated = removeCartItem(db, chatRow, items[position - 1].id)
+                    let summary = updated.map { c: Cart => formatCartSummary(c, discount) } ?? ""
+                    let removed = cartResult("removed", "Line removed. Relay the updated list summary exactly as given.")
+                    removed.put("summary", JsonString(summary))
+                    outcome.result = removed
+                    if (summary != "") {
+                        notices.add(summary)
+                    }
+                case "review_cart" =>
+                    match (getCart(db, chatRow)) {
+                        case Some(cart) where cart.itemCount > 0 =>
+                            outcome.result = cartResult("ok", "Relay the summary below exactly as written. Do not retype prices " +
+                                "or recompute the total.")
+                            notices.add(formatCartSummary(cart, discount))
+                        case _ => outcome.result = cartResult("empty", "Nothing has been picked yet. Ask what part the customer needs.")
+                    }
+                case _ =>
+                    let cart = getCart(db, chatRow)
+                    if ((cart.map { c: Cart => c.itemCount } ?? 0) == 0) {
+                        outcome.result = cartResult("empty", "There is nothing saved to order. Ask which parts the customer wants.")
+                    } else if (jsonTruthy(arguments.get("confirmed")) && cart.getOrThrow().confirmable()) {
+                        outcome.result = cartResult("order_unavailable", "The customer approved the list, but placing the order is " +
+                            "not available yet. Say in one short line (in Russian) that the order is saved and a manager will " +
+                            "confirm it.")
+                    } else if (let Some(pending) <- requestCartConfirmation(db, chatRow)) {
+                        notices.add("🧾 Ваш заказ:\n\n${formatCartSummary(pending, discount)}")
+                        notices.add(CART_CONFIRM_QUESTION)
+                    }
+            }
+        } catch (e: PgError) {
+            println("[Cart] operation failed (${name}): ${e.message}")
+            outcome.result = cartResult("error", "The saved list is temporarily unavailable. Ask the customer to try again in a moment.")
+        }
+        outcome
     }
 
     func routeWithModel(client: ChatAgent, messages: ArrayList<JsonObject>, named: ?String): JsonObject {
-        let tools = [customerStatusTool(), scrapeTool(), picturesTool()] |> filter { tool: JsonObject =>
+        let tools = [customerStatusTool(), scrapeTool(), picturesTool()].concat(cartTools()) |> filter { tool: JsonObject =>
             named.isNone() || jsonText((tool.get("function") ?? JsonObject()) as JsonObject ?? JsonObject(), "name") == (named ?? "")
         } |> map { tool: JsonObject => (tool as JsonValue).getOrThrow() } |> collectArrayList
         let choice: JsonValue = match (named) {
@@ -395,6 +618,36 @@ public class Maxibot {
             ()
         }
     }
+}
+
+class CartToolOutcome {
+    var result: ?JsonObject = None
+    var autoContinue: ?(String, String) = None
+    var morePartsPending = false
+}
+
+func cartResult(status: String, message: String): JsonObject {
+    jsonOf([("status", JsonString(status)), ("message", JsonString(message))])
+}
+
+func preResolvedCall(name: String, arguments: JsonObject): JsonObject {
+    let call = jsonOf([("id", JsonString("call_preresolved_${name}")), ("type", JsonString("function")),
+        ("function", jsonOf([("name", JsonString(name)), ("arguments", JsonString(arguments.toString()))]))])
+    jsonOf([("role", JsonString("assistant")), ("content", JsonString("")), ("tool_calls", JsonArray([call]))])
+}
+
+func lastPartRequest(stored: ArrayList<JsonObject>): String {
+    let users = stored.toArray() |> filter { message: JsonObject => jsonText(message, "role") == "user" } |> collectArray
+    for (i in users.size - 1..=max(0, users.size - PART_REQUEST_LOOKBACK) : -1) {
+        if (users.isEmpty()) {
+            break
+        }
+        let text = stripVinTokens(jsonText(users[i], "text")).trimAscii()
+        if (text != "" && PICK_OR_YES_NO_REPLY.find(lower(text)).isNone()) {
+            return text
+        }
+    }
+    ""
 }
 
 func withTags(text: String, tags: Array<String>): String {

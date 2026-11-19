@@ -240,6 +240,8 @@ public func vendorOfferJson(offer: VendorOffer): JsonObject {
         row.put("partPrice", stock.partPrice)
         row.put("availability", stock.availability)
         row.put("inventory", stock.inventory)
+        row.put("vendorPartPrice", stock.vendorPartPrice.map { p: Float64 => (JsonFloat(p) as JsonValue).getOrThrow() } ?? JsonNull())
+        row.put("listPartPrice", stock.listPartPrice.map { p: Float64 => (JsonFloat(p) as JsonValue).getOrThrow() } ?? JsonNull())
         (row as JsonValue).getOrThrow()
     } |> collectArrayList))
     json
@@ -286,7 +288,14 @@ public func vendorOfferFromJson(item: JsonObject): VendorOffer {
         stock.partPrice = row.get("partPrice") ?? JsonNull()
         stock.availability = row.get("availability") ?? JsonNull()
         stock.inventory = row.get("inventory") ?? JsonNull()
+        stock.vendorPartPrice = priceOrNone(row.get("vendorPartPrice"))
+        stock.listPartPrice = priceOrNone(row.get("listPartPrice"))
         offer.stocks.add(stock)
     }
     offer
+}
+
+func priceOrNone(value: ?JsonValue): ?Float64 {
+    let price = numeric(value ?? JsonNull())
+    if (price.isNaN()) { None } else { price }
 }

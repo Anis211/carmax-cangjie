@@ -19,6 +19,8 @@ const MIN_CATALOG_BUDGET_MILLIS = 1_000
 let COMPAT_SCORE_BUDGET = Duration.second * 30
 
 public class PartSearchError <: Exception {
+    public var context: ?CarContext = None
+
     public PartSearchError(public let code: String, public let explanation!: String = "") {
         super(code)
     }
@@ -120,10 +122,17 @@ public func resolveOemNumber(sources: OemSources, vin: String, persistableVin: S
     resolution.selected = (resolution.candidates |> first) ?? (if (outcome.stoppedAt == "") { outcome.units.parsed } else { None })
     resolution.partNumber = resolution.selected.map { row: JsonObject => jsonScalar(row.get("partNumber")).trimAscii() } ?? ""
     let miss = catalogMissReason(outcome, resolution.selected, resolution.partNumber)
-    if (miss != "") {
-        recoverMissingOem(sources, resolution, persistableVin, partName, rawSearchQuery, miss)
-    } else {
-        checkCatalogOem(sources, resolution, persistableVin, partName, rawSearchQuery)
+    try {
+        if (miss != "") {
+            recoverMissingOem(sources, resolution, persistableVin, partName, rawSearchQuery, miss)
+        } else {
+            checkCatalogOem(sources, resolution, persistableVin, partName, rawSearchQuery)
+        }
+    } catch (e: PartSearchError) {
+        if (e.context.isNone()) {
+            e.context = resolution.carContext
+        }
+        throw e
     }
     resolution
 }

@@ -73,21 +73,34 @@ func offersByBrand(text: String, offers: Array<VendorOffer>): Array<VendorOffer>
     } |> collectArray
 }
 
+public class OfferSelection {
+    public OfferSelection(public let offer: ?VendorOffer, public let matchedBy: String, public let ambiguous: Bool) {}
+}
+
+public func matchOfferSelection(text: String, offers: Array<VendorOffer>, displayedCount: Int64): OfferSelection {
+    if (offers.isEmpty() || text.trimAscii() == "") {
+        return OfferSelection(None, "", false)
+    }
+    if (let Some(offer) <- offerByArticle(text, offers)) {
+        return OfferSelection(offer, "article", false)
+    }
+    let brandHits = offersByBrand(text, offers)
+    if (brandHits.size == 1) {
+        return OfferSelection(brandHits[0], "brand", false)
+    }
+    if (let Some(ordinal) <- findOrdinalValue(text, min(offers.size, max(1, displayedCount)))) {
+        return OfferSelection(offers[ordinal - 1], "ordinal", false)
+    }
+    OfferSelection(None, "", !brandHits.isEmpty())
+}
+
 public func resolvePhotoOffer(text: String, partData: JsonObject, offers: Array<VendorOffer>): ?(VendorOffer, String) {
     if (offers.isEmpty()) {
         return None
     }
-    if (text.trimAscii() != "") {
-        if (let Some(offer) <- offerByArticle(text, offers)) {
-            return (offer, "customer_article")
-        }
-        let brandHits = offersByBrand(text, offers)
-        if (brandHits.size == 1) {
-            return (brandHits[0], "customer_brand")
-        }
-        if (let Some(ordinal) <- findOrdinalValue(text, offers.size)) {
-            return (offers[ordinal - 1], "customer_ordinal")
-        }
+    let spoken = matchOfferSelection(text, offers, offers.size)
+    if (let Some(offer) <- spoken.offer) {
+        return (offer, "customer_${spoken.matchedBy}")
     }
     let wantedBrand = selectionText(jsonText(partData, "brand"))
     let wantedName = selectionText(jsonText(partData, "partName"))

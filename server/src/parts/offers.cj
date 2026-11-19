@@ -24,6 +24,8 @@ public class Stock {
     public var inventory: JsonValue = JsonNull()
     public var deliveryStart = ""
     public var deliveryEnd = ""
+    public var vendorPartPrice: ?Float64 = None
+    public var listPartPrice: ?Float64 = None
 
     public func key(): String {
         "${place.trimAscii().toLower()}|${city.trimAscii().toLower()}|${location.trimAscii().toLower()}|${partPrice.toString()}|${deliveryStart}|${deliveryEnd}"

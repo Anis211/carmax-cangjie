@@ -112,6 +112,10 @@ public class PartSearchReply {
     public var offerNav: ?JsonObject = None
     public var vendorTierArticle = ""
     public var noMoreOffers = false
+    public var searchedArticle: ?String = None
+    public var outage = false
+    public var substitution: ?PartSubstitute = None
+    public var searchAttempted = false
 }
 
 public class ExpansionTarget {
@@ -136,7 +140,8 @@ public class PartSearch {
     }
 
     public func run(turn: MaxibotTurn, chatRowId: Int64, modelArgs: JsonObject, resumedQuery: ?String,
-        stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>, inferred!: ?SavedSearch = None): PartSearchReply {
+        stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>, inferred!: ?SavedSearch = None,
+        substituteAllowed!: Bool = true): PartSearchReply {
         let supplied = turn.args
         let userText = if (turn.texts.isEmpty()) { "" } else { turn.texts[turn.texts.size - 1] }
         let modelName = jsonText(modelArgs, "partName1")
@@ -162,8 +167,8 @@ public class PartSearch {
         if (discount.status == "asked") {
             answerRepairDiscountPrompt(db, chatRowId, "declined", nonce: discount.nonce)
         } else if (discount.status == "unasked") {
-            if (let Some(nonce) <- openRepairDiscountPrompt(db, chatRowId, partName)) {
-                reply.text = repairDiscountQuestion(partName)
+            if (let Some(nonce) <- openRepairDiscountPrompt(db, chatRowId, resolved.gatedName)) {
+                reply.text = repairDiscountQuestion(resolved.gatedName)
                 reply.prompt = repairDiscountPromptPayload(reply.text, nonce)
                 reply.activeVin = ""
                 return reply
@@ -195,12 +200,17 @@ public class PartSearch {
             }
         }
         let persistable = if (car.kind == "reference") { "" } else { car.vin }
+        reply.searchAttempted = true
         try {
             let result = search(PartSearchJob(partName, jsonText(supplied, "rawSearchQuery"), car, persistable, direct, turn.userId,
                 messages))
             present(reply, turn, chatRowId, result, partName, None)
+            prefetchPerCar(reply.activeVin ?? persistable, result, partName)
         } catch (e: PartSearchError) {
             failSearch(reply, e.code, e.explanation)
+            if (substituteAllowed && (e.code == "part_not_applicable" || e.code == "oem_fitment_unverified")) {
+                substitute(reply, if (partName1 != "") { partName1 } else { userText }, e)
+            }
         } catch (e: VendorError) {
             failSearch(reply, e.code, "")
         } catch (e: Exception) {
@@ -271,6 +281,7 @@ public class PartSearch {
         }
         let original = result.original
         reply.vendorTierArticle = original.article
+        reply.searchedArticle = original.article
         let percent = readChatRepairDiscount(db, chatRowId)
         let view = buildClientOfferView(analogs, loyaltyPercentOf(db, turn.userId))
         let firstEnd = clientPageEnd(0, OFFER_PAGE_SIZE, view.offers.size, view.preferredCount)
@@ -362,6 +373,32 @@ public class PartSearch {
         reply
     }
 
+    func substitute(reply: PartSearchReply, partName: String, error: PartSearchError): Unit {
+        if (error.context.isNone() || !geminiConfigured()) {
+            return
+        }
+        let context = error.context.getOrThrow()
+        let reason = if (error.code == "part_not_applicable") { error.explanation } else {
+            "найденные номера по проверке относятся к другой модели или модификации"
+        }
+        if (let Some(found) <- resolvePartSubstitute(db, partName, context, genaiClient(), reason: reason)) {
+            reply.substitution = found
+            reply.toolResult = None
+            reply.text = "${found.note}\n\nИщу «${found.to}»…"
+        }
+    }
+
+    func prefetchPerCar(vin: String, result: OfferCheckResult, partName: String): Unit {
+        if (vin == "" || result.original.article == "" || !geminiConfigured()) {
+            return
+        }
+        let name = if (result.original.name != "") { result.original.name } else { partName }
+        let client = genaiClient()
+        prefetchPartSet(db, vin, result.original.article, name, result.carContext, client)
+        prefetchPartCompanions(db, vin, result.original.article, name, result.carContext, client)
+        ()
+    }
+
     func brandCountries(offers: Array<VendorOffer>): HashMap<String, BrandCountry> {
         resolveBrandCountries(db, offers, if (geminiConfigured()) { genaiClient() } else { None })
     }
@@ -397,8 +434,17 @@ public class PartSearch {
         let merged = fetchVendorOffers(db, resolution.partNumber, job.partName, offerCache: true, rosskoPayload: rossko)
         let checks = OfferChecks.live(db, task, client, resolution.carContext, job.persistableVin, job.partName, resolution.partNumber,
             oemListedInVinCatalog(resolution.catalog, resolution.partNumber))
-        checkVendorOffers(checks, merged, resolution, job.partName, job.persistableVin,
-            resolution.catalog.flatMap { outcome: CatalogSearchOutcome => outcome.intent })
+        let result = try {
+            checkVendorOffers(checks, merged, resolution, job.partName, job.persistableVin,
+                resolution.catalog.flatMap { outcome: CatalogSearchOutcome => outcome.intent })
+        } catch (e: PartSearchError) {
+            if (e.context.isNone()) {
+                e.context = resolution.carContext
+            }
+            throw e
+        }
+        result.carContext = resolution.carContext ?? resolution.vinCar.flatMap { car: JsonObject => contextFromVinCar(car) }
+        result
     }
 
     func rememberCatalogCar(job: PartSearchJob, vinCar: ?JsonObject): Unit {
@@ -441,6 +487,7 @@ public func searchFailureText(code: String, explanation: String): String {
 
 func failSearch(reply: PartSearchReply, code: String, explanation: String): Unit {
     println("[Catalog] scrape pipeline failed (code=${if (code == "") { "scrape_failed" } else { code }})")
+    reply.outage = code == "catalog_unavailable"
     reply.text = searchFailureText(code, explanation)
     if (reply.text == "") {
         reply.toolResult = jsonOf([("status", JsonString("error")), ("message", JsonString("Part search temporarily unavailable")),

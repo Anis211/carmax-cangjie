@@ -26,6 +26,7 @@ public class OfferCheckResult {
     public var compatibility = Compatibility()
     public var droppedForCompatibility = 0
     public var verifiedAnalogs = 0
+    public var carContext: ?CarContext = None
 }
 
 public class IdentityOutcome {

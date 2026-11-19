@@ -566,6 +566,7 @@ public class SearchPartName {
     public var source = ""
     public var rejected = false
     public var vin = ""
+    public var gatedName = ""
 }
 
 public func resolveSearchPartName(db: Db, modelPartName: String, imagePartName: String, suppliedPartName: String,
@@ -594,6 +595,7 @@ public func resolveSearchPartName(db: Db, modelPartName: String, imagePartName: 
             result.partName = ""
         }
     }
+    result.gatedName = result.partName
     result.vin = if (isPlaceholderPartName(modelVin)) { "" } else { modelVin.trimAscii() }
     if (result.vin == "") {
         result.vin = extractVin(userText) ?? ""
