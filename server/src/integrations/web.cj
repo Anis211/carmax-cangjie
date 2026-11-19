@@ -1,11 +1,13 @@
 package carmax_server.integrations
 
+import std.collection.*
 import std.io.*
 import stdx.encoding.base64.*
 import stdx.net.http.*
 import stdx.net.tls.*
 
 let HTTP_TIMEOUT = Duration.second * 40
+const READ_CHUNK_BYTES = 8192
 
 public struct WebReply {
     public WebReply(public let status: UInt16, public let body: String) {}
@@ -32,6 +34,33 @@ public func post(url: String, contentType: String, body: String, authorization!:
         }
         let response = client.send(builder.build())
         WebReply(response.status, StringReader(response.body).readToEnd())
+    } finally {
+        client.close()
+    }
+}
+
+public class WebBytes {
+    public WebBytes(public let status: UInt16, public let contentType: String, public let bytes: Array<Byte>) {}
+}
+
+public func getBytes(url: String, headers: Array<(String, String)>, maxBytes: Int64, timeout: Duration): WebBytes {
+    let client = ClientBuilder().tlsConfig(TlsClientConfig()).readTimeout(timeout).writeTimeout(timeout).build()
+    try {
+        let builder = HttpRequestBuilder().url(url).method("GET")
+        for ((name, value) in headers) {
+            builder.header(name, value)
+        }
+        let response = client.send(builder.build())
+        let received = ArrayList<Byte>()
+        let chunk = Array<Byte>(READ_CHUNK_BYTES, repeat: 0)
+        while (received.size <= maxBytes) {
+            let count = response.body.read(chunk)
+            if (count <= 0) {
+                break
+            }
+            received.add(all: chunk[..count])
+        }
+        WebBytes(response.status, response.headers.getFirst("content-type") ?? "", received.toArray())
     } finally {
         client.close()
     }

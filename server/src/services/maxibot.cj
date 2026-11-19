@@ -8,6 +8,7 @@ import std.time.*
 import stdx.encoding.json.*
 import carmax_server.ai.*
 import carmax_server.http.*
+import carmax_server.integrations.*
 import carmax_server.parts.*
 import carmax_server.storage.*
 import carmax_server.util.*
@@ -41,14 +42,16 @@ public class MaxibotTurn {
     public let imageCount: Int64
     public let userId: ?Int64
     public let args: JsonObject
+    public let baseUrl: String
 
     public MaxibotTurn(chatId: String, texts: Array<String>, imageCount: Int64, userId!: ?Int64 = None,
-        args!: JsonObject = JsonObject()) {
+        args!: JsonObject = JsonObject(), baseUrl!: String = "") {
         this.chatId = chatId
         this.texts = texts
         this.imageCount = imageCount
         this.userId = userId
         this.args = args
+        this.baseUrl = baseUrl
     }
 }
 
@@ -56,6 +59,7 @@ public class MaxibotReply {
     public var prompt: ?JsonObject = None
     public var offerNav: ?JsonObject = None
     public var noMoreOffers = false
+    public var images: Array<String> = []
 
     public MaxibotReply(public var text: String) {}
 }
@@ -65,13 +69,16 @@ public class Maxibot {
     let auth: Auth
     let agent: () -> ?ChatAgent
     let partOffers: ?(PartSearchJob) -> OfferCheckResult
+    let photoFetch: ?(String, Array<(String, String)>) -> WebBytes
 
     public init(db: Db, auth: Auth, agent!: () -> ?ChatAgent = { => chatAgent() },
-        partOffers!: ?(PartSearchJob) -> OfferCheckResult = None) {
+        partOffers!: ?(PartSearchJob) -> OfferCheckResult = None,
+        photoFetch!: ?(String, Array<(String, String)>) -> WebBytes = None) {
         this.db = db
         this.auth = auth
         this.agent = agent
         this.partOffers = partOffers
+        this.photoFetch = photoFetch
     }
 
     public func register(router: Router): Unit {
@@ -93,7 +100,7 @@ public class Maxibot {
         }
         let texts = jsonStrings(body.get("userMessages"))
         let turn = MaxibotTurn(chatId, texts, jsonStrings(body.get("userImages")).size, userId: userId,
-            args: (body.get("functionArgs") ?? JsonObject()) as JsonObject ?? JsonObject())
+            args: (body.get("functionArgs") ?? JsonObject()) as JsonObject ?? JsonObject(), baseUrl: request.baseUrl)
         let reply = try {
             answer(turn)
         } catch (e: AiError) {
@@ -113,6 +120,10 @@ public class Maxibot {
         }
         if (reply.noMoreOffers) {
             answered.put("noMoreOffers", JsonBool(true))
+        }
+        if (!reply.images.isEmpty()) {
+            answered.put("images", JsonArray(reply.images |> map { url: String => (JsonString(url) as JsonValue).getOrThrow() } |>
+                collectArrayList))
         }
         ok(answered)
     }
@@ -269,6 +280,17 @@ public class Maxibot {
                     searchedReply.offerNav = searched.offerNav
                     searchedReply.noMoreOffers = searched.noMoreOffers
                     searchedReply
+                case "find_and_send_pictures" =>
+                    let photos = match (photoFetch) {
+                        case Some(fetch) => OfferPhotos(db, turn.baseUrl, fetch: fetch)
+                        case None => OfferPhotos(db, turn.baseUrl)
+                    }
+                    let (result, urls) = pictureToolResult(db, chatRow, lastText,
+                        arguments.get("partData").flatMap { data: JsonValue => data as JsonObject } ?? JsonObject(),
+                        loyaltyPercentOf(db, turn.userId), photos)
+                    let shown = MaxibotReply(phraseToolResult(client, messages, routed, call, result))
+                    shown.images = urls
+                    shown
                 case _ => MaxibotReply("")
             }
         }
@@ -303,7 +325,7 @@ public class Maxibot {
     }
 
     func routeWithModel(client: ChatAgent, messages: ArrayList<JsonObject>, named: ?String): JsonObject {
-        let tools = [customerStatusTool(), scrapeTool()] |> filter { tool: JsonObject =>
+        let tools = [customerStatusTool(), scrapeTool(), picturesTool()] |> filter { tool: JsonObject =>
             named.isNone() || jsonText((tool.get("function") ?? JsonObject()) as JsonObject ?? JsonObject(), "name") == (named ?? "")
         } |> map { tool: JsonObject => (tool as JsonValue).getOrThrow() } |> collectArrayList
         let choice: JsonValue = match (named) {
@@ -319,7 +341,8 @@ public class Maxibot {
         let replyMessages = ArrayList<JsonObject>(messages)
         replyMessages.add(routed)
         replyMessages.add(jsonOf([("role", JsonString("tool")), ("tool_call_id", call.get("id") ?? JsonNull()),
-            ("name", JsonString(SCRAPE_TOOL)), ("content", JsonString(result.toString()))]))
+            ("name", JsonString(jsonText((call.get("function") ?? JsonObject()) as JsonObject ?? JsonObject(), "name"))),
+            ("content", JsonString(result.toString()))]))
         try {
             stripSystemMetaTags(jsonText(firstMessage(client.chat(replyMessages, jsonOf([("max_tokens", JsonInt(TOOL_REPLY_TOKENS)),
                 ("temperature", JsonInt(0))]))), "content"))
@@ -332,7 +355,7 @@ public class Maxibot {
     func jevCustomerTool(text: String, hasImages: Bool): ?String {
         try {
             decideCustomerTool(text, hasImages: hasImages).toolName.flatMap { name: String =>
-                if (name == SCRAPE_TOOL || name == "check_customer_status") { name } else { None }
+                if ([SCRAPE_TOOL, PICTURES_TOOL, "check_customer_status"].contains(name)) { name } else { None }
             }
         } catch (e: Exception) {
             println("[JEV][customer] routing failed: ${e.message}")
