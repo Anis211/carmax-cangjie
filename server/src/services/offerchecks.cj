@@ -401,7 +401,7 @@ func rescueOffers(checks: OfferChecks, pairs: Array<RescuePair>): Array<VendorOf
 }
 
 public func checkVendorOffers(checks: OfferChecks, merged: MergedOffers, resolution: OemResolution, partName: String, vin: String,
-    intent: ?SearchIntent, savedOriginal!: ?OriginalPart = None): OfferCheckResult {
+    intent: ?SearchIntent, savedOriginal!: ?OriginalPart = None, storedCompatibility!: ?Compatibility = None): OfferCheckResult {
     let result = OfferCheckResult()
     let oem = resolution.partNumber
     let guid = offerRosskoGuid(resolution.selected, merged, oem)
@@ -417,12 +417,17 @@ public func checkVendorOffers(checks: OfferChecks, merged: MergedOffers, resolut
     let (_, candidates) = selectPhase10OfferCandidates(merged.analogs, oem)
     let (verifyReference, verifySource) = resolveIdentityReferenceName(resolution.selected, merged.original, clientQuery)
     let oemSource = if (resolution.fallback.isSome()) { "gemini_fallback" } else { "rossko_catalog" }
-    result.compatibility = try {
-        checks.verifyAnalogs(oem, resolution.carContext, vin, candidates, guid, oemSource, Some(query),
-            if (verifySource == "client_query") { "" } else { verifyReference })
-    } catch (e: Exception) {
-        println("[PHASE10][chat] Unavailable reason=${e.message}")
-        createOriginalOnlyCompatibility(oem, e.message)
+    result.compatibility = match (storedCompatibility) {
+        case Some(stored) =>
+            println("[PHASE10][chat] Reusing stored policy=${stored.status}")
+            stored
+        case None => try {
+            checks.verifyAnalogs(oem, resolution.carContext, vin, candidates, guid, oemSource, Some(query),
+                if (verifySource == "client_query") { "" } else { verifyReference })
+        } catch (e: Exception) {
+            println("[PHASE10][chat] Unavailable reason=${e.message}")
+            createOriginalOnlyCompatibility(oem, e.message)
+        }
     }
     let compatibility = result.compatibility
     let base = merged.original ?? savedOriginal ?? OriginalPart(partName, "", "", oem)

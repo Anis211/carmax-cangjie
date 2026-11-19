@@ -216,7 +216,7 @@ func vendorResultJson(result: VendorResult): JsonObject {
     json
 }
 
-func vendorOfferJson(offer: VendorOffer): JsonObject {
+public func vendorOfferJson(offer: VendorOffer): JsonObject {
     let json = JsonObject()
     for ((key, value) in [("source", offer.source), ("article", offer.article), ("brand", offer.brand), ("name", offer.name),
         ("guid", offer.guid)]) {
@@ -228,6 +228,9 @@ func vendorOfferJson(offer: VendorOffer): JsonObject {
     json.put("pictures", strings(offer.pictures))
     json.put("compatibility", offer.compatibility)
     json.put("evidence", offer.evidence)
+    json.put("cached", JsonBool(offer.cached))
+    json.put("previouslyShown", JsonBool(offer.previouslyShown))
+    json.put("_phase10Compatibility", offer.storedCompatibility)
     json.put("stocks", JsonArray(offer.stocks |> map { stock: Stock =>
         let row = JsonObject()
         for ((key, value) in [("place", stock.place), ("city", stock.city), ("location", stock.location), ("currency", stock.currency),
@@ -249,33 +252,41 @@ func vendorResultFromJson(json: JsonObject): VendorResult {
     }
     let analogs = ArrayList<VendorOffer>()
     for (item in jsonObjects(json.get("analogs"))) {
-        let offer = VendorOffer()
-        offer.source = jsonText(item, "source")
-        offer.sources = stringsFrom(item.get("sources"))
-        offer.isOriginal = jsonTruthy(item.get("isOriginal"))
-        offer.originalId = item.get("originalId") ?? JsonNull()
-        offer.article = jsonText(item, "article")
-        offer.brand = jsonText(item, "brand")
-        offer.name = jsonText(item, "name")
-        offer.guid = jsonText(item, "guid")
-        offer.pictures = stringsFrom(item.get("pictures"))
-        offer.compatibility = item.get("compatibility") ?? JsonNull()
-        offer.evidence = item.get("evidence") ?? JsonNull()
+        let offer = vendorOfferFromJson(item)
         offer.cached = true
-        for (row in jsonObjects(item.get("stocks"))) {
-            let stock = Stock()
-            stock.place = jsonText(row, "place")
-            stock.city = jsonText(row, "city")
-            stock.location = jsonText(row, "location")
-            stock.currency = jsonText(row, "currency")
-            stock.deliveryStart = jsonText(row, "deliveryStart")
-            stock.deliveryEnd = jsonText(row, "deliveryEnd")
-            stock.partPrice = row.get("partPrice") ?? JsonNull()
-            stock.availability = row.get("availability") ?? JsonNull()
-            stock.inventory = row.get("inventory") ?? JsonNull()
-            offer.stocks.add(stock)
-        }
         analogs.add(offer)
     }
     VendorResult(original, analogs)
+}
+
+public func vendorOfferFromJson(item: JsonObject): VendorOffer {
+    let offer = VendorOffer()
+    offer.source = jsonText(item, "source")
+    offer.sources = stringsFrom(item.get("sources"))
+    offer.isOriginal = jsonTruthy(item.get("isOriginal"))
+    offer.originalId = item.get("originalId") ?? JsonNull()
+    offer.article = jsonText(item, "article")
+    offer.brand = jsonText(item, "brand")
+    offer.name = jsonText(item, "name")
+    offer.guid = jsonText(item, "guid")
+    offer.pictures = stringsFrom(item.get("pictures"))
+    offer.compatibility = item.get("compatibility") ?? JsonNull()
+    offer.evidence = item.get("evidence") ?? JsonNull()
+    offer.cached = jsonTruthy(item.get("cached"))
+    offer.previouslyShown = jsonTruthy(item.get("previouslyShown"))
+    offer.storedCompatibility = item.get("_phase10Compatibility") ?? JsonNull()
+    for (row in jsonObjects(item.get("stocks"))) {
+        let stock = Stock()
+        stock.place = jsonText(row, "place")
+        stock.city = jsonText(row, "city")
+        stock.location = jsonText(row, "location")
+        stock.currency = jsonText(row, "currency")
+        stock.deliveryStart = jsonText(row, "deliveryStart")
+        stock.deliveryEnd = jsonText(row, "deliveryEnd")
+        stock.partPrice = row.get("partPrice") ?? JsonNull()
+        stock.availability = row.get("availability") ?? JsonNull()
+        stock.inventory = row.get("inventory") ?? JsonNull()
+        offer.stocks.add(stock)
+    }
+    offer
 }

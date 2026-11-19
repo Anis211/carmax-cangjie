@@ -24,6 +24,7 @@ const MAX_CHAT_ID_DIGITS = 20
 const DEFAULT_HISTORY_MESSAGES = 24
 const DEFAULT_HISTORY_CHARS = 12_000
 const MIN_HISTORY_MESSAGES = 4
+const MAX_NAV_ENTRY = 99
 const PHOTO_ONLY_TEXT = "[Фото]"
 let ALLOWED_KEYS = ["userMessages", "userImages", "source", "chatId", "functionArgs", "debugTrace", "debugTerminalTrace",
     "conversationChannel"]
@@ -52,7 +53,11 @@ public class MaxibotTurn {
 }
 
 public class MaxibotReply {
-    public MaxibotReply(public let text: String, public let prompt: ?JsonObject) {}
+    public var prompt: ?JsonObject = None
+    public var offerNav: ?JsonObject = None
+    public var noMoreOffers = false
+
+    public MaxibotReply(public var text: String) {}
 }
 
 public class Maxibot {
@@ -102,6 +107,12 @@ public class Maxibot {
         if (let Some(prompt) <- reply.prompt) {
             answered.put("promptSent", JsonBool(true))
             answered.put("prompt", prompt)
+        }
+        if (let Some(nav) <- reply.offerNav) {
+            answered.put("offerNav", nav)
+        }
+        if (reply.noMoreOffers) {
+            answered.put("noMoreOffers", JsonBool(true))
         }
         ok(answered)
     }
@@ -191,46 +202,6 @@ public class Maxibot {
                 ("text", JsonString(text))])]))]))
         }
         let lastText = if (turn.texts.isEmpty()) { "" } else { turn.texts[turn.texts.size - 1] }
-        let resumedQuery = chatRowIdOf(turn.chatId).flatMap { row: Int64 => settleRepairDiscountReply(db, row, lastText) }
-            .flatMap { settled: (String, ?String) => settled[1] }
-        let freshLookup = requiresFreshCatalogLookup(lastText, turn.imageCount)
-        let bareName = if (resumedQuery.isNone() && freshLookup && turn.imageCount == 0 && turn.texts.size == 1 &&
-            extractVin(lastText).isNone() && HashSet<String>(collectHistoryVins(stored)).size <= 1) {
-            bareSearchName(lastText)
-        } else {
-            None<String>
-        }
-        let routed = match ((detectCustomerStatusIntent(lastText), bareName)) {
-            case (Some(categories), _) => preResolvedStatusCall(categories)
-            case (None, Some(name)) => preResolvedSearchCall(name)
-            case (None, None) => routeWithModel(client, messages, if (resumedQuery.isSome() || freshLookup) {
-                SCRAPE_TOOL
-            } else {
-                jevCustomerTool(lastText, turn.imageCount > 0)
-            })
-        }
-        var reply = MaxibotReply(stripSystemMetaTags(jsonText(routed, "content")), None)
-        var activeVin = ""
-        if (let Some(call) <- (jsonObjects(routed.get("tool_calls")) |> first)) {
-            let function = (call.get("function") ?? JsonObject()) as JsonObject ?? JsonObject()
-            let arguments = try { JsonValue.fromStr(jsonText(function, "arguments")).asObject() } catch (_: Exception) {
-                JsonObject()
-            }
-            reply = match (jsonText(function, "name")) {
-                case "check_customer_status" => MaxibotReply(customerStatus(normalizeStatusCategories(arguments.get("categories")),
-                    turn), None)
-                case "scrape_website" =>
-                    let searched = PartSearch(db, client, offers: partOffers).run(turn, chatRowFor(turn.chatId), arguments,
-                        resumedQuery, stored, messages)
-                    activeVin = searched.activeVin
-                    match (searched.toolResult) {
-                        case Some(result) => MaxibotReply(phraseToolResult(client, messages, routed, call, result), searched.prompt)
-                        case None => MaxibotReply(searched.text, searched.prompt)
-                    }
-                case _ => MaxibotReply("", None)
-            }
-        }
-        let text = sanitizeClientText(reply.text.trimAscii())
         let userText = if (!turn.texts.isEmpty()) {
             String.join(turn.texts, delimiter: "\n")
         } else if (turn.imageCount > 0) {
@@ -238,9 +209,97 @@ public class Maxibot {
         } else {
             ""
         }
-        let tag = activeCarTag(activeVin)
-        saveTurn(turn.chatId, userText, if (tag == "") { text } else { "${text}\n${tag}" })
-        MaxibotReply(text, reply.prompt)
+        let chatRow = chatRowIdOf(turn.chatId)
+        let resumedQuery = chatRow.flatMap { row: Int64 => settleRepairDiscountReply(db, row, lastText) }
+            .flatMap { settled: (String, ?String) => settled[1] }
+        let carried = if (wantsDifferentCar(lastText)) { "" } else { readActiveCarVin(stored) ?? "" }
+        if (resumedQuery.isNone() && turn.imageCount == 0) {
+            if (let Some((view, navId)) <- navigateOffers(turn, stored, lastText)) {
+                let reply = MaxibotReply(sanitizeClientText(view.text.trimAscii()))
+                reply.offerNav = view.descriptor(navId)
+                saveTurn(turn.chatId, userText, withTags(reply.text, [view.tag(navId), activeCarTag(carried)]))
+                return reply
+            }
+        }
+        let saved = chatRow.flatMap { row: Int64 => latestSearch(db, row) }
+        let expansionAsked = saved.isSome() && isVendorExpansionIntent(lastText)
+        let showMore = jsonTruthy(turn.args.get("showMore"))
+        let freshLookup = requiresFreshCatalogLookup(lastText, turn.imageCount) || expansionAsked || showMore
+        let bareName = if (resumedQuery.isNone() && !expansionAsked && !showMore && freshLookup && turn.imageCount == 0 &&
+            turn.texts.size == 1 && extractVin(lastText).isNone() && HashSet<String>(collectHistoryVins(stored)).size <= 1) {
+            bareSearchName(lastText)
+        } else {
+            None<String>
+        }
+        let suppliedExpansion = showMore && looksLikeArticle(jsonText(turn.args, "partNumber")) &&
+            jsonText(turn.args, "partName1").trimAscii() != ""
+        let routed = match ((detectCustomerStatusIntent(lastText), bareName)) {
+            case (Some(categories), _) => preResolvedStatusCall(categories)
+            case (None, _) where suppliedExpansion => preResolvedSearchCall(jsonText(turn.args, "partName1").trimAscii())
+            case (None, Some(name)) => preResolvedSearchCall(name)
+            case (None, None) => routeWithModel(client, messages, if (resumedQuery.isSome() || freshLookup) {
+                SCRAPE_TOOL
+            } else {
+                jevCustomerTool(lastText, turn.imageCount > 0)
+            })
+        }
+        var reply = MaxibotReply(stripSystemMetaTags(jsonText(routed, "content")))
+        var carVin = carried
+        let tags = ArrayList<String>()
+        if (let Some(call) <- (jsonObjects(routed.get("tool_calls")) |> first)) {
+            let function = (call.get("function") ?? JsonObject()) as JsonObject ?? JsonObject()
+            let arguments = try { JsonValue.fromStr(jsonText(function, "arguments")).asObject() } catch (_: Exception) {
+                JsonObject()
+            }
+            reply = match (jsonText(function, "name")) {
+                case "check_customer_status" => MaxibotReply(customerStatus(normalizeStatusCategories(arguments.get("categories")),
+                    turn))
+                case "scrape_website" =>
+                    let searched = PartSearch(db, client, offers: partOffers).run(turn,
+                        chatRowFor(turn.chatId), arguments, resumedQuery, stored, messages,
+                        inferred: if (expansionAsked) { saved } else { None })
+                    carVin = searched.activeVin ?? carried
+                    tags.add(searched.navTag)
+                    tags.add(vendorTierTag(searched.vendorTierArticle))
+                    let searchedReply = MaxibotReply(match (searched.toolResult) {
+                        case Some(result) => phraseToolResult(client, messages, routed, call, result)
+                        case None => searched.text
+                    })
+                    searchedReply.prompt = searched.prompt
+                    searchedReply.offerNav = searched.offerNav
+                    searchedReply.noMoreOffers = searched.noMoreOffers
+                    searchedReply
+                case _ => MaxibotReply("")
+            }
+        }
+        reply.text = sanitizeClientText(reply.text.trimAscii())
+        tags.add(activeCarTag(carVin))
+        saveTurn(turn.chatId, userText, withTags(reply.text, tags.toArray()))
+        reply
+    }
+
+    func navigateOffers(turn: MaxibotTurn, stored: ArrayList<JsonObject>, lastText: String): ?(OfferNavView, String) {
+        let request = turn.args.get("offerNav").flatMap { value: JsonValue => value as JsonObject }
+        let tag = lastAssistantText(stored).flatMap { text: String => readOfferNavTag(text) }
+        let navId = request.map { r: JsonObject => jsonText(r, "id") } ?? tag.map { t: OfferNavTag => t.id } ?? return None
+        let snapshot = loadOfferNav(db, navId) ?? return None
+        let level = match ((request, tag)) {
+            case (Some(r), _) =>
+                let entry = match (r.get("n")) {
+                    case Some(n: JsonInt) where n.getValue() >= 1 && n.getValue() <= MAX_NAV_ENTRY => Some(n.getValue())
+                    case Some(_: JsonNull) => None<Int64>
+                    case None => None<Int64>
+                    case _ => return None
+                }
+                if (parseOfferNavLevel(jsonText(r, "level")).isNone()) {
+                    return None
+                }
+                offerNavOpenLevel(snapshot, jsonText(r, "level"), entry)
+            case (None, Some(t)) => typedOfferNavLevel(snapshot, t, lastText)
+            case _ => None<String>
+        }
+        let view = level.flatMap { opened: String => renderOfferNavLevel(snapshot, opened) } ?? return None
+        (view, snapshot.id)
     }
 
     func routeWithModel(client: ChatAgent, messages: ArrayList<JsonObject>, named: ?String): JsonObject {
@@ -313,6 +372,10 @@ public class Maxibot {
             ()
         }
     }
+}
+
+func withTags(text: String, tags: Array<String>): String {
+    String.join([text].concat(tags |> filter { tag: String => tag != "" } |> collectArray), delimiter: "\n")
 }
 
 func validIngress(body: JsonObject): Bool {

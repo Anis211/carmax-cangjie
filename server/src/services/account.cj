@@ -453,22 +453,7 @@ public class Account {
     }
 
     func loyaltyOf(user: User): (JsonObject, LoyaltyCard) {
-        let standing = db.json("select jsonb_build_object(" +
-            "'orders', (select count(*) from part_orders o where o.user_id = $1 and ${DELIVERED_ORDER}), " +
-            "'parts_spent', coalesce((select sum(i.price * i.quantity) from part_orders o " +
-            "join part_order_items i on i.part_order_id = o.id where o.user_id = $1 and ${DELIVERED_ORDER}), 0), " +
-            "'visits', (select count(*) from reservations where client_id = $1 and status = 'completed'), " +
-            "'labour_spent', coalesce((select sum(w.cost) from reservations r join reservation_repair_works w " +
-            "on w.reservation_id = r.id where r.client_id = $1 and r.status = 'completed' " +
-            "and w.cost_status <> 'pending'), 0), " +
-            "'last_purchase_at', greatest((select max(o.purchase_date) from part_orders o where o.user_id = $1 " +
-            "and ${DELIVERED_ORDER}), (select max(updated_at) from reservations where client_id = $1 " +
-            "and status = 'completed')))::text", [user.id.toString()]).asObject()
-        let purchases = (integer(standing, "orders") ?? 0) + (integer(standing, "visits") ?? 0)
-        let spent = number(standing, "parts_spent") + number(standing, "labour_spent")
-        standing.put("purchases", JsonInt(purchases))
-        standing.put("spent", JsonFloat(spent))
-        (standing, resolveLoyaltyCard(purchases, spent))
+        loyaltyStanding(db, user.id)
     }
 
     func discountCard(request: Request): Response {
@@ -717,4 +702,30 @@ func withVisitDiscounts(data: JsonObject): JsonObject {
 
 func isQuoteId(value: String): Bool {
     value.size == Int64(QUOTE_ID_BYTES) * 2 && (value.toRuneArray() |> all { r: Rune => r.isAsciiNumber() || (r >= r'a' && r <= r'f') })
+}
+
+public func loyaltyStanding(db: Db, userId: Int64): (JsonObject, LoyaltyCard) {
+    let standing = db.json("select jsonb_build_object(" +
+        "'orders', (select count(*) from part_orders o where o.user_id = $1 and ${DELIVERED_ORDER}), " +
+        "'parts_spent', coalesce((select sum(i.price * i.quantity) from part_orders o " +
+        "join part_order_items i on i.part_order_id = o.id where o.user_id = $1 and ${DELIVERED_ORDER}), 0), " +
+        "'visits', (select count(*) from reservations where client_id = $1 and status = 'completed'), " +
+        "'labour_spent', coalesce((select sum(w.cost) from reservations r join reservation_repair_works w " +
+        "on w.reservation_id = r.id where r.client_id = $1 and r.status = 'completed' " +
+        "and w.cost_status <> 'pending'), 0), " +
+        "'last_purchase_at', greatest((select max(o.purchase_date) from part_orders o where o.user_id = $1 " +
+        "and ${DELIVERED_ORDER}), (select max(updated_at) from reservations where client_id = $1 " +
+        "and status = 'completed')))::text", [userId.toString()]).asObject()
+    let purchases = (integer(standing, "orders") ?? 0) + (integer(standing, "visits") ?? 0)
+    let spent = number(standing, "parts_spent") + number(standing, "labour_spent")
+    standing.put("purchases", JsonInt(purchases))
+    standing.put("spent", JsonFloat(spent))
+    (standing, resolveLoyaltyCard(purchases, spent))
+}
+
+public func loyaltyPercentOf(db: Db, userId: ?Int64): Float64 {
+    match (userId) {
+        case Some(id) => Float64(loyaltyStanding(db, id)[1].tier.percent)
+        case None => 0.0
+    }
 }

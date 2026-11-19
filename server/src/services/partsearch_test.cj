@@ -61,22 +61,14 @@ class PartSearchTest {
         @Expect(searchFailureText("needs_car_details", "").contains("марку, модель"), true)
         @Expect(searchFailureText("needs_part_details", ""), "")
         @Expect(searchFailureText("no_part_found", ""), "")
-        let dropped = OfferCheckResult()
-        dropped.droppedForCompatibility = 2
-        @Expect(renderOffers(dropped, "колодки", 0.0).contains("не подходят именно к вашей модели"), true)
-        @Expect(renderOffers(OfferCheckResult(), "колодки", 0.0).contains("сейчас её нет в наличии"), true)
-        let found = OfferCheckResult()
-        found.offers.add(pricedOffer("Колодки тормозные передние", "TRW", "GDB3425", 12000))
-        let list = renderOffers(found, "колодки", 5.0)
-        @Expect(list.startsWith("1) Колодки тормозные передние\n 💰 "), true)
-        @Expect(list.contains("\u{336}"), true)
-        @Expect(list.endsWith("Подскажите, какой вариант подходит, и я оформлю заказ."), true)
-        @Expect(list.contains("TRW"), false)
-        @Expect(list.contains("GDB3425"), false)
+    }
+
+    func lastAssistantRow(db: Db): String {
+        jsonScalar(db.json("select to_jsonb(text)::text from chat_messages where role = 'assistant' order by id desc limit 1", []))
     }
 
     @TestCase
-    func asksTheDiscountQuestionThenSearchesTheOnlyCarOnFile(): Unit {
+    func searchesThenWalksAndWidensTheOfferList(): Unit {
         let db = Db(getVariable("TEST_DATABASE_URL") ?? MAXIBOT_TEST_DATABASE)
         db.exec("set client_min_messages = warning; drop schema public cascade; create schema public; " +
             String.fromUtf8(File.readFrom("db/schema.sql")))
@@ -84,7 +76,7 @@ class PartSearchTest {
         let transport = { _: String, body: String, _: Array<(String, String)>, _: Duration =>
             let content = if (body.contains("\"tools\"")) {
                 "\"\", \"tool_calls\": [{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"scrape_website\", " +
-                    "\"arguments\": \"{\\\"partName1\\\": \\\"нет\\\", \\\"vin\\\": \\\"nothing\\\"}\"}}]"
+                    "\"arguments\": \"{\\\"partName1\\\": \\\"nothing\\\", \\\"vin\\\": \\\"nothing\\\"}\"}}]"
             } else {
                 "\"Колодки тормозные\""
             }
@@ -97,7 +89,14 @@ class PartSearchTest {
             partOffers: { job: PartSearchJob =>
                 jobs.add(job)
                 let result = OfferCheckResult()
-                result.offers.add(pricedOffer("Колодки тормозные передние", "TRW", "GDB3425", 12000))
+                result.original = OriginalPart("Колодки тормозные", "TOYOTA", "", "0446533471")
+                if (job.expansion.isSome()) {
+                    result.offers.add(pricedOffer("Колодки тормозные MASUMA", "MASUMA", "MS2425", 8000))
+                } else {
+                    for ((brand, article) in [("TRW", "GDB3425"), ("CTR", "GK0301"), ("DENSO", "DB2210")]) {
+                        result.offers.add(pricedOffer("Колодки тормозные ${brand}", brand, article, 12000))
+                    }
+                }
                 result
             })
         let asked = maxibot.answer(MaxibotTurn("1000000001", ["тормозные колодки"], 0, userId: 1))
@@ -108,11 +107,30 @@ class PartSearchTest {
         @Expect(jobs.size, 1)
         @Expect(jobs[0].car.vin, "JT2BF22K1W0123456")
         @Expect(jobs[0].car.kind, "owned_car")
-        @Expect(jobs[0].partName != "нет", true)
-        @Expect(found.text.startsWith("1) Колодки тормозные передние"), true)
+        for (expected in ["1) Корейские — 1 вариант", "2) Немецкие — 1 вариант", "3) Японские — 1 вариант", "📍 Наличие: Астана",
+            "Подскажите, какой вариант подходит", "Это все доступные варианты."]) {
+            @Expect(found.text.contains(expected), true)
+        }
         @Expect(found.text.contains("SYSTEM_META"), false)
-        @Expect(jsonScalar(db.json("select to_jsonb(text)::text from chat_messages where role = 'assistant' order by id desc limit 1",
-            [])).contains("search_vin=\"JT2BF22K1W0123456\""), true)
+        @Expect(jsonText(found.offerNav ?? JsonObject(), "kind"), "groups")
+        @Expect(lastAssistantRow(db).contains("search_vin=\"JT2BF22K1W0123456\""), true)
+        @Expect(lastAssistantRow(db).contains("offer_nav="), true)
+        @Expect(lastAssistantRow(db).contains("vendor_tier_all=\"0446533471\""), true)
+        let opened = maxibot.answer(MaxibotTurn("1000000001", ["2"], 0, userId: 1))
+        @Expect(jobs.size, 1)
+        @Expect(opened.text.startsWith("Немецкие — 1 вариант\n\n1) Колодки тормозные TRW"), true)
+        @Expect(lastAssistantRow(db).contains("search_vin=\"JT2BF22K1W0123456\""), true)
+        let swept = maxibot.answer(MaxibotTurn("1000000001", ["покажи ещё"], 0, userId: 1))
+        @Expect(jobs.size, 1)
+        @Expect(swept.noMoreOffers, true)
+        @Expect(swept.text.contains("Проверил другие склады — новых аналогов для этой детали там нет."), true)
+        db.exec("update chat_messages set text = replace(text, '[SYSTEM_META: vendor_tier_all=\"0446533471\"]', '')")
+        let widened = maxibot.answer(MaxibotTurn("1000000001", ["покажи ещё"], 0, userId: 1))
+        @Expect(jobs.size, 2)
+        @Expect(jobs[1].expansion.map { e: ExpansionTarget => e.original.article }, Some("0446533471"))
+        @Expect(widened.text.startsWith("Показывали ранее\n\n1) Колодки тормозные TRW"), true)
+        @Expect(widened.text.contains("Новые варианты с других складов\n\n4) Колодки тормозные MASUMA"), true)
+        @Expect(lastAssistantRow(db).contains("vendor_tier_all=\"0446533471\""), true)
         db.close()
     }
 }

@@ -107,13 +107,21 @@ public class PartSearchReply {
     public var text = ""
     public var toolResult: ?JsonObject = None
     public var prompt: ?JsonObject = None
-    public var activeVin = ""
+    public var activeVin: ?String = None
+    public var navTag = ""
+    public var offerNav: ?JsonObject = None
+    public var vendorTierArticle = ""
+    public var noMoreOffers = false
+}
+
+public class ExpansionTarget {
+    public ExpansionTarget(public let original: OriginalPart, public let compatibility: Compatibility) {}
 }
 
 public class PartSearchJob {
     public PartSearchJob(public let partName: String, public let rawSearchQuery: String, public let car: SearchCarChoice,
         public let persistableVin: String, public let direct: Bool, public let userId: ?Int64,
-        public let messages: ArrayList<JsonObject>) {}
+        public let messages: ArrayList<JsonObject>, public let expansion!: ?ExpansionTarget = None) {}
 }
 
 public class PartSearch {
@@ -128,11 +136,14 @@ public class PartSearch {
     }
 
     public func run(turn: MaxibotTurn, chatRowId: Int64, modelArgs: JsonObject, resumedQuery: ?String,
-        stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>): PartSearchReply {
+        stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>, inferred!: ?SavedSearch = None): PartSearchReply {
         let supplied = turn.args
         let userText = if (turn.texts.isEmpty()) { "" } else { turn.texts[turn.texts.size - 1] }
         let modelName = jsonText(modelArgs, "partName1")
         let modelVin = jsonText(modelArgs, "vin").trimAscii()
+        if (let Some(original) <- expansionOriginal(supplied, modelName, inferred)) {
+            return expand(turn, chatRowId, original, stored)
+        }
         let partName1 = resumedQuery ?? (if (isPlaceholderPartName(modelName)) { jsonText(supplied, "partName1") } else { modelName })
         let task = agent.map { client: ChatAgent => TaskModel(db, client) }
         let nameCheck: ?GenAI = if (geminiConfigured()) { genaiClient() } else { None }
@@ -154,10 +165,10 @@ public class PartSearch {
             if (let Some(nonce) <- openRepairDiscountPrompt(db, chatRowId, partName)) {
                 reply.text = repairDiscountQuestion(partName)
                 reply.prompt = repairDiscountPromptPayload(reply.text, nonce)
+                reply.activeVin = ""
                 return reply
             }
         }
-        let percent = readChatRepairDiscount(db, chatRowId)
         let direct = looksLikeArticle(partName)
         var car = SearchCarChoice()
         if (direct) {
@@ -169,6 +180,7 @@ public class PartSearch {
             if (car.status == "prompt") {
                 reply.text = car.reply
                 reply.prompt = car.prompt
+                reply.activeVin = ""
                 return reply
             }
             if (car.status != "resolved") {
@@ -184,11 +196,9 @@ public class PartSearch {
         }
         let persistable = if (car.kind == "reference") { "" } else { car.vin }
         try {
-            let job = PartSearchJob(partName, jsonText(supplied, "rawSearchQuery"), car, persistable, direct, turn.userId, messages)
-            reply.text = renderOffers(match (offers) {
-                case Some(search) => search(job)
-                case None => liveOffers(job)
-            }, partName, percent)
+            let result = search(PartSearchJob(partName, jsonText(supplied, "rawSearchQuery"), car, persistable, direct, turn.userId,
+                messages))
+            present(reply, turn, chatRowId, result, partName, None)
         } catch (e: PartSearchError) {
             failSearch(reply, e.code, e.explanation)
         } catch (e: VendorError) {
@@ -200,9 +210,173 @@ public class PartSearch {
         reply
     }
 
+    func expansionOriginal(supplied: JsonObject, modelName: String, inferred: ?SavedSearch): ?OriginalPart {
+        if (jsonTruthy(supplied.get("showMore")) && looksLikeArticle(jsonText(supplied, "partNumber"))) {
+            let article = jsonText(supplied, "partNumber").trimAscii()
+            let savedName = normalizePartQuery(jsonText(supplied, "savedPartName"))
+            return OriginalPart(if (savedName == "") { article } else { savedName }, jsonText(supplied, "savedPartBrand"),
+                jsonText(supplied, "savedPartGuid"), article)
+        }
+        let saved = inferred ?? return None
+        let named = normalizePartQuery(modelName)
+        if (named != "" && !namesSamePart(named, saved.original.name)) {
+            println("[Catalog] dropped progressive inference (model_named_different_part)")
+            return None
+        }
+        if (looksLikeArticle(saved.original.article)) { saved.original } else { None }
+    }
+
+    func search(job: PartSearchJob): OfferCheckResult {
+        match (offers) {
+            case Some(fake) => fake(job)
+            case None => liveOffers(job)
+        }
+    }
+
+    func expand(turn: MaxibotTurn, chatRowId: Int64, original: OriginalPart, stored: ArrayList<JsonObject>): PartSearchReply {
+        let saved = latestSearch(db, chatRowId, article: original.article)
+        if (hasExpandedAllVendorTiers(stored, original.article)) {
+            if (let Some(found) <- saved) {
+                return nextPage(turn, chatRowId, found)
+            }
+        }
+        let reply = PartSearchReply()
+        try {
+            let prior = saved.map { found: SavedSearch => found.analogs } ?? []
+            let compatibility = extractStoredCompatibility(prior) ??
+                createOriginalOnlyCompatibility(original.article, "stored_verification_missing")
+            let result = search(PartSearchJob(original.name, "", SearchCarChoice(), "", true, turn.userId, ArrayList<JsonObject>(),
+                expansion: ExpansionTarget(original, compatibility)))
+            present(reply, turn, chatRowId, result, original.name, prior)
+        } catch (e: Exception) {
+            println("[Catalog] «покажи ещё» failed (${e.message}); answering with the saved list")
+            match (saved) {
+                case Some(found) => return savedList(turn, chatRowId, found, min(found.currentIndex, found.analogs.size),
+                    unavailable: true)
+                case None => failSearch(reply, "", "")
+            }
+        }
+        reply
+    }
+
+    func present(reply: PartSearchReply, turn: MaxibotTurn, chatRowId: Int64, result: OfferCheckResult, partName: String,
+        prior: ?Array<VendorOffer>): Unit {
+        var analogs = result.offers.toArray()
+        var foundNothing = false
+        if (let Some(previous) <- prior) {
+            let union = unionProgressiveOffers(previous, analogs)
+            foundNothing = !union.isEmpty() && (union |> all { offer: VendorOffer => offer.previouslyShown })
+            println("[AGGREGATION] progressive union: ${previous.size} stored + ${analogs.size} new = ${union.size} offer(s)")
+            analogs = union.toArray()
+        }
+        let original = result.original
+        reply.vendorTierArticle = original.article
+        let percent = readChatRepairDiscount(db, chatRowId)
+        let view = buildClientOfferView(analogs, loyaltyPercentOf(db, turn.userId))
+        let firstEnd = clientPageEnd(0, OFFER_PAGE_SIZE, view.offers.size, view.preferredCount)
+        saveSearchResult(db, chatRowId, original, analogs, view.offers.size, firstEnd)
+        let batch = view.offers[..firstEnd]
+        if (batch.isEmpty()) {
+            reply.text = if (result.droppedForCompatibility > 0) {
+                "Нашёл, какая именно деталь нужна на вашу машину — «${partName}».\n\nНо подходящих предложений сейчас нет: те " +
+                    "аналоги, что есть в наличии, по нашей проверке не подходят именно к вашей модели и году, и я не предлагаю их " +
+                    "вам. Могу заказать оригинал под ваш автомобиль."
+            } else {
+                "Нашёл, какая именно деталь нужна на вашу машину — «${partName}», но сейчас её нет в наличии. Могу заказать её " +
+                    "под ваш автомобиль."
+            }
+            return
+        }
+        let resolved = brandCountries(batch)
+        let notes = OfferListNotes()
+        notes.offers = batch
+        notes.remainingCount = view.offers.size - firstEnd
+        notes.locationMatched = view.locationMatched
+        notes.remainingElsewhere = view.preferredCount > 0 && firstEnd >= view.preferredCount
+        notes.compatibilityStatus = result.compatibility.status
+        notes.expansionFoundNothing = foundNothing
+        reply.text = assembleOfferReply([formatCountryGroupSummary(batch, resolved, percent), OFFER_LIST_LINE,
+            formatOfferListNotes(notes)])
+        if (isSectionedOfferList(batch)) {
+            return
+        }
+        let snapshot = OfferNavSnapshot()
+        snapshot.oemNumber = original.article
+        snapshot.offers = view.offers
+        snapshot.preferredCount = view.preferredCount
+        snapshot.resolved = resolved
+        snapshot.discountPercent = percent
+        snapshot.locationMatched = view.locationMatched
+        try {
+            saveOfferNav(db, snapshot)
+            if (let Some(first) <- renderOfferNavLevel(snapshot, formatOfferNavLevel(0, None))) {
+                reply.navTag = first.tag(snapshot.id)
+                reply.offerNav = first.descriptor(snapshot.id)
+            }
+        } catch (e: Exception) {
+            println("[Catalog] offer list snapshot not saved (${e.message})")
+        }
+    }
+
+    func nextPage(turn: MaxibotTurn, chatRowId: Int64, search: SavedSearch): PartSearchReply {
+        let view = buildClientOfferView(search.analogs, loyaltyPercentOf(db, turn.userId))
+        let total = view.offers.size
+        let start = min(search.currentIndex, total)
+        let end = clientPageEnd(start, OFFER_PAGE_SIZE, total, view.preferredCount)
+        if (end == start) {
+            let reply = savedList(turn, chatRowId, search, start, foundNothing: true)
+            reply.noMoreOffers = true
+            return reply
+        }
+        let batch = view.offers[start..end]
+        let notes = OfferListNotes()
+        notes.offers = batch
+        notes.remainingCount = total - end
+        notes.locationMatched = view.locationMatched
+        notes.elsewherePage = view.preferredCount > 0 && start >= view.preferredCount
+        notes.remainingElsewhere = view.preferredCount > 0 && end >= view.preferredCount
+        let reply = PartSearchReply()
+        reply.text = assembleOfferReply([formatCountryGroupSummary(batch, brandCountries(batch), readChatRepairDiscount(db, chatRowId)),
+            OFFER_LIST_LINE, formatOfferListNotes(notes)])
+        updateSearchCursor(db, search.id, end, total > end)
+        reply
+    }
+
+    func savedList(turn: MaxibotTurn, chatRowId: Int64, search: SavedSearch, shownCount: Int64, foundNothing!: Bool = false,
+        unavailable!: Bool = false): PartSearchReply {
+        let view = buildClientOfferView(search.analogs, loyaltyPercentOf(db, turn.userId))
+        let shown = view.offers[..(if (shownCount > 0) { min(shownCount, view.offers.size) } else { view.offers.size })]
+        let reply = PartSearchReply()
+        if (shown.isEmpty()) {
+            reply.text = NO_SAVED_OFFERS
+            return reply
+        }
+        let notes = OfferListNotes()
+        notes.offers = shown
+        notes.remainingCount = view.offers.size - shown.size
+        notes.locationMatched = view.locationMatched
+        notes.expansionFoundNothing = foundNothing
+        notes.expansionUnavailable = unavailable
+        reply.text = assembleOfferReply([formatCountryGroupSummary(shown, brandCountries(shown), readChatRepairDiscount(db, chatRowId)),
+            formatOfferListNotes(notes)])
+        reply
+    }
+
+    func brandCountries(offers: Array<VendorOffer>): HashMap<String, BrandCountry> {
+        resolveBrandCountries(db, offers, if (geminiConfigured()) { genaiClient() } else { None })
+    }
+
     func liveOffers(job: PartSearchJob): OfferCheckResult {
         let task = agent.map { client: ChatAgent => TaskModel(db, client) }
         let client = genaiClient()
+        if (let Some(target) <- job.expansion) {
+            let resolution = OemResolution()
+            resolution.partNumber = target.original.article
+            let merged = fetchVendorOffers(db, target.original.article, job.partName, offerCache: true, skipRossko: true)
+            let checks = OfferChecks.live(db, task, client, None, "", job.partName, target.original.article, false)
+            return checkVendorOffers(checks, merged, resolution, job.partName, "", None, savedOriginal: target.original,
+                storedCompatibility: target.compatibility)
+        }
         var resolution = OemResolution()
         var rossko: ?JsonObject = None
         if (job.direct) {
@@ -272,30 +446,4 @@ func failSearch(reply: PartSearchReply, code: String, explanation: String): Unit
         reply.toolResult = jsonOf([("status", JsonString("error")), ("message", JsonString("Part search temporarily unavailable")),
             ("partNumber", JsonNull())])
     }
-}
-
-public func renderOffers(result: OfferCheckResult, partName: String, percent: Float64): String {
-    let shown = rankSessionAnalogOffers(result.offers, limit: OFFER_PAGE_SIZE) |>
-        filter { offer: RankedOffer => isPriceable(offer.vendorPrice) } |> collectArray
-    if (shown.isEmpty()) {
-        return if (result.droppedForCompatibility > 0) {
-            "Нашёл, какая именно деталь нужна на вашу машину — «${partName}».\n\nНо подходящих предложений сейчас нет: те " +
-                "аналоги, что есть в наличии, по нашей проверке не подходят именно к вашей модели и году, и я не предлагаю их " +
-                "вам. Могу заказать оригинал под ваш автомобиль."
-        } else {
-            "Нашёл, какая именно деталь нужна на вашу машину — «${partName}», но сейчас её нет в наличии. Могу заказать её " +
-                "под ваш автомобиль."
-        }
-    }
-    let lines = ArrayList<String>()
-    for (i in 0..shown.size) {
-        let offer = shown[i]
-        let line = "${i + 1}) ${offer.name}\n 💰 ${formatReferencePricePair(offer.price, percent: percent)}"
-        lines.add(match (offer.deliveryStart.flatMap { start: String => describeAvailability(start) }) {
-            case Some(when) => "${line}\n 📍 ${when}"
-            case None => line
-        })
-    }
-    lines.add(OFFER_LIST_LINE)
-    String.join(lines.toArray(), delimiter: "\n\n")
 }

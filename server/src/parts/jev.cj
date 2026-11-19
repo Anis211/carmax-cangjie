@@ -833,3 +833,40 @@ public func jevPickSavedCar(cars: Array<JsonObject>, texts: Array<String>, trans
     let index = Int64.tryParse(choice[1..]) ?? return None
     if (index >= 0 && index < listed.size) { index } else { None }
 }
+
+const MAX_BRAND_TEXT = 60
+const MAX_COUNTRY_CODE = 8
+const BRAND_COUNTRY_CONFIDENCE = 0.8
+
+public func jevBrandCountries(brands: Array<String>, allowedCountries: Array<String>, transport!: Transport = httpsTransport):
+    HashMap<String, String> {
+    let resolved = HashMap<String, String>()
+    let list = brands |> map { brand: String => clipText(brand, MAX_BRAND_TEXT) } |> filter { brand: String => brand != "" } |>
+        collectArray
+    let allowed = allowedCountries |> map { code: String => clipText(code, MAX_COUNTRY_CODE).toAsciiLower() } |>
+        filter { code: String => code != "" } |> collectArray
+    if (list.isEmpty() || allowed.size < 2 || list.size > MAX_JEV_BATCH) {
+        return resolved
+    }
+    let criteria = jsonObjectOf([("uncertain", JsonString("Not known, or not one of the listed countries"))])
+    for (code in allowed) {
+        criteria.put(code, JsonString("Brand is from ${code}"))
+    }
+    let questions = JsonObject()
+    for (i in 0..list.size) {
+        questions.put("b${i}", jsonObjectOf([("type", JsonString("choice")), ("instructions", JsonString(
+            "Which country is the auto-parts brand \"${list[i]}\" from? Choose uncertain unless you are sure.")),
+            ("criteria", criteria)]))
+    }
+    let state = jsonObjectOf([("brands", JsonArray(list |> map { brand: String => (JsonString(brand) as JsonValue).getOrThrow() } |>
+        collectArrayList))])
+    let answers = runJevQuestions("brand-country", state, questions, cacheable: true, transport: transport) ?? return resolved
+    for (i in 0..list.size) {
+        if (let Some(choice) <- confidentChoice(answerOf(answers, "b${i}"), BRAND_COUNTRY_CONFIDENCE)) {
+            if (allowed.contains(choice)) {
+                resolved[list[i]] = choice
+            }
+        }
+    }
+    resolved
+}
