@@ -197,7 +197,13 @@ public class Auth {
 
     func sendCode(request: Request): Response {
         let identifier = identifierOf(request.json())
-        consumeQuota("send", identifier.value, request.ip)
+        let issued = issueCode(identifier, request.ip)
+        ok(jsonOf([("channel", JsonString(identifier.channel)), ("sent_to", JsonString(identifier.masked)),
+            ("expires_at", issued.get("expires_at").getOrThrow())]))
+    }
+
+    public func issueCode(identifier: Identifier, ip: String): JsonObject {
+        consumeQuota("send", identifier.value, ip)
         let code = (random.nextUInt32() % OTP_RANGE).toString().padStart(OTP_DIGITS, padding: "0")
         let issued = db.transaction<JsonObject> {
             db.query("delete from otp_codes where phone = $1", [identifier.value])
@@ -217,8 +223,7 @@ public class Auth {
             throw ApiError(502, DELIVERY_FAILED)
         }
         db.query("delete from otp_codes where expires_at < now() - interval '${OTP_TTL}'", [])
-        ok(jsonOf([("channel", JsonString(identifier.channel)), ("sent_to", JsonString(identifier.masked)),
-            ("expires_at", issued.get("expires_at").getOrThrow())]))
+        issued
     }
 
     func checkCode(identifier: Identifier, code: String, ip: String): String {

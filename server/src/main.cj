@@ -24,7 +24,7 @@ main(args: Array<String>): Unit {
     let auth = Auth(db, getVariable("ADMIN_PHONES") ?? "", getVariable("ADMIN_KEY"))
     let events = Events()
     let account = Account(db, auth, events)
-    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, account), auth, events,
+    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, account, events), auth, events,
         account))
         .build()
     println("carmax-server listening on 0.0.0.0:${PORT}")
@@ -39,7 +39,7 @@ func prepare(db: Db): Unit {
     }
 }
 
-func routes(db: Db, auth: Auth, account: Account): Router {
+func routes(db: Db, auth: Auth, account: Account, events: Events): Router {
     let router = Router()
     auth.register(router)
     account.register(router)
@@ -47,7 +47,7 @@ func routes(db: Db, auth: Auth, account: Account): Router {
     Platform(db, auth).register(router)
     Search(db, auth).register(router)
     CatalogService(db, auth, account).register(router)
-    Maxibot(db, auth).register(router)
+    Maxibot(db, auth, events: events).register(router)
     router.get("/api/health", { _ =>
         let data = JsonObject()
         data.put("service", JsonString("carmax-server"))

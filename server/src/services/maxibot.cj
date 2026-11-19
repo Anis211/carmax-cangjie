@@ -47,15 +47,17 @@ public class MaxibotTurn {
     public let userId: ?Int64
     public let args: JsonObject
     public let baseUrl: String
+    public let ip: String
 
     public MaxibotTurn(chatId: String, texts: Array<String>, imageCount: Int64, userId!: ?Int64 = None,
-        args!: JsonObject = JsonObject(), baseUrl!: String = "") {
+        args!: JsonObject = JsonObject(), baseUrl!: String = "", ip!: String = "") {
         this.chatId = chatId
         this.texts = texts
         this.imageCount = imageCount
         this.userId = userId
         this.args = args
         this.baseUrl = baseUrl
+        this.ip = ip
     }
 }
 
@@ -65,6 +67,7 @@ public class MaxibotReply {
     public var noMoreOffers = false
     public var images: Array<String> = []
     public var autoContinue: ?JsonObject = None
+    public var orderStatus = ""
 
     public MaxibotReply(public var text: String) {}
 }
@@ -75,15 +78,17 @@ public class Maxibot {
     let agent: () -> ?ChatAgent
     let partOffers: ?(PartSearchJob) -> OfferCheckResult
     let photoFetch: ?(String, Array<(String, String)>) -> WebBytes
+    let events: ?Events
 
     public init(db: Db, auth: Auth, agent!: () -> ?ChatAgent = { => chatAgent() },
         partOffers!: ?(PartSearchJob) -> OfferCheckResult = None,
-        photoFetch!: ?(String, Array<(String, String)>) -> WebBytes = None) {
+        photoFetch!: ?(String, Array<(String, String)>) -> WebBytes = None, events!: ?Events = None) {
         this.db = db
         this.auth = auth
         this.agent = agent
         this.partOffers = partOffers
         this.photoFetch = photoFetch
+        this.events = events
     }
 
     public func register(router: Router): Unit {
@@ -105,7 +110,8 @@ public class Maxibot {
         }
         let texts = jsonStrings(body.get("userMessages"))
         let turn = MaxibotTurn(chatId, texts, jsonStrings(body.get("userImages")).size, userId: userId,
-            args: (body.get("functionArgs") ?? JsonObject()) as JsonObject ?? JsonObject(), baseUrl: request.baseUrl)
+            args: (body.get("functionArgs") ?? JsonObject()) as JsonObject ?? JsonObject(), baseUrl: request.baseUrl,
+            ip: request.ip)
         let reply = try {
             answer(turn)
         } catch (e: AiError) {
@@ -125,6 +131,9 @@ public class Maxibot {
         }
         if (reply.noMoreOffers) {
             answered.put("noMoreOffers", JsonBool(true))
+        }
+        if (reply.orderStatus != "") {
+            answered.put("status", JsonString(reply.orderStatus))
         }
         if (let Some(next) <- reply.autoContinue) {
             answered.put("autoContinue", next)
@@ -272,9 +281,9 @@ public class Maxibot {
         let expansionAsked = saved.isSome() && isVendorExpansionIntent(lastText)
         let showMore = jsonTruthy(turn.args.get("showMore"))
         let freshLookup = requiresFreshCatalogLookup(lastText, turn.imageCount) || expansionAsked || showMore
-        let pickTool = if (plan.inFlight && saved.isSome() && isBareOrdinalReply(lastText) &&
+        let pickTool = if (saved.isSome() && isBareOrdinalReply(lastText) &&
             findOrdinalValue(lastText, saved.getOrThrow().analogs.size).isSome()) {
-            Some("add_to_cart")
+            Some(if (plan.inFlight) { "add_to_cart" } else { ORDER_PARTS_TOOL })
         } else {
             None<String>
         }
@@ -308,10 +317,14 @@ public class Maxibot {
             case None where bareName.isSome() => preResolvedSearchCall(bareName.getOrThrow())
             case None => routeWithModel(client, messages, forced ?? jevCustomerTool(lastText, turn.imageCount > 0))
         }
-        if (jsonObjects(routed.get("tool_calls")).isEmpty() && plan.inFlight && ORDER_INTENT.find(lower(lastText)).isSome()) {
-            messages.add(jsonOf([("role", JsonString("user")), ("content", JsonString("USER INTENT: pick a part from the list " +
-                "just shown. Use add_to_cart with the chosen analog (include its article). Do not order yet."))]))
-            routed = routeWithModel(client, messages, Some("add_to_cart"))
+        if (jsonObjects(routed.get("tool_calls")).isEmpty() && ORDER_INTENT.find(lower(lastText)).isSome()) {
+            messages.add(jsonOf([("role", JsonString("user")), ("content", JsonString(if (plan.inFlight) {
+                "USER INTENT: pick a part from the list just shown. Use add_to_cart with the chosen analog (include its article). " +
+                    "Do not order yet."
+            } else {
+                "USER INTENT: Order parts. Please use order_parts function with available analogs from chat history."
+            }))]))
+            routed = routeWithModel(client, messages, Some(if (plan.inFlight) { "add_to_cart" } else { ORDER_PARTS_TOOL }))
         }
         var reply = MaxibotReply(stripSystemMetaTags(jsonText(routed, "content")))
         var carVin = carried
@@ -369,10 +382,38 @@ public class Maxibot {
                     let outcome = cartTool(name, arguments, chatRowFor(turn.chatId), loyalty, notices)
                     autoContinue = outcome.autoContinue ?? autoContinue
                     morePartsPending = morePartsPending || outcome.morePartsPending
-                    MaxibotReply(match (outcome.result) {
-                        case Some(result) => phraseToolResult(client, messages, routed, call, result)
-                        case None => ""
-                    })
+                    if (let Some(lines) <- outcome.orderLines) {
+                        let ordered = orderParts(turn, lines, stored, loyalty, tags)
+                        let placed = MaxibotReply(phraseToolResult(client, messages, routed, call, ordered))
+                        placed.orderStatus = jsonText(ordered, "status")
+                        placed
+                    } else {
+                        MaxibotReply(match (outcome.result) {
+                            case Some(result) => phraseToolResult(client, messages, routed, call, result)
+                            case None => ""
+                        })
+                    }
+                case "order_parts" =>
+                    let lines = jsonObjects(arguments.get("partNumbers")).toArray() |> map { entry: JsonObject =>
+                        let line = OrderLine()
+                        line.partName = jsonText(entry, "partName")
+                        line.brand = jsonText(entry, "brand")
+                        line.article = jsonText(entry, "article")
+                        line.orderQuantity = max(1, Int64(optionalNumber(entry.get("orderQuantity")) ?? 1.0))
+                        line.partPrice = optionalNumber(entry.get("partPrice")) ?? 0.0
+                        line
+                    } |> collectArray
+                    let ordered = orderParts(turn, lines, stored, loyalty, tags)
+                    let placed = MaxibotReply(phraseToolResult(client, messages, routed, call, ordered))
+                    placed.orderStatus = jsonText(ordered, "status")
+                    placed
+                case "submit_contact_phone" =>
+                    MaxibotReply(phraseToolResult(client, messages, routed, call, submitPhone(turn, jsonText(arguments, "phone"))))
+                case "verify_contact_code" =>
+                    let verified = verifyCode(turn, jsonText(arguments, "code"), stored, loyalty, tags)
+                    let placed = MaxibotReply(phraseToolResult(client, messages, routed, call, verified))
+                    placed.orderStatus = jsonText(verified, "status")
+                    placed
                 case _ => MaxibotReply("")
             }
         }
@@ -446,6 +487,104 @@ public class Maxibot {
         }
         if (plan.morePartsPending) {
             tags.add(MORE_PARTS_TAG)
+        }
+    }
+
+    func orderParts(turn: MaxibotTurn, lines: Array<OrderLine>, stored: ArrayList<JsonObject>, loyalty: Float64,
+        tags: ArrayList<String>): JsonObject {
+        if (lines.isEmpty()) {
+            return cartResult("error", "No parts were given. Ask the customer which option they want.")
+        }
+        let chatRow = chatRowFor(turn.chatId)
+        try {
+            let userId = match (turn.userId) {
+                case Some(id) => id
+                case None =>
+                    savePendingOrder(db, chatRow, lines)
+                    return cartResult("needs_phone", "The order is saved but this customer has no account yet. Ask the customer " +
+                        "for their phone number, then call submit_contact_phone with it.")
+            }
+            let enriched = findEnrichedParts(lines, savedSearches(chatRow), loyalty)
+            if (enriched |> any { line: OrderLine => !line.matched || line.article == "" }) {
+                return cartResult("parts_unavailable", "These parts could no longer be matched to the search results. Ask the " +
+                    "customer to search for them again.")
+            }
+            let placed = placePartOrder(db, userId, chatRow, enriched, orderVin(stored))
+            announceOrder(placed.orderId)
+            orderSuccessResult(placed.orderId, enriched.size, placed.summary, false)
+        } catch (e: PgError) {
+            println("[Order] persistence failed: ${e.message}")
+            cartResult("error", "Failed to place order")
+        }
+    }
+
+    func submitPhone(turn: MaxibotTurn, raw: String): JsonObject {
+        let identifier = try { resolveIdentifier(raw, PHONE) } catch (_: ApiError) {
+            return cartResult("invalid_phone", "That does not look like a valid phone number. Ask the customer to repeat it.")
+        }
+        let pending = chatRowIdOf(turn.chatId).flatMap { row: Int64 => readPendingOrder(db, row) } ??
+            return cartResult("no_pending_order", "There is no saved order for this conversation. Ask the customer which parts " +
+                "they want first.")
+        try {
+            auth.issueCode(identifier, turn.ip)
+        } catch (e: ApiError) {
+            return if (e.status == 429) {
+                cartResult("rate_limited", "Too many code requests for this number. Ask the customer to wait a few minutes.")
+            } else {
+                cartResult("error", "Could not send the code. Ask them to try again.")
+            }
+        }
+        rememberPendingPhone(db, pending.id, identifier.value)
+        cartResult("code_sent", "A 6-digit code was sent by SMS. Ask the customer to type it here.")
+    }
+
+    func verifyCode(turn: MaxibotTurn, code: String, stored: ArrayList<JsonObject>, loyalty: Float64,
+        tags: ArrayList<String>): JsonObject {
+        let chatRow = chatRowIdOf(turn.chatId)
+        let pending = chatRow.flatMap { row: Int64 => readPendingOrder(db, row) }
+        if (pending.map { p: PendingOrder => p.phone == "" } ?? true) {
+            return cartResult("no_pending_phone", "No phone number is awaiting verification. Ask for the phone number and call " +
+                "submit_contact_phone first.")
+        }
+        let order = pending.getOrThrow()
+        let identifier = resolveIdentifier(order.phone, PHONE)
+        let otpId = try { auth.checkCode(identifier, code.trimAscii(), turn.ip) } catch (e: ApiError) {
+            return if (e.status == 429 || e.message == TOO_MANY_ATTEMPTS) {
+                cartResult("rate_limited", "Too many attempts. Ask the customer to wait a few minutes before retrying.")
+            } else {
+                cartResult("invalid_code", "That code is wrong or expired. Ask the customer to retype it.")
+            }
+        }
+        auth.finalize(otpId)
+        let row = chatRow.getOrThrow()
+        let enriched = findEnrichedParts(order.lines, savedSearches(row), loyalty)
+        if (enriched.isEmpty() || (enriched |> any { line: OrderLine => !line.matched || line.article == "" })) {
+            return cartResult("parts_unavailable", if (enriched.isEmpty()) {
+                "The saved order is empty. Ask the customer which parts they want."
+            } else {
+                "These parts could no longer be matched to the search results. Ask the customer to search for them again."
+            })
+        }
+        let placed = placePartOrder(db, orderAccountFor(db, order.phone, turn.chatId), row, enriched, orderVin(stored))
+        announceOrder(placed.orderId)
+        tags.add("[SYSTEM_META: order_id=\"${placed.orderId}\"]")
+        orderSuccessResult(placed.orderId, enriched.size, placed.summary, true)
+    }
+
+    func savedSearches(chatRow: Int64): Array<SavedSearch> {
+        jsonObjects(db.json("select coalesce(jsonb_agg(to_jsonb(r) order by r.id), '[]')::text from chat_search_results r " +
+            "where r.chat_id = $1::int", [chatRow.toString()])).toArray() |> filterMap { row: JsonObject => savedSearchOf(row) } |>
+            collectArray
+    }
+
+    func orderVin(stored: ArrayList<JsonObject>): String {
+        readActiveCarVin(stored) ?? (stored.toArray() |> filterMap { message: JsonObject => extractVin(jsonText(message, "text")) } |>
+            first) ?? ""
+    }
+
+    func announceOrder(orderId: Int64): Unit {
+        if (let Some(stream) <- events) {
+            stream.publish("order.created", orderId, version: DateTime.now().toUnixTimeStamp().toMilliseconds())
         }
     }
 
@@ -532,9 +671,8 @@ public class Maxibot {
                     if ((cart.map { c: Cart => c.itemCount } ?? 0) == 0) {
                         outcome.result = cartResult("empty", "There is nothing saved to order. Ask which parts the customer wants.")
                     } else if (jsonTruthy(arguments.get("confirmed")) && cart.getOrThrow().confirmable()) {
-                        outcome.result = cartResult("order_unavailable", "The customer approved the list, but placing the order is " +
-                            "not available yet. Say in one short line (in Russian) that the order is saved and a manager will " +
-                            "confirm it.")
+                        setCartStatus(db, chatRow, "confirmed")
+                        outcome.orderLines = cart.getOrThrow().items |> map { item: CartItem => orderLineOf(item) } |> collectArray
                     } else if (let Some(pending) <- requestCartConfirmation(db, chatRow)) {
                         notices.add("🧾 Ваш заказ:\n\n${formatCartSummary(pending, discount)}")
                         notices.add(CART_CONFIRM_QUESTION)
@@ -548,7 +686,7 @@ public class Maxibot {
     }
 
     func routeWithModel(client: ChatAgent, messages: ArrayList<JsonObject>, named: ?String): JsonObject {
-        let tools = [customerStatusTool(), scrapeTool(), picturesTool()].concat(cartTools()) |> filter { tool: JsonObject =>
+        let tools = [customerStatusTool(), scrapeTool(), picturesTool()].concat(cartTools()).concat(orderTools()) |> filter { tool: JsonObject =>
             named.isNone() || jsonText((tool.get("function") ?? JsonObject()) as JsonObject ?? JsonObject(), "name") == (named ?? "")
         } |> map { tool: JsonObject => (tool as JsonValue).getOrThrow() } |> collectArrayList
         let choice: JsonValue = match (named) {
@@ -624,6 +762,7 @@ class CartToolOutcome {
     var result: ?JsonObject = None
     var autoContinue: ?(String, String) = None
     var morePartsPending = false
+    var orderLines: ?Array<OrderLine> = None
 }
 
 func cartResult(status: String, message: String): JsonObject {
