@@ -70,8 +70,11 @@ public class Db {
                 let command = LibC.mallocCString(script)
                 let result = PQexec(conn, command)
                 LibC.free(command)
-                check(result)
-                PQclear(result)
+                try {
+                    check(result)
+                } finally {
+                    PQclear(result)
+                }
             }
         }
     }
@@ -119,7 +122,6 @@ public class Db {
         let status = PQresultStatus(result)
         if (status != PGRES_COMMAND_OK && status != PGRES_TUPLES_OK) {
             let message = PQresultErrorMessage(result).toString()
-            PQclear(result)
             throw PgError(message.trimAscii())
         }
     }
