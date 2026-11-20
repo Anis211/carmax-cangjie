@@ -18,7 +18,13 @@ public class CartPlan {
     public var forcedTool: ?String = None
     public var forcedArgs = JsonObject()
     public var activeQueueItem: ?QueueItem = None
-    public var ambiguous = false
+    public var ambiguousCandidates = Array<VendorOffer>()
+    public var sideClarify: ?(String, String) = None
+    public var partClarify: ?(Array<ExtractedPart>, Int64) = None
+    public var countryGroups: ?(Array<CountryGroup>, ?String) = None
+    public var offerNarrowing = Array<VendorOffer>()
+    public var countryExpanded = false
+    public var brandRevealPending = false
     public var navView: ?OfferNavView = None
     public var navId = ""
     public var morePartsPending = false
@@ -28,7 +34,14 @@ public class CartPlan {
     public var shopParts: ?(String, Array<String>) = None
 
     public prop answered: Bool {
-        get() { navView.isSome() || setQuantity.isSome() || companionsPending.isSome() || kitAckPending }
+        get() {
+            navView.isSome() || setQuantity.isSome() || companionsPending.isSome() || kitAckPending || sideClarify.isSome() ||
+                partClarify.isSome() || countryExpanded || brandRevealPending || ambiguous
+        }
+    }
+
+    public prop ambiguous: Bool {
+        get() { !ambiguousCandidates.isEmpty() }
     }
 
     public prop inFlight: Bool {
@@ -47,9 +60,12 @@ func pendingQuestionText(message: String): String {
     String(runes[max(0, runes.size - PENDING_QUESTION_CHARS)..])
 }
 
+func numbered(names: Array<String>): String {
+    String.join((0..names.size) |> map { i: Int64 => "${i + 1}) ${names[i]}" } |> collectArray, delimiter: "\n")
+}
+
 func describeProposedList(names: Array<String>): String {
-    "Понял, ищу ${names.size} ${if (names.size == 1) { "позицию" } else { "позиции" }} по списку:\n" +
-        String.join((0..names.size) |> map { i: Int64 => "${i + 1}) ${names[i]}" } |> collectArray, delimiter: "\n") +
+    "Понял, ищу ${names.size} ${if (names.size == 1) { "позицию" } else { "позиции" }} по списку:\n${numbered(names)}" +
         "\n\nИщу по очереди. Если список неверный — скажите."
 }
 
@@ -85,6 +101,7 @@ public class CartPlanner {
                         plan.navView = view
                         plan.navId = snapshot.id
                         plan.notices.add(view.text)
+                        plan.countryGroups = (view.groups, view.expandedKey)
                         plan.queue = queue
                         plan.cart = cart
                         return plan
@@ -153,12 +170,93 @@ public class CartPlanner {
                 }
             }
         }
+        if (!consumed) {
+            if (let Some((query, axis)) <- readSideClarifyState(turn.lastAssistant)) {
+                if (let Some(queries) <- resolveSideAnswer(query, axis, text)) {
+                    let chatRow = row ?? chatRowFor(turn.chatId)
+                    plan.chatRowId = chatRow
+                    if (queries.size == 1) {
+                        plan.forcedTool = SCRAPE_TOOL
+                        plan.forcedArgs = jsonOf([("partName1", JsonString(queries[0])), ("rawSearchQuery", JsonString(queries[0]))])
+                        plan.queue = queue
+                        plan.cart = cart
+                        return plan
+                    }
+                    queue = startPartQueue(db, chatRow, queries)
+                    cart = getCart(db, chatRow)
+                    plan.notices.add("Понял, ищу ${queries.size} позиции:\n${numbered(queries)}\n\nИщу по очереди.")
+                    consumed = true
+                }
+            }
+        }
+        if (!consumed) {
+            if (let Some(state) <- readPartClarifyState(turn.lastAssistant)) {
+                if (let Some(resolved) <- resolveClarifyAnswer(state.items[state.index], text, state.options)) {
+                    let items = (0..state.items.size) |> map { i: Int64 =>
+                        ExtractedPart(if (i == state.index) { resolved } else { state.items[i] }, "", "high", "", [])
+                    } |> collectArray
+                    if (commitProposedList(plan, turn, items, task.isSome())) {
+                        plan.queue = queue
+                        plan.cart = cart
+                        return plan
+                    }
+                    queue = plan.queue
+                    cart = plan.cart
+                    consumed = true
+                }
+            }
+        }
+        var countryExpandedOffers: ?Array<VendorOffer> = None
+        if (!consumed && !turn.hasImages && row.isSome()) {
+            if (let Some(state) <- readCountryGroupState(turn.lastAssistant)) {
+                let chatRow = row.getOrThrow()
+                let offers = offersInPlay(db, chatRow, turn.loyaltyPercent)
+                let expandedOffers = state.expanded.flatMap { group: TaggedCountryGroup => resolveCountryGroupOffers(group, offers) }
+                countryExpandedOffers = expandedOffers
+                let pendingChoice = readBrandChoiceState(turn.lastAssistant)
+                let narrowed = firstSome(pendingChoice.flatMap { articles: Array<String> =>
+                    matchBrandChoiceCandidates(articles, offers) }) { => expandedOffers } ?? []
+                let rehydrate = { expandedKey: ?String =>
+                    let groups = state.groups |> filterMap { group: TaggedCountryGroup =>
+                        resolveCountryGroupOffers(group, offers).map { resolved: Array<VendorOffer> =>
+                            CountryGroup(group.key, group.label, ArrayList<VendorOffer>(resolved)) }
+                    } |> collectArray
+                    if (groups.size >= 2) { Some((groups, expandedKey)) } else { None<(Array<CountryGroup>, ?String)> }
+                }
+                if (isBrandRevealIntent(text)) {
+                    if (!offers.isEmpty()) {
+                        plan.notices.add(formatBrandReveal(if (narrowed.isEmpty()) { offers } else { narrowed }))
+                        plan.brandRevealPending = true
+                        if (narrowed.size >= 2) {
+                            plan.offerNarrowing = narrowed
+                        }
+                        plan.countryGroups = rehydrate(state.expanded.map { group: TaggedCountryGroup => group.key })
+                        consumed = true
+                    }
+                } else if (let Some(group) <- matchCountryGroupPick(state, text, pendingChoice.isNone() && state.expanded.isNone())) {
+                    if (let Some(resolved) <- resolveCountryGroupOffers(group, offers)) {
+                        plan.notices.add(formatCountryGroupExpansion(CountryGroup(group.key, group.label,
+                            ArrayList<VendorOffer>(resolved)), readChatRepairDiscount(db, chatRow)))
+                        if (resolved.size >= 2) {
+                            plan.offerNarrowing = resolved
+                        }
+                        plan.countryGroups = rehydrate(group.key)
+                        plan.countryExpanded = true
+                        consumed = true
+                    }
+                }
+            }
+        }
         let awaitingItem = queue.flatMap { q: PartQueue => q.current() }
         let awaitingSelection = awaitingItem.map { item: QueueItem => item.status == "searched" } ?? false
+        let renderedChoice = readBrandChoiceState(turn.lastAssistant)
+        let shownGroupOffers = countryExpandedOffers
+        let answeringRendered = awaitingItem.isNone() &&
+            (renderedChoice.isSome() || (shownGroupOffers.map { o: Array<VendorOffer> => o.size } ?? 0) > 0)
         if (let Some(chatRow) <- row) {
-            if ((navPick.isSome() || awaitingSelection) && !turn.hasImages && !consumed &&
+            if ((navPick.isSome() || awaitingSelection || answeringRendered) && !turn.hasImages && !consumed &&
                 (navPick.isSome() || !isVendorExpansionIntent(text))) {
-                if (navPick.isNone() && isSkipIntent(text)) {
+                if (navPick.isNone() && awaitingItem.isSome() && isSkipIntent(text)) {
                     let skipped = awaitingItem.getOrThrow()
                     setQueueItemStatus(db, skipped.id, "skipped")
                     plan.notices.add("Пропускаю: ${skipped.query}.")
@@ -176,7 +274,15 @@ public class CartPlanner {
                         case Some(pick) => OfferSelection(pick.offer, "offer_nav", false)
                         case None =>
                             let offers = offersInPlay(db, chatRow, turn.loyaltyPercent)
-                            matchOfferSelection(text, offers, offers.size)
+                            let choice = firstSome(renderedChoice.flatMap { articles: Array<String> =>
+                                matchBrandChoiceCandidates(articles, offers) }) { => shownGroupOffers } ?? []
+                            if (!choice.isEmpty()) {
+                                matchOfferSelection(text, choice, choice.size)
+                            } else if (awaitingSelection) {
+                                matchOfferSelection(text, offers, offers.size)
+                            } else {
+                                OfferSelection(None, "", false)
+                            }
                     }
                     if (let Some(offer) <- selection.offer) {
                         let typed = extractQuantity(text)
@@ -207,7 +313,7 @@ public class CartPlanner {
                         consumed = true
                         justPicked = true
                     } else if (selection.ambiguous) {
-                        plan.ambiguous = true
+                        plan.ambiguousCandidates = selection.candidates
                     }
                 }
             }
@@ -216,27 +322,36 @@ public class CartPlanner {
             let listText = stripVinTokens(text)
             let (parts, _) = parsePartList(listText)
             if (parts.size >= 2) {
-                var names = parts
+                var items = parts |> map { part: String => ExtractedPart(part, part, "high", "", []) } |> collectArray
+                var professional = false
                 if (let Some(model) <- task) {
                     let extracted = extractPartList(listText, model)
                     if (extracted.source == "llm" && !extracted.items.isEmpty()) {
-                        names = extracted.items |> map { item: ExtractedPart => professionalizePartName(item.partName, model)[0] } |>
-                            collectArray
+                        items = extracted.items
+                        professional = true
                     }
                 }
-                let chatRow = row ?? chatRowFor(turn.chatId)
-                plan.chatRowId = chatRow
-                queue = startPartQueue(db, chatRow, names)
-                cart = getCart(db, chatRow)
-                if (names.size >= 2) {
-                    plan.notices.add(describeProposedList(names))
+                if (commitProposedList(plan, turn, items, professional)) {
+                    plan.queue = queue
+                    plan.cart = cart
+                    return plan
                 }
+                queue = plan.queue
+                cart = plan.cart
             }
         }
         plan.queue = queue
         plan.cart = cart
         if (plan.ambiguous) {
             return plan
+        }
+        if (!consumed && queue.isNone()) {
+            if (let Some((query, axis)) <- detectAmbiguousPart(text)) {
+                plan.forcedTool = ASK_PART_SIDE_TOOL
+                plan.sideClarify = (query, axis)
+                plan.notices.add(buildSideClarificationQuestion(query, axis))
+                return plan
+            }
         }
         let pending = queue.flatMap { q: PartQueue => q.current() }
         if (let Some(item) <- pending) {
@@ -299,6 +414,30 @@ public class CartPlanner {
             plan.forcedTool = "review_cart"
         }
         plan
+    }
+
+    func commitProposedList(plan: CartPlan, turn: CartTurn, items: Array<ExtractedPart>, professional: Bool): Bool {
+        let chatRow = plan.chatRowId ?? chatRowFor(turn.chatId)
+        plan.chatRowId = chatRow
+        let uncertain = firstUncertainIndex(items)
+        if (uncertain >= 0) {
+            plan.forcedTool = ASK_PART_CLARIFY_TOOL
+            plan.partClarify = (items, uncertain)
+            plan.notices.add(items[uncertain].question)
+            return true
+        }
+        let names = items |> map { item: ExtractedPart =>
+            match (task) {
+                case Some(model) where professional => professionalizePartName(item.partName, model)[0]
+                case _ => item.partName
+            }
+        } |> collectArray
+        plan.queue = startPartQueue(db, chatRow, names)
+        plan.cart = getCart(db, chatRow)
+        if (names.size >= 2) {
+            plan.notices.add(describeProposedList(names))
+        }
+        false
     }
 
     func navRequestAction(snapshot: OfferNavSnapshot, request: JsonObject): ?NavAction {

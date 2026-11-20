@@ -557,6 +557,9 @@ public class OfferNavView {
     public OfferNavView(public let level: String, public let text: String, public let kind: String, public let groupCount: Int64,
         public let parent: ?String, public let next: ?String, public let offerIndexes: Array<Int64>) {}
 
+    public var groups = Array<CountryGroup>()
+    public var expandedKey: ?String = None
+
     public func descriptor(id: String): JsonObject {
         let link = { value: ?String => value.map { v: String => (JsonString(v) as JsonValue).getOrThrow() } ?? JsonNull() }
         jsonObjectOf([("id", JsonString(id)), ("level", JsonString(level)), ("kind", JsonString(kind)), ("parent", link(parent)),
@@ -595,8 +598,10 @@ public func renderOfferNavLevel(snapshot: OfferNavSnapshot, levelText: String, n
     let previous = if (page > 0) { formatOfferNavLevel(page - 1, None) } else { None<String> }
     if (group.isNone() && groups.size > 1) {
         let text = formatCountryGroupSummary(offers, snapshot.resolved, snapshot.discountPercent, now: now)
-        return OfferNavView(formatOfferNavLevel(page, None), withPageNotes(text, snapshot, page, offers), "groups", groups.size,
+        let view = OfferNavView(formatOfferNavLevel(page, None), withPageNotes(text, snapshot, page, offers), "groups", groups.size,
             previous, next, [])
+        view.groups = groups
+        return view
     }
     let index = group ?? 0
     if (index >= groups.size) {
@@ -607,9 +612,12 @@ public func renderOfferNavLevel(snapshot: OfferNavSnapshot, levelText: String, n
     let indexes = groups[index].offers.toArray() |> map { offer: VendorOffer =>
         ((0..snapshot.offers.size) |> filter { i: Int64 => refEq(snapshot.offers[i], offer) } |> first) ?? -1
     } |> collectArray
-    OfferNavView(formatOfferNavLevel(page, group), if (inside) { text } else { withPageNotes(text, snapshot, page, offers) },
+    let view = OfferNavView(formatOfferNavLevel(page, group), if (inside) { text } else { withPageNotes(text, snapshot, page, offers) },
         "offers", groups.size, if (inside) { formatOfferNavLevel(page, None) } else { previous }, if (inside) { None } else { next },
         indexes)
+    view.groups = groups
+    view.expandedKey = if (inside) { groups[index].key } else { None }
+    view
 }
 
 public class OfferNavTag {

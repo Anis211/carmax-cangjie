@@ -259,6 +259,9 @@ public class Maxibot {
         let notices = ArrayList<String>(plan.notices)
         let tags = ArrayList<String>()
         let footers = ArrayList<String>()
+        if (plan.ambiguous) {
+            notices.add(brandChoiceQuestion(plan.ambiguousCandidates, chatRow.flatMap { row: Int64 => latestSearch(db, row) }))
+        }
         if (plan.answered) {
             let reply = MaxibotReply(sanitizeClientText(String.join(notices.toArray(), delimiter: "\n\n").trimAscii()))
             if (let Some(view) <- plan.navView) {
@@ -359,14 +362,22 @@ public class Maxibot {
                 case "check_customer_status" => MaxibotReply(customerStatus(normalizeStatusCategories(arguments.get("categories")),
                     turn))
                 case "scrape_website" =>
-                    let forcedQuery = if (resumedQuery.isSome()) { resumedQuery } else {
+                    let sideQuery = jsonText(plan.forcedArgs, "partName1")
+                    let forcedQuery = if (resumedQuery.isSome()) {
+                        resumedQuery
+                    } else if (plan.activeQueueItem.isSome()) {
                         plan.activeQueueItem.map { item: QueueItem => item.query }
+                    } else if (plan.forcedTool == Some(SCRAPE_TOOL) && sideQuery != "") {
+                        sideQuery
+                    } else {
+                        None<String>
                     }
                     let searched = PartSearch(db, client, offers: partOffers).run(turn, chatRowFor(turn.chatId), arguments,
                         forcedQuery, stored, messages, inferred: if (expansionAsked) { saved } else { None },
                         substituteAllowed: substitutionResume.isNone())
                     carVin = searched.activeVin ?? carried
                     tags.add(searched.navTag)
+                    tags.add(searched.countryTag)
                     tags.add(vendorTierTag(searched.vendorTierArticle))
                     if (let Some(found) <- searched.substitution) {
                         tags.add(substitutionTag(found))
@@ -522,6 +533,28 @@ public class Maxibot {
         if (plan.morePartsPending) {
             tags.add(MORE_PARTS_TAG)
         }
+        if (let Some((query, axis)) <- plan.sideClarify) {
+            tags.add(sideClarifyTag(query, axis))
+        }
+        if (let Some((items, index)) <- plan.partClarify) {
+            tags.add(partClarifyTag(items, index))
+        }
+        tags.add(brandChoiceTag(if (plan.ambiguous) { plan.ambiguousCandidates } else { plan.offerNarrowing }))
+        if (let Some((groups, expandedKey)) <- plan.countryGroups) {
+            tags.add(countryGroupTag(groups, expandedKey))
+        }
+    }
+
+    func brandChoiceQuestion(candidates: Array<VendorOffer>, search: ?SavedSearch): String {
+        let brand = candidates[0].brand
+        let explanation = explainAnalogDifferences(db, candidates, search.map { s: SavedSearch => s.original.article } ?? "",
+            genaiClient(), partName: search.map { s: SavedSearch => s.original.name } ?? "")
+        let choices = if (explanation.ok) { explanation.text } else {
+            String.join((0..candidates.size) |> map { i: Int64 => "${i + 1}) ${candidates[i].brand}".trimAscii() } |> collectArray,
+                delimiter: "\n")
+        }
+        "У бренда ${brand} есть несколько вариантов этой детали:\n\n${choices}\n\n" +
+            (if (explanation.ok) { "Какой вариант взять — первый или второй?" } else { "Какой вариант взять?" })
     }
 
     func reserve(turn: MaxibotTurn, arguments: JsonObject, stored: ArrayList<JsonObject>, spokenTime: ?String,

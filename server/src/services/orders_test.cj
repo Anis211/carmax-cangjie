@@ -82,7 +82,7 @@ class OrdersTest {
             })
         let chat = "1000000001"
         let before = orderCount(db, 1)
-        for (text in ["тормозные колодки", "нет", "2", "это всё"]) {
+        for (text in ["передние тормозные колодки", "нет", "2", "это всё"]) {
             maxibot.answer(MaxibotTurn(chat, [text], 0, userId: 1))
         }
         let ordered = maxibot.answer(MaxibotTurn(chat, ["да"], 0, userId: 1))

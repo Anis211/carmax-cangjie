@@ -74,7 +74,8 @@ func offersByBrand(text: String, offers: Array<VendorOffer>): Array<VendorOffer>
 }
 
 public class OfferSelection {
-    public OfferSelection(public let offer: ?VendorOffer, public let matchedBy: String, public let ambiguous: Bool) {}
+    public OfferSelection(public let offer: ?VendorOffer, public let matchedBy: String, public let ambiguous: Bool,
+        public let candidates!: Array<VendorOffer> = []) {}
 }
 
 public func matchOfferSelection(text: String, offers: Array<VendorOffer>, displayedCount: Int64): OfferSelection {
@@ -91,7 +92,7 @@ public func matchOfferSelection(text: String, offers: Array<VendorOffer>, displa
     if (let Some(ordinal) <- findOrdinalValue(text, min(offers.size, max(1, displayedCount)))) {
         return OfferSelection(offers[ordinal - 1], "ordinal", false)
     }
-    OfferSelection(None, "", !brandHits.isEmpty())
+    OfferSelection(None, "", !brandHits.isEmpty(), candidates: brandHits)
 }
 
 public func resolvePhotoOffer(text: String, partData: JsonObject, offers: Array<VendorOffer>): ?(VendorOffer, String) {

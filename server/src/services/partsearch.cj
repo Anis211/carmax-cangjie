@@ -115,6 +115,7 @@ public class PartSearchReply {
     public var prompt: ?JsonObject = None
     public var activeVin: ?String = None
     public var navTag = ""
+    public var countryTag = ""
     public var offerNav: ?JsonObject = None
     public var vendorTierArticle = ""
     public var noMoreOffers = false
@@ -317,6 +318,7 @@ public class PartSearch {
         if (isSectionedOfferList(batch)) {
             return
         }
+        reply.countryTag = countryGroupTag(groupOffersByCountry(batch, resolved), None)
         let snapshot = OfferNavSnapshot()
         snapshot.oemNumber = original.article
         snapshot.offers = view.offers

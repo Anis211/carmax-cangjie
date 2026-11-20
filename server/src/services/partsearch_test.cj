@@ -99,7 +99,7 @@ class PartSearchTest {
                 }
                 result
             })
-        let asked = maxibot.answer(MaxibotTurn("1000000001", ["тормозные колодки"], 0, userId: 1))
+        let asked = maxibot.answer(MaxibotTurn("1000000001", ["передние тормозные колодки"], 0, userId: 1))
         @Expect(asked.text.contains("ремонт будете делать у нас в сервисе?"), true)
         @Expect(jsonText(asked.prompt ?? JsonObject(), "kind"), PROMPT_REPAIR_DISCOUNT)
         @Expect(jobs.size, 0)
