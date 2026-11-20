@@ -258,6 +258,7 @@ public class Maxibot {
         }
         let notices = ArrayList<String>(plan.notices)
         let tags = ArrayList<String>()
+        let footers = ArrayList<String>()
         if (plan.answered) {
             let reply = MaxibotReply(sanitizeClientText(String.join(notices.toArray(), delimiter: "\n\n").trimAscii()))
             if (let Some(view) <- plan.navView) {
@@ -280,7 +281,20 @@ public class Maxibot {
         }
         let expansionAsked = saved.isSome() && isVendorExpansionIntent(lastText)
         let showMore = jsonTruthy(turn.args.get("showMore"))
-        let freshLookup = requiresFreshCatalogLookup(lastText, turn.imageCount) || expansionAsked || showMore
+        let freshLookup = requiresFreshCatalogLookup(lastText, turn.imageCount, lastAssistant: lastAssistant) || expansionAsked ||
+            showMore
+        let clock = describeBusinessNow()
+        let spokenTime = if (isAwaitingReservationSlot(lastAssistant)) { resolveSpokenTime(lastText) } else { None<String> }
+        if (let Some(time) <- spokenTime) {
+            messages.add(jsonOf([("role", JsonString("user")), ("content", JsonString("[SYSTEM_NOTE] The customer's reply resolves " +
+                "to ${time} (business hours are ${clock.openTime}-${clock.closeTime}, it is now ${clock.time} on ${clock.date} " +
+                "${clock.offset}). Use \"${time}\" as the reservation time -- do not ask the customer to disambiguate it." +
+                (if (time < clock.time) { " That hour has already passed today, so it can only mean ${clock.tomorrow} (or a " +
+                "later day) -- confirm the day with the customer before booking." } else { "" })))]))
+        }
+        let dateReverification = readReservationStage(lastAssistant) == "date" && looksLikeDateReply(lastText)
+        let slotReply = isAwaitingReservationSlot(lastAssistant) && !lastAssistant.contains("Запись сохранена в личном кабинете") &&
+            (looksLikeDateReply(lastText) || spokenTime.isSome() || normalizeLicencePlate(extractPlateToken(lastText))[1])
         let pickTool = if (saved.isSome() && isBareOrdinalReply(lastText) &&
             findOrdinalValue(lastText, saved.getOrThrow().analogs.size).isSome()) {
             Some(if (plan.inFlight) { "add_to_cart" } else { ORDER_PARTS_TOOL })
@@ -293,12 +307,17 @@ public class Maxibot {
             SCRAPE_TOOL
         } else if (plan.forcedTool.isSome()) {
             plan.forcedTool
-        } else if (substitutionResume.isSome() || freshLookup) {
+        } else if (substitutionResume.isSome()) {
+            SCRAPE_TOOL
+        } else if (dateReverification || slotReply) {
+            RESERVATION_TOOL
+        } else if (freshLookup) {
             SCRAPE_TOOL
         } else {
             pickTool
         }
         let bareName = if (forced == Some(SCRAPE_TOOL) && freshLookup && !expansionAsked && !showMore && plan.forcedTool.isNone() &&
+            !dateReverification &&
             !plan.inFlight && substitutionResume.isNone() && resumedQuery.isNone() && turn.imageCount == 0 && turn.texts.size == 1 &&
             extractVin(lastText).isNone() && HashSet<String>(collectHistoryVins(stored)).size <= 1) {
             bareSearchName(lastText)
@@ -409,6 +428,20 @@ public class Maxibot {
                     placed
                 case "submit_contact_phone" =>
                     MaxibotReply(phraseToolResult(client, messages, routed, call, submitPhone(turn, jsonText(arguments, "phone"))))
+                case "make_reservation" =>
+                    let booking = reserve(turn, arguments, stored, spokenTime, clock, loyalty, client)
+                    if (booking.stage != "") {
+                        tags.add(reservationStageTag(booking.stage))
+                    }
+                    if (booking.footer != "") {
+                        footers.add(booking.footer)
+                    }
+                    let booked = MaxibotReply(match (booking.result) {
+                        case Some(result) => phraseToolResult(client, messages, routed, call, result, instruction: booking.instruction)
+                        case None => booking.text
+                    })
+                    booked.orderStatus = booking.result.map { result: JsonObject => jsonText(result, "status") } ?? ""
+                    booked
                 case "verify_contact_code" =>
                     let verified = verifyCode(turn, jsonText(arguments, "code"), stored, loyalty, tags)
                     let placed = MaxibotReply(phraseToolResult(client, messages, routed, call, verified))
@@ -418,6 +451,7 @@ public class Maxibot {
             }
         }
         notices.add(reply.text)
+        notices.add(all: footers)
         reply.text = sanitizeClientText(String.join(notices.toArray() |> map { part: String => part.trimAscii() } |>
             filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"))
         plan.morePartsPending = morePartsPending
@@ -487,6 +521,256 @@ public class Maxibot {
         }
         if (plan.morePartsPending) {
             tags.add(MORE_PARTS_TAG)
+        }
+    }
+
+    func reserve(turn: MaxibotTurn, arguments: JsonObject, stored: ArrayList<JsonObject>, spokenTime: ?String,
+        clock: BusinessClock, loyalty: Float64, client: ChatAgent): BookingOutcome {
+        let booking = BookingOutcome()
+        let date = jsonText(arguments, "date").trimAscii()
+        let time = spokenTime ?? jsonText(arguments, "time").trimAscii()
+        let hours = resolveBookingHours(arguments.get("duration"))
+        if (date == "" || date == "nothing") {
+            booking.result = cartResult("missing_date", "No date was given. Today is ${clock.date} (${clock.time}, ${clock.timeZone} " +
+                "${clock.offset}). Ask the customer which day they want to come in, then call make_reservation again with a " +
+                "YYYY-MM-DD date that is today or later.")
+            return booking
+        }
+        let slot = checkBookingSlot(date, time, clock)
+        if (!slot.ok) {
+            let result = cartResult("past_datetime", "${slot.reason} Offer ${slot.suggestedDate} at ${slot.suggestedTime} (or ask " +
+                "which other day suits them). Apologise briefly, state the current time, and do NOT call make_reservation again in " +
+                "this turn -- wait for the customer to name a new day or time first.")
+            for ((key, value) in [("code", slot.code), ("currentDate", clock.date), ("currentTime", clock.time),
+                ("timeZone", clock.timeZone), ("utcOffset", clock.offset), ("openingHours", "${clock.openTime}-${clock.closeTime}"),
+                ("earliestAvailableToday", clock.earliestToday ?? ""), ("suggestedDate", slot.suggestedDate),
+                ("suggestedTime", slot.suggestedTime)]) {
+                result.put(key, JsonString(value))
+            }
+            booking.result = result
+            booking.stage = "date"
+            return booking
+        }
+        if (db.json("select id::text from calendar where date = $1::date", [date]) is JsonNull) {
+            booking.result = cartResult("error", "На ${date} нет данных о расписании.")
+            booking.stage = "date"
+            return booking
+        }
+        if (bookingMinutes(time).isNone()) {
+            let capacity = summarizeDayCapacity(db, date, clock)
+            let dayOver = jsonTruthy(capacity.get("dayOver"))
+            capacity.put("status", JsonString(if (dayOver) { "day_over" } else { "success" }))
+            capacity.put("message", JsonString(if (dayOver) {
+                "${date} is over -- it is already ${clock.time} (${clock.timeZone}, ${clock.offset}) and every slot for that day " +
+                    "has passed. Offer ${clock.tomorrow} instead, from ${clock.openTime}."
+            } else {
+                "Availability on ${date}. Offer ONLY the times in freeSlots -- any hour missing from it has either been taken " +
+                    "or has already passed today."
+            }))
+            for ((key, value) in [("requestedDate", date), ("currentDate", clock.date), ("currentTime", clock.time),
+                ("timeZone", clock.timeZone), ("utcOffset", clock.offset)]) {
+                capacity.put(key, JsonString(value))
+            }
+            booking.result = capacity
+            booking.instruction = "INSTRUCTION: Summarize availability in a friendly, customer-friendly way. Do not mention " +
+                "'capacity', 'boxes', 'slots', mechanics, or any technical terms. Just list the start times that are still open and " +
+                "ask which one suits them. Never offer a time that is not in freeSlots, and never offer an hour that has already " +
+                "passed today."
+            return booking
+        }
+        let end = addHoursToTime(time, hours)
+        let overlapping = if (validateBookingWindow(time, end).isNone()) { countOverlappingBookings(db, date, time, end) } else { 0 }
+        let refusal = validateBookingWindow(time, end) ?? (if (overlapping >= REPAIR_BOX_CAPACITY) {
+            "All repair boxes are taken for that time. Please choose another time."
+        } else {
+            ""
+        })
+        if (refusal != "") {
+            let result = cartResult("fail", "The Reason of the Fail: ${refusal}")
+            result.put("capacity", JsonInt(REPAIR_BOX_CAPACITY))
+            result.put("bookedDuringWindow", JsonInt(overlapping))
+            booking.result = result
+            return booking
+        }
+        let userId = turn.userId ?? return booking.ask(cartResult("needs_phone", "This customer has no account yet. Ask for their " +
+            "phone number, then call submit_contact_phone."))
+        let cars = loadClientCars(db, userId)
+        let wantedVin = jsonText(arguments, "vin").trimAscii().toAsciiUpper()
+        let matching = if (wantedVin == "" || wantedVin == "NOTHING") { cars } else {
+            cars |> filter { car: JsonObject => jsonText(car, "vin").trimAscii().toAsciiUpper() == wantedVin } |> collectArray
+        }
+        let car = if (matching.size == 1) { Some(matching[0]) } else { None<JsonObject> }
+        var (plate, plateValid) = normalizeLicencePlate(jsonText(arguments, "licensePlate"))
+        if (!plateValid) {
+            if (let Some(found) <- car) {
+                (plate, plateValid) = normalizeLicencePlate(jsonText(found, "license_plate"))
+            }
+        }
+        if (car.isNone() || !plateValid) {
+            booking.stage = "vehicle"
+            booking.text = if (cars.isEmpty()) {
+                "Не нашёл в базе автомобиль для этой записи. Укажите, пожалуйста, VIN обслуживаемого автомобиля."
+            } else if (car.isNone()) {
+                "Не удалось однозначно определить автомобиль по этому VIN. Подтвердите, пожалуйста, VIN, чтобы я мог завершить " +
+                    "запись на нужный автомобиль."
+            } else {
+                let parts = date.split("-")
+                "Чтобы записать вас на ${parts[2]}.${parts[1]}.${parts[0]} в ${time}, напишите, пожалуйста, гос. номер автомобиля " +
+                    "(например, 123ABC01) — по нему мастер найдёт вашу машину, когда вы приедете."
+            }
+            return booking
+        }
+        let bookedCar = car.getOrThrow()
+        let named = match (arguments.get("repairPartsIds")) {
+            case Some(list: JsonArray) => list.getItems() |> map { id: JsonValue => jsonScalar(id).trimAscii() } |> collectArray
+            case _ => Array<String>()
+        }
+        var orderIds = HashSet<String>(named.concat(extractOrderIdsFromHistory(stored)) |> filter { id: String => id != "" } |>
+            collectArray).toArray()
+        if (orderIds.isEmpty()) {
+            orderIds = jsonObjects(db.json("select coalesce(jsonb_agg(jsonb_build_object('id', order_id) order by id), '[]')::text " +
+                "from part_orders where user_id = $1::int and reservation_id is null and (purchase_date is null or purchase_date >= " +
+                "now() - interval '${UNBOOKED_ORDER_DAYS} days')", [userId.toString()])).toArray() |> map { row: JsonObject =>
+                jsonText(row, "id") } |> collectArray
+        }
+        let available = jsonObjects(db.json("select coalesce(jsonb_agg(jsonb_build_object('id', i.part_id, 'itemId', i.id, 'name', " +
+            "i.name, 'article', i.article, 'quantity', i.quantity, 'price', i.price, 'arrival', i.arrival_date, 'status', i.status, " +
+            "'purchased', o.purchase_date) order by i.id), '[]')::text from part_orders o join part_order_items i on " +
+            "i.part_order_id = o.id where o.user_id = $1::int and o.order_id = any($2::text[])", [userId.toString(),
+            textArrayLiteral(orderIds)]))
+            .toArray()
+        let orderedNames = available |> map { part: JsonObject => jsonText(part, "name") } |> collectArray
+        let searchedNames = savedSearches(chatRowFor(turn.chatId)) |> map { s: SavedSearch => s.original.name } |>
+            filter { name: String => name != "" } |> collectArray
+        let (perPart, _) = derivePerPartWorks(orderedNames)
+        let workLabels = HashSet<String>(perPart |> map { work: PlannedWork => lower(work.serviceType) } |> collectArray)
+        let extras = ArrayList<String>()
+        for (raw in (match (arguments.get("serviceTypes")) { case Some(list: JsonArray) => list.getItems() |> map { v: JsonValue =>
+            jsonScalar(v).trimAscii() } |> collectArray
+            case _ => Array<String>() }) where raw != "" && workLabels.add(lower(raw))) {
+            extras.add(raw)
+        }
+        let planned = ArrayList<PlannedWork>(perPart)
+        for (extra in extras) {
+            planned.add(PlannedWork(extra, ""))
+        }
+        if (perPart.isEmpty() && extras.isEmpty()) {
+            let (fallback, _) = deriveServiceTypes(if (orderedNames.isEmpty()) { searchedNames } else { orderedNames })
+            for (serviceType in fallback) {
+                planned.add(PlannedWork(serviceType, ""))
+            }
+        }
+        if (planned.isEmpty()) {
+            booking.result = cartResult("missing_details", "No work type could be determined -- this customer has ordered nothing " +
+                "and searched for nothing in this conversation. Ask them what the car needs doing, then call make_reservation again.")
+            return booking
+        }
+        let descriptions = serviceDescriptions(client, available, planned.toArray()) ?? return booking.ask(cartResult("error",
+            "Could not process reservation details. Please try again."))
+        let reservationId = persistReservation(userId, bookedCar, plate, date, time, end, loyalty, orderIds, available,
+            planned.toArray(), descriptions)
+        if (let Some(stream) <- events) {
+            stream.publish("booking.created", reservationId, version: DateTime.now().toUnixTimeStamp().toMilliseconds())
+        }
+        booking.footer = formatRepairArrivalAddresses()
+        let result = cartResult("success", "Successfully created a reservation for ${date} at ${time} (${clock.timeZone}, " +
+            "${clock.offset}). Confirm that exact date and time back to the customer. Do NOT write the shop addresses yourself " +
+            "-- both are appended to your reply automatically. End your own text right after the confirmation so they read as " +
+            "the closing lines.")
+        result.put("serviceTypes", JsonArray(planned.toArray() |> map { work: PlannedWork => (JsonString(work.serviceType) as JsonValue)
+            .getOrThrow() } |> collectArrayList))
+        booking.result = result
+        booking
+    }
+
+    func serviceDescriptions(client: ChatAgent, parts: Array<JsonObject>, planned: Array<PlannedWork>): ?HashMap<String, String> {
+        let partsList = if (parts.isEmpty()) { "No parts selected." } else {
+            String.join(parts |> map { p: JsonObject => "- ID: \"${jsonScalar(p.get("id"))}\", Name: \"${jsonText(p, "name")}\", " +
+                "Part Number: \"${jsonText(p, "article")}\", Quantity: ${jsonScalar(p.get("quantity"))}, Unit Price: " +
+                "${jsonScalar(p.get("price"))}, Arrival Date: \"${jsonScalar(p.get("arrival"))}\", Status: \"${jsonText(p, "status")}\""
+            } |> collectArray, delimiter: "\n")
+        }
+        let required = String.join(planned |> map { work: PlannedWork => "- \"${work.serviceType}\"" + (if (work.partName != "") {
+            " — for the part: ${work.partName}" } else { " — extra work the customer asked for, no part attached" }) } |> collectArray,
+            delimiter: "\n")
+        let prompt = "You are a reservation assistant. Use ONLY the parts provided below. DO NOT invent, guess, or fabricate any " +
+            "part details.\nAVAILABLE PARTS (use these EXACTLY — do not change names, IDs, prices, or quantities):\n${partsList}\n" +
+            "REQUIRED SERVICE TYPES (one job per ordered part — write a description for every one):\n${required}\nYou are " +
+            "writing the human-readable description of each job. Which part belongs\nto which job is decided by the backend from " +
+            "the part names, NOT by you — the\nparts list above is context so your wording matches the actual work.\n" +
+            "INSTRUCTIONS:\n1. Return a JSON object with \"confirmationMessage\" and \"services\".\n2. Return one entry per service " +
+            "type in the required list, each with:\n   - \"serviceType\": the exact string from the required list above, unchanged" +
+            "\n   - \"description\": one short sentence describing that job, in Russian\n3. Do NOT invent service types, and do NOT " +
+            "drop any from the list.\n4. NEVER mention prices, quantities, part ids, or a mechanic's name.\n5. Output ONLY valid " +
+            "JSON. No markdown, no extra text.\nExample output structure:\n{\n  \"confirmationMessage\": \"Готово.\",\n  " +
+            "\"services\": [\n    {\n      \"serviceType\": \"Замена масла и масляного фильтра\",\n      \"description\": " +
+            "\"Замена моторного масла и масляного фильтра.\"\n    }\n  ]\n}"
+        let reply = try {
+            client.chat(ArrayList<JsonObject>([jsonOf([("role", JsonString("user")), ("content", JsonString(prompt))])]),
+                jsonOf([("response_format", jsonOf([("type", JsonString("json_object"))]))]))
+        } catch (e: AiError) {
+            println("[Reservation] service plan call failed (${e.code})")
+            return None
+        }
+        let services = parseServicePlan(jsonText(firstMessage(reply), "content")) ?? return None
+        HashMap<String, String>(services)
+    }
+
+    func persistReservation(userId: Int64, car: JsonObject, plate: String, date: String, start: String, end: String,
+        loyalty: Float64, orderIds: Array<String>, parts: Array<JsonObject>, planned: Array<PlannedWork>,
+        descriptions: HashMap<String, String>): Int64 {
+        let partsByName = HashMap<String, JsonObject>()
+        for (part in parts) {
+            partsByName[lower(jsonText(part, "name").trimAscii())] = part
+        }
+        let works = ArrayList<(String, String, Array<JsonObject>)>()
+        let attached = HashSet<String>()
+        for (work in planned) {
+            let matched = if (work.partName == "") { Array<JsonObject>() } else {
+                partsByName.get(lower(work.partName.trimAscii())).map { p: JsonObject => [p] } ?? []
+            }
+            for (part in matched) {
+                attached.add(jsonScalar(part.get("id")))
+            }
+            works.add((work.serviceType, descriptions.get(work.serviceType) ?? work.serviceType, matched))
+        }
+        for (part in parts where !attached.contains(jsonScalar(part.get("id")))) {
+            works.add(("Установка: ${jsonText(part, "name")}", "Установка детали «${jsonText(part, "name")}».", [part]))
+        }
+        db.transaction<Int64> {
+            let id = Int64.parse(jsonScalar(db.json("insert into reservations (reservation_id, date, start_time, end_time, client_id, " +
+                "client_phone, client_name, client_email, client_car_vin, client_car_make, client_car_model, client_car_year, " +
+                "client_car_color, client_car_license_plate, client_discount_percent) select 'pending-' || md5(random()::text || " +
+                "clock_timestamp()::text), ($1::date)::timestamp at time zone $2, $3, $4, u.id, coalesce(u.phone, ''), u.name, " +
+                "u.email, $5, nullif($6, ''), nullif($7, ''), $8::int, nullif($9, ''), $10, $11::numeric from users u where " +
+                "u.id = $12::int returning id::text", [date, businessTimeZone(), start, end, jsonText(car, "vin"), jsonText(car, "make"),
+                jsonText(car, "model"), Int64.tryParse(jsonScalar(car.get("year"))).map { y: Int64 => y.toString() }, jsonText(car, "color"),
+                plate, loyalty.toString(), userId.toString()])))
+            db.query("update reservations set reservation_id = id::text where id = $1::int", [id.toString()])
+            db.query("update cars set license_plate = $2 where id = $1::int", [jsonScalar(car.get("id")), plate])
+            db.query("update part_orders set reservation_id = $1::int where user_id = $2::int and reservation_id is null and " +
+                "order_id = any($3::text[])", [id.toString(), userId.toString(), textArrayLiteral(orderIds)])
+            for ((serviceType, description, workParts) in works) {
+                let workId = jsonScalar(db.json("insert into reservation_repair_works (reservation_id, work_id, service_type, " +
+                    "description, cost, cost_status) values ($1::int, 'pending', $2, $3, 0, 'pending') returning id::text",
+                    [id.toString(), serviceType, if (description == "") { "No description" } else { description }]))
+                db.query("update reservation_repair_works set work_id = id::text where id = $1::int", [workId])
+                for (part in workParts) {
+                    let status = match (jsonText(part, "status")) {
+                        case "shipped" => "ordered"
+                        case "" => "pending"
+                        case other => other
+                    }
+                    db.query("insert into reservation_repair_items (reservation_repair_work_id, part_order_item_id, item_id, name, " +
+                        "part_number, quantity, unit_price, total_price, price_status, purchase_date, arrival_date, status) values " +
+                        "($1::int, $2::int, $3, $4, $5, $6::int, $7::numeric, $7::numeric * $6::int, case when $7::numeric > 0 then " +
+                        "case when $10 = 'installed' then 'final' else 'estimated' end else 'pending' end, nullif($8, '')::timestamptz, " +
+                        "nullif($9, '')::timestamptz, $10)", [workId, jsonScalar(part.get("itemId")), jsonScalar(part.get("id")),
+                        jsonText(part, "name"), jsonText(part, "article"), jsonScalar(part.get("quantity")), jsonScalar(part.get("price")),
+                        jsonScalar(part.get("purchased")), jsonScalar(part.get("arrival")), status])
+                }
+            }
+            id
         }
     }
 
@@ -686,7 +970,7 @@ public class Maxibot {
     }
 
     func routeWithModel(client: ChatAgent, messages: ArrayList<JsonObject>, named: ?String): JsonObject {
-        let tools = [customerStatusTool(), scrapeTool(), picturesTool()].concat(cartTools()).concat(orderTools()) |> filter { tool: JsonObject =>
+        let tools = [customerStatusTool(), scrapeTool(), picturesTool()].concat(cartTools()).concat(orderTools()).concat([reservationTool()]) |> filter { tool: JsonObject =>
             named.isNone() || jsonText((tool.get("function") ?? JsonObject()) as JsonObject ?? JsonObject(), "name") == (named ?? "")
         } |> map { tool: JsonObject => (tool as JsonValue).getOrThrow() } |> collectArrayList
         let choice: JsonValue = match (named) {
@@ -698,8 +982,11 @@ public class Maxibot {
     }
 
     func phraseToolResult(client: ChatAgent, messages: ArrayList<JsonObject>, routed: JsonObject, call: JsonObject,
-        result: JsonObject): String {
+        result: JsonObject, instruction!: String = ""): String {
         let replyMessages = ArrayList<JsonObject>(messages)
+        if (instruction != "") {
+            replyMessages.add(jsonOf([("role", JsonString("user")), ("content", JsonString(instruction))]))
+        }
         replyMessages.add(routed)
         replyMessages.add(jsonOf([("role", JsonString("tool")), ("tool_call_id", call.get("id") ?? JsonNull()),
             ("name", JsonString(jsonText((call.get("function") ?? JsonObject()) as JsonObject ?? JsonObject(), "name"))),
@@ -755,6 +1042,24 @@ public class Maxibot {
                 [chatRowFor(chatId).toString(), clip(userText, MAX_STORED_TEXT) ?? "", clip(reply, MAX_STORED_TEXT) ?? ""])
             ()
         }
+    }
+}
+
+func textArrayLiteral(values: Array<String>): String {
+    let quoted = values |> map { value: String => "\"" + value.replace("\\", "").replace("\"", "") + "\"" } |> collectArray
+    "{" + String.join(quoted, delimiter: ",") + "}"
+}
+
+class BookingOutcome {
+    var result: ?JsonObject = None
+    var text = ""
+    var stage = ""
+    var footer = ""
+    var instruction = ""
+
+    func ask(result: JsonObject): BookingOutcome {
+        this.result = result
+        this
     }
 }
 

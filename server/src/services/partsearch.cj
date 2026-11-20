@@ -51,12 +51,18 @@ public func isBareOrdinalReply(text: String): Bool {
         (ORDINAL_STEMS |> any { stem: String => token.startsWith(stem) })
 }
 
-public func requiresFreshCatalogLookup(latestText: String, imageCount: Int64): Bool {
+public func requiresFreshCatalogLookup(latestText: String, imageCount: Int64, lastAssistant!: String = ""): Bool {
     if (imageCount > 0) {
         return true
     }
     let latest = latestText.trimAscii()
-    if (latest == "" || isBareOrdinalReply(latest)) {
+    if (latest == "") {
+        return false
+    }
+    if (isAwaitingReservationSlot(lastAssistant) && PART_OR_LIVE_CATALOG_TERM.find(lower(latest)).isNone()) {
+        return false
+    }
+    if (isBareOrdinalReply(latest)) {
         return false
     }
     if (looksLikeArticle(latest)) {

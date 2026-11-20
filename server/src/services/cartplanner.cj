@@ -212,7 +212,7 @@ public class CartPlanner {
                 }
             }
         }
-        if (!plan.ambiguous && !consumed) {
+        if (!plan.ambiguous && !consumed && !isAwaitingReservationSlot(turn.lastAssistant)) {
             let listText = stripVinTokens(text)
             let (parts, _) = parsePartList(listText)
             if (parts.size >= 2) {
