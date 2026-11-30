@@ -21,11 +21,37 @@ const GEMINI_SKIP_SIGNATURE = "skip_thought_signature_validator"
 const RESPONSES_OUTPUT = "_responses_output"
 const CALL_BUDGET = "call_budget_ms"
 const API_MODE = "api_mode"
+public const BUDGET_CLASS = "budget_class"
+public const ROUTING_CALL = "routing"
+public const REPLY_CALL = "reply"
+public const TURN_BUDGET_EXHAUSTED = "turn_budget_exhausted"
+public const CALL_BUDGET_EXHAUSTED = "chat_call_budget_exhausted"
 const TRANSPORT_ERROR = "transport"
+const DEFAULT_TURN_BUDGET_MILLIS = 200_000
+const DEFAULT_REPLY_RESERVE_MILLIS = 20_000
+const DEFAULT_ROUTING_TIMEOUT_MILLIS = 40_000
+const DEFAULT_ROUTING_BUDGET_MILLIS = 45_000
 let BACKOFF_BASE = Duration.millisecond * 500
 let BACKOFF_MAX = Duration.second * 8
 let PERMANENT_QUOTA_CODES = ["insufficient_quota", "credit_balance_exhausted", "billing_hard_limit_reached"]
-let INTERNAL_OPTIONS = [CALL_BUDGET, API_MODE]
+let INTERNAL_OPTIONS = [CALL_BUDGET, API_MODE, BUDGET_CLASS]
+
+func envMillis(name: String, fallback: Int64): Duration {
+    Duration.millisecond * (Int64.tryParse(getVariable(name) ?? "") ?? fallback)
+}
+
+public func turnBudget(): Duration {
+    envMillis("USER_QUESTION_TURN_BUDGET_MS", DEFAULT_TURN_BUDGET_MILLIS)
+}
+
+public func replyReserve(): Duration {
+    envMillis("USER_QUESTION_REPLY_RESERVE_MS", DEFAULT_REPLY_RESERVE_MILLIS)
+}
+
+public func isBudgetFailure(error: AiError): Bool {
+    [TURN_BUDGET_EXHAUSTED, CALL_BUDGET_EXHAUSTED, DEADLINE_EXCEEDED].contains(error.code) ||
+        error.message.toAsciiLower().contains("timeout") || error.message.toAsciiLower().contains("timed out")
+}
 
 public struct ChatTarget {
     public ChatTarget(public let provider: String, public let baseUrl: String, public let model: String,
@@ -58,18 +84,32 @@ class TokenBucket {
 let chatBucket = TokenBucket(CHAT_REQUESTS_PER_MINUTE / 60.0, CHAT_REQUESTS_PER_MINUTE)
 
 public class ChatAgent {
+    public var turnDeadline: ?MonoTime = None
+
     public ChatAgent(let primary: ChatTarget, let fallback: ?ChatTarget, let transport: Transport,
         let backoffBase!: Duration = BACKOFF_BASE) {}
 
+    public prop enrichmentDeadline: ?MonoTime {
+        get() { turnDeadline.map { end: MonoTime => end - replyReserve() } }
+    }
+
     public func chat(messages: ArrayList<JsonObject>, options: JsonObject): JsonObject {
-        let budget = budgetOf(options)
+        let routing = jsonText(options, BUDGET_CLASS) == ROUTING_CALL
+        let budget = match (budgetOf(options)) {
+            case Some(given) => Some(given)
+            case None where routing => Some(envMillis("USER_QUESTION_ROUTING_BUDGET_MS", DEFAULT_ROUTING_BUDGET_MILLIS))
+            case None => None<Duration>
+        }
         let fallbackTarget = match (fallback) {
             case Some(target) => target
-            case None => return withBackoff(deadlineOf(budget), isRetryable) { => complete(primary, messages, options, budget) }
+            case None =>
+                let callEnd = deadlineOf(budget)
+                return withBackoff(callEnd, isRetryable) { => complete(primary, messages, options, callEnd) }
         }
         try {
-            withBackoff(deadlineOf(budget), { e: AiError => e.status != 429 && isRetryable(e) }) {
-                => complete(primary, messages, options, budget)
+            let callEnd = deadlineOf(budget)
+            withBackoff(callEnd, { e: AiError => e.status != 429 && isRetryable(e) }) {
+                => complete(primary, messages, options, callEnd)
             }
         } catch (e: AiError) {
             if (!isFailoverWorthy(e)) {
@@ -78,7 +118,35 @@ public class ChatAgent {
             println("[llm.failover] ${primary.provider} -> ${fallbackTarget.provider} ${fallbackTarget.model}: ${e.message}")
             let retargeted = jsonCopy(options)
             retargeted.put("model", JsonString(fallbackTarget.model))
-            withBackoff(deadlineOf(budget), isRetryable) { => complete(fallbackTarget, messages, retargeted, budget) }
+            let callEnd = deadlineOf(budget)
+            withBackoff(callEnd, isRetryable) { => complete(fallbackTarget, messages, retargeted, callEnd) }
+        }
+    }
+
+    func attemptDeadline(options: JsonObject, callEnd: ?MonoTime): MonoTime {
+        let budgetClass = jsonText(options, BUDGET_CLASS)
+        let ceiling = if (budgetClass == ROUTING_CALL) {
+            envMillis("USER_QUESTION_ROUTING_TIMEOUT_MS", DEFAULT_ROUTING_TIMEOUT_MILLIS)
+        } else {
+            envMillis("USER_QUESTION_CHAT_TIMEOUT_MS", DEFAULT_CALL_TIMEOUT_MILLIS)
+        }
+        let turnEnd = if (budgetClass == REPLY_CALL) { turnDeadline } else { enrichmentDeadline }
+        let now = MonoTime.now()
+        if (let Some(end) <- turnEnd) {
+            if (end <= now && (callEnd.map { c: MonoTime => c > end } ?? true)) {
+                throw AiError(0, "Chat provider budget for this turn is spent", code: TURN_BUDGET_EXHAUSTED)
+            }
+        }
+        if (let Some(end) <- callEnd) {
+            if (end <= now) {
+                throw AiError(0, "Chat provider budget for this call is spent", code: CALL_BUDGET_EXHAUSTED)
+            }
+        }
+        [turnEnd, callEnd] |> fold(now + ceiling) { soonest: MonoTime, end: ?MonoTime =>
+            match (end) {
+                case Some(value) where value < soonest => value
+                case _ => soonest
+            }
         }
     }
 
@@ -86,13 +154,11 @@ public class ChatAgent {
         withRetries(CHAT_RETRIES, backoffBase, deadline, retryable, call)
     }
 
-    func complete(target: ChatTarget, messages: ArrayList<JsonObject>, options: JsonObject, budget: ?Duration): JsonObject {
+    func complete(target: ChatTarget, messages: ArrayList<JsonObject>, options: JsonObject, callEnd: ?MonoTime): JsonObject {
+        let deadline = attemptDeadline(options, callEnd)
         let prepared = withThinkingGuard(jsonCopy(options))
         let model = nonEmpty(Some(jsonText(prepared, "model"))) ?? target.model
         prepared.put("model", JsonString(model))
-        let callTimeout = Duration.millisecond * (Int64.tryParse(getVariable("USER_QUESTION_CHAT_TIMEOUT_MS") ?? "") ??
-            DEFAULT_CALL_TIMEOUT_MILLIS)
-        let deadline = MonoTime.now() + shorter(callTimeout, budget ?? callTimeout)
         let responses = usesResponsesApi(prepared)
         let (path, body) = if (responses) {
             ("responses", toResponsesParams(messages, prepared))
@@ -195,7 +261,7 @@ public func isRetryable(error: AiError): Bool {
 }
 
 public func isFailoverWorthy(error: AiError): Bool {
-    error.code == DEADLINE_EXCEEDED || isRetryable(error)
+    error.code == DEADLINE_EXCEEDED || error.code == CALL_BUDGET_EXHAUSTED || isRetryable(error)
 }
 
 func providerErrorCode(body: String): String {

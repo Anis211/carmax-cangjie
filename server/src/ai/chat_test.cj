@@ -159,3 +159,43 @@ func rejection(call: () -> JsonObject): Int64 {
         e.status
     }
 }
+
+@Test
+class TurnBudgetTest {
+    @TestCase
+    func spendsTheTurnOnTheReplyLast(): Unit {
+        let timeouts = ArrayList<Duration>()
+        let transport = { _: String, _: String, _: Array<(String, String)>, timeout: Duration =>
+            timeouts.add(timeout)
+            WebReply(200, OK_CHAT)
+        }
+        let client = ChatAgent(ChatTarget("openai", "https://api.example/v1", "gpt-4.1", "sk-test"), None, transport,
+            backoffBase: Duration.millisecond)
+        client.turnDeadline = MonoTime.now() + Duration.second * 120
+        let routed = client.chat(history(), jsonObjectOf([(BUDGET_CLASS, JsonString(ROUTING_CALL))]))
+        @Expect(routed.get("choices").isSome(), true)
+        @Expect(timeouts[0] <= Duration.second * 40 && timeouts[0] > Duration.second * 30, true)
+        client.turnDeadline = MonoTime.now() + Duration.second * 10
+        let enrichment = try {
+            client.chat(history(), JsonObject())
+            ""
+        } catch (e: AiError) {
+            e.code
+        }
+        @Expect(enrichment, TURN_BUDGET_EXHAUSTED)
+        @Expect(timeouts.size, 1)
+        client.chat(history(), jsonObjectOf([(BUDGET_CLASS, JsonString(REPLY_CALL))]))
+        @Expect(timeouts.size, 2)
+        @Expect(timeouts[1] <= Duration.second * 10, true)
+        client.turnDeadline = MonoTime.now() - Duration.second
+        let spent = try {
+            client.chat(history(), jsonObjectOf([(BUDGET_CLASS, JsonString(REPLY_CALL))]))
+            None<AiError>
+        } catch (e: AiError) {
+            e
+        }
+        @Expect(spent.map { e: AiError => e.code }, Some(TURN_BUDGET_EXHAUSTED))
+        @Expect(spent.map { e: AiError => isBudgetFailure(e) }, Some(true))
+        @Expect(timeouts.size, 2)
+    }
+}

@@ -24,8 +24,9 @@ main(args: Array<String>): Unit {
     let auth = Auth(db, getVariable("ADMIN_PHONES") ?? "", getVariable("ADMIN_KEY"))
     let events = Events()
     let account = Account(db, auth, events)
-    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, account, events), auth, events,
-        account))
+    let maxibot = Maxibot(db, auth, events: events)
+    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, account, maxibot), auth, events,
+        account, maxibot))
         .build()
     println("carmax-server listening on 0.0.0.0:${PORT}")
     server.serve()
@@ -39,7 +40,7 @@ func prepare(db: Db): Unit {
     }
 }
 
-func routes(db: Db, auth: Auth, account: Account, events: Events): Router {
+func routes(db: Db, auth: Auth, account: Account, maxibot: Maxibot): Router {
     let router = Router()
     auth.register(router)
     account.register(router)
@@ -47,7 +48,7 @@ func routes(db: Db, auth: Auth, account: Account, events: Events): Router {
     Platform(db, auth).register(router)
     Search(db, auth).register(router)
     CatalogService(db, auth, account).register(router)
-    Maxibot(db, auth, events: events).register(router)
+    maxibot.register(router)
     router.get("/api/health", { _ =>
         let data = JsonObject()
         data.put("service", JsonString("carmax-server"))
@@ -59,7 +60,7 @@ func routes(db: Db, auth: Auth, account: Account, events: Events): Router {
 class Api <: HttpRequestDistributor {
     let handler: HttpRequestHandler
 
-    init(db: Db, router: Router, auth: Auth, events: Events, account: Account) {
+    init(db: Db, router: Router, auth: Auth, events: Events, account: Account, maxibot: Maxibot) {
         handler = FuncHandler({ ctx =>
             let request = ctx.request
             let path = request.url.path
@@ -69,6 +70,15 @@ class Api <: HttpRequestDistributor {
                 let stream = Request("GET", path, "", HashMap<String, String>(), request.url.rawQuery ?? "",
                     authorization, ip)
                 if (let Some(refused) <- events.stream(ctx, stream, auth, db)) {
+                    respond(ctx, refused)
+                }
+                return
+            }
+            if (request.method == "POST" && path == USER_QUESTION_PATH &&
+                (request.headers.getFirst("accept") ?? "").contains("text/event-stream")) {
+                let body = StringReader(request.body).readToEnd()
+                let turn = Request("POST", path, body, HashMap<String, String>(), "", authorization, ip, baseUrl: baseUrl(request))
+                if (let Some(refused) <- maxibot.streamUserQuestion(ctx, turn)) {
                     respond(ctx, refused)
                 }
                 return

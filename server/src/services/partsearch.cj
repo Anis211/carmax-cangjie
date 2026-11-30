@@ -2,6 +2,7 @@ package carmax_server.services
 
 import std.collection.*
 import std.regex.*
+import std.time.*
 import stdx.encoding.json.*
 import carmax_server.ai.*
 import carmax_server.http.*
@@ -17,6 +18,7 @@ const TOOL_REPLY_TOKENS = 800
 const OFFER_LIST_LINE = "Подскажите, какой вариант подходит, и я оформлю заказ."
 public let CATALOG_UNAVAILABLE_MESSAGE = "⚠️ Каталог запчастей сейчас не ответил — это временный сбой, а не отсутствие детали. " +
     "Напишите «повтори», и я попробую ещё раз."
+const SEARCH_OUT_OF_TIME = "search_out_of_time"
 public let SEARCH_UNAVAILABLE_MESSAGE = "Поиск занял слишком много времени и не успел завершиться. Пожалуйста, повторите запрос."
 let VIN_REJECTION_MESSAGE = "Проблема связана с некорректно указанным VIN-номером. Пожалуйста, проверьте и отправьте " +
     "правильный VIN-код автомобиля (17 символов, без пробелов и дефисов)."
@@ -139,6 +141,7 @@ public class PartSearch {
     let db: Db
     let agent: ?ChatAgent
     let offers: ?(PartSearchJob) -> OfferCheckResult
+    var progress: (String) -> Unit = { _: String => }
 
     public PartSearch(db: Db, agent: ?ChatAgent, offers!: ?(PartSearchJob) -> OfferCheckResult = None) {
         this.db = db
@@ -149,6 +152,7 @@ public class PartSearch {
     public func run(turn: MaxibotTurn, chatRowId: Int64, modelArgs: JsonObject, resumedQuery: ?String,
         stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>, inferred!: ?SavedSearch = None,
         substituteAllowed!: Bool = true): PartSearchReply {
+        progress = turn.progress
         let supplied = turn.args
         let userText = if (turn.texts.isEmpty()) { "" } else { turn.texts[turn.texts.size - 1] }
         let modelName = jsonText(modelArgs, "partName1")
@@ -214,7 +218,11 @@ public class PartSearch {
             present(reply, turn, chatRowId, result, partName, None)
             prefetchPerCar(reply.activeVin ?? persistable, result, partName)
         } catch (e: PartSearchError) {
-            failSearch(reply, e.code, e.explanation)
+            let budgetSpent = agent.flatMap { client: ChatAgent => client.enrichmentDeadline }.map { end: MonoTime =>
+                end <= MonoTime.now() } ?? false
+            let unearned = budgetSpent && (e.code == "needs_car_details" ||
+                (e.code == "needs_part_details" && buildNeedsPartDetailsMessage(e.explanation) != ""))
+            failSearch(reply, if (unearned) { SEARCH_OUT_OF_TIME } else { e.code }, e.explanation)
             if (substituteAllowed && (e.code == "part_not_applicable" || e.code == "oem_fitment_unverified")) {
                 substitute(reply, if (partName1 != "") { partName1 } else { userText }, e)
             }
@@ -278,6 +286,7 @@ public class PartSearch {
 
     func present(reply: PartSearchReply, turn: MaxibotTurn, chatRowId: Int64, result: OfferCheckResult, partName: String,
         prior: ?Array<VendorOffer>): Unit {
+        progress("offers_assembly")
         var analogs = result.offers.toArray()
         var foundNothing = false
         if (let Some(previous) <- prior) {
@@ -417,7 +426,9 @@ public class PartSearch {
         if (let Some(target) <- job.expansion) {
             let resolution = OemResolution()
             resolution.partNumber = target.original.article
+            progress("vendor_lookup")
             let merged = fetchVendorOffers(db, target.original.article, job.partName, offerCache: true, skipRossko: true)
+            progress("analog_check")
             let checks = OfferChecks.live(db, task, client, None, "", job.partName, target.original.article, false)
             return checkVendorOffers(checks, merged, resolution, job.partName, "", None, savedOriginal: target.original,
                 storedCompatibility: target.compatibility)
@@ -431,7 +442,9 @@ public class PartSearch {
             if (normalizeVin(job.car.vin).isNone()) {
                 throw PartSearchError("invalid_vin_syntax")
             }
-            let live = OemSources.live(db, agent, client, loadClientCars(db, job.userId), job.messages, job.persistableVin)
+            progress("catalog_search")
+            let live = OemSources.live(db, agent, client, loadClientCars(db, job.userId), job.messages, job.persistableVin,
+                budget: catalogSearchBudget(agent.flatMap { chat: ChatAgent => chat.enrichmentDeadline }))
             let sources = OemSources({ vin: String, partName: String =>
                 let outcome = live.searchCatalog(vin, partName)
                 rememberCatalogCar(job, catalogVinCar(outcome.catalog))
@@ -439,7 +452,9 @@ public class PartSearch {
             }, live.recoverOem, live.scoreCompat, live.articleExists, live.describeCar)
             resolution = resolveOemNumber(sources, job.car.vin, job.persistableVin, job.partName, job.rawSearchQuery)
         }
+        progress("vendor_lookup")
         let merged = fetchVendorOffers(db, resolution.partNumber, job.partName, offerCache: true, rosskoPayload: rossko)
+        progress("compatibility_check")
         let checks = OfferChecks.live(db, task, client, resolution.carContext, job.persistableVin, job.partName, resolution.partNumber,
             oemListedInVinCatalog(resolution.catalog, resolution.partNumber))
         let result = try {
@@ -486,6 +501,7 @@ public func searchFailureText(code: String, explanation: String): String {
         case "invalid_vin_syntax" | "vin_not_found" => VIN_REJECTION_MESSAGE
         case "catalog_unavailable" => CATALOG_UNAVAILABLE_MESSAGE
         case "needs_car_details" => CAR_DETAILS_MESSAGE
+        case "search_out_of_time" => SEARCH_UNAVAILABLE_MESSAGE
         case "part_not_applicable" => buildPartNotOnVehicleMessage(explanation)
         case "oem_fitment_unverified" => buildOemUnverifiedMessage()
         case "needs_part_details" => buildNeedsPartDetailsMessage(explanation)

@@ -2,6 +2,7 @@ package carmax_server.integrations
 
 import std.collection.*
 import std.io.*
+import std.net.*
 import stdx.encoding.base64.*
 import stdx.net.http.*
 import stdx.net.tls.*
@@ -17,13 +18,21 @@ public struct WebReply {
     }
 }
 
+func boundedClient(timeout: Duration): Client {
+    ClientBuilder().tlsConfig(TlsClientConfig()).readTimeout(timeout).writeTimeout(timeout).connector({ address: SocketAddress =>
+        let socket = TcpSocket(address)
+        socket.connect(timeout: timeout)
+        socket
+    }).build()
+}
+
 public func basicAuth(user: String, secret: String): String {
     "Basic ${toBase64String("${user}:${secret}".toArray())}"
 }
 
 public func post(url: String, contentType: String, body: String, authorization!: String = "",
     headers!: Array<(String, String)> = [], timeout!: Duration = HTTP_TIMEOUT): WebReply {
-    let client = ClientBuilder().tlsConfig(TlsClientConfig()).readTimeout(timeout).writeTimeout(timeout).build()
+    let client = boundedClient(timeout)
     try {
         let builder = HttpRequestBuilder().url(url).method("POST").header("Content-Type", contentType).body(body)
         if (authorization != "") {
@@ -44,7 +53,7 @@ public class WebBytes {
 }
 
 public func getBytes(url: String, headers: Array<(String, String)>, maxBytes: Int64, timeout: Duration): WebBytes {
-    let client = ClientBuilder().tlsConfig(TlsClientConfig()).readTimeout(timeout).writeTimeout(timeout).build()
+    let client = boundedClient(timeout)
     try {
         let builder = HttpRequestBuilder().url(url).method("GET")
         for ((name, value) in headers) {

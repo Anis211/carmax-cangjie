@@ -4,8 +4,10 @@ import std.collection.*
 import std.convert.*
 import std.env.*
 import std.regex.*
+import std.sync.*
 import std.time.*
 import stdx.encoding.json.*
+import stdx.net.http.*
 import carmax_server.ai.*
 import carmax_server.http.*
 import carmax_server.integrations.*
@@ -31,6 +33,8 @@ let ORDER_INTENT = Regex("беру|возьму|закажу|куплю|order|bu
 let PICK_OR_YES_NO_REPLY = Regex("^\\s*(?:(?:вариант|номер|№)\\s*)?\\d{1,2}\\s*(?:\\.|\\))?\\s*$|^\\s*(?:да|нет|ок|ok|давай|перв${LETTER}*|" +
     "втор${LETTER}*|трет${LETTER}*|четв${LETTER}*|пят${LETTER}*|покажи\\s+ещ(?:е|ё))(?:$|\\s|\\.|,|!)")
 const PHOTO_ONLY_TEXT = "[Фото]"
+public const CHAT_MESSAGES_PATH = "/api/chat/messages"
+let PROGRESS_KEEPALIVE = Duration.second * 15
 let ALLOWED_KEYS = ["userMessages", "userImages", "source", "chatId", "functionArgs", "debugTrace", "debugTerminalTrace",
     "conversationChannel"]
 let CHANNEL_OFFSETS = HashMap<String, Int64>([("web", ACCOUNT_CHAT_ID_OFFSET), ("telegram", 2_000_000_000),
@@ -48,6 +52,7 @@ public class MaxibotTurn {
     public let args: JsonObject
     public let baseUrl: String
     public let ip: String
+    public var progress: (String) -> Unit = { _: String => }
 
     public MaxibotTurn(chatId: String, texts: Array<String>, imageCount: Int64, userId!: ?Int64 = None,
         args!: JsonObject = JsonObject(), baseUrl!: String = "", ip!: String = "") {
@@ -93,10 +98,11 @@ public class Maxibot {
 
     public func register(router: Router): Unit {
         router.post(USER_QUESTION_PATH, userQuestion)
+        router.post(CHAT_MESSAGES_PATH, chatMessages)
         router.post("/api/maxi/prompt-response", promptResponse)
     }
 
-    func userQuestion(request: Request): Response {
+    func admit(request: Request): MaxibotTurn {
         let body = match (try { JsonValue.fromStr(request.body) } catch (_: Exception) { JsonNull() }) {
             case object: JsonObject where validIngress(object) => object
             case _ => throw ApiError(400, "Invalid request")
@@ -105,18 +111,87 @@ public class Maxibot {
         let userId = auth.session(request).map { session: Session => session.user.id }
         for ((limiter, key) in [(maxibotTurns, "user-question"), (maxibotTurnsPerChat, "chat:${chatId}")]) {
             if (let Some(retryAfter) <- limiter.check(key)) {
-                return fail(429, "Too many requests", data: jsonOf([("retry_after_seconds", JsonInt(retryAfter))]))
+                throw ApiError(429, "Too many requests", data: jsonOf([("retry_after_seconds", JsonInt(retryAfter))]))
             }
         }
-        let texts = jsonStrings(body.get("userMessages"))
-        let turn = MaxibotTurn(chatId, texts, jsonStrings(body.get("userImages")).size, userId: userId,
+        MaxibotTurn(chatId, jsonStrings(body.get("userMessages")), jsonStrings(body.get("userImages")).size, userId: userId,
             args: (body.get("functionArgs") ?? JsonObject()) as JsonObject ?? JsonObject(), baseUrl: request.baseUrl,
             ip: request.ip)
+    }
+
+    func userQuestion(request: Request): Response {
+        settle(admit(request))
+    }
+
+    public func streamUserQuestion(ctx: HttpContext, request: Request): ?Response {
+        let turn = try { admit(request) } catch (e: ApiError) { return fail(e.status, e.message, data: e.data) }
+        ctx.responseBuilder.status(200).header("Content-Type", "text/event-stream; charset=utf-8")
+            .header("Cache-Control", "no-cache, no-store, must-revalidate, no-transform").header("X-Accel-Buffering", "no")
+            .header("Transfer-Encoding", "chunked")
+        let writer = HttpResponseWriter(ctx)
+        let lock = Mutex()
+        let write = { text: String =>
+            synchronized(lock) {
+                try {
+                    writer.write(text.toArray())
+                } catch (_: Exception) {}
+            }
+        }
+        let key = turn.chatId
+        liveTurns.begin(key)
+        turn.progress = { stage: String =>
+            if (liveTurns.record(key, stage)) {
+                write("event: progress\ndata: ${jsonOf([("stage", JsonString(stage))]).toString()}\n\n")
+            }
+        }
+        let finished = AtomicBool(false)
+        spawn {
+            while (!finished.load()) {
+                sleep(PROGRESS_KEEPALIVE)
+                if (!finished.load()) {
+                    write(": keepalive\n\n")
+                }
+            }
+        }
+        let response = try {
+            settle(turn)
+        } catch (e: ApiError) {
+            fail(e.status, e.message, data: e.data)
+        } catch (e: Exception) {
+            eprintln("POST ${USER_QUESTION_PATH} failed: ${e}")
+            fail(500, "Internal server error")
+        }
+        finished.store(true)
+        liveTurns.end(key)
+        let payload = try { JsonValue.fromStr(response.body) } catch (_: Exception) { JsonNull() }
+        write("event: complete\ndata: ${jsonOf([("status", JsonInt(Int64(response.status))), ("payload", payload)]).toString()}\n\n")
+        None
+    }
+
+    func chatMessages(request: Request): Response {
+        let body = request.json()
+        if (jsonScalar(body.get("chatId")) == "" && auth.session(request).isNone()) {
+            throw ApiError(400, "User ID is required")
+        }
+        let chatId = chatIdOf(request, body)
+        let live = liveTurns.read(chatId)
+        let chat = db.json("select coalesce(jsonb_agg(jsonb_build_object('text', trim(regexp_replace(m.text, " +
+            "'\\[SYSTEM_META:[^\\]]*\\]', '', 'g')), 'metadata', jsonb_build_object('role', m.role, 'createdAt', m.created_at)) " +
+            "order by m.id), '[]')::text from chats c join chat_messages m on m.chat_id = c.id where c.source = 'website' and " +
+            "c.external_id = $1", [chatId])
+        let result = jsonOf([("chat", chat)])
+        if (let Some(turn) <- live) {
+            result.put("liveTurn", turn)
+        }
+        ok(result)
+    }
+
+    func settle(turn: MaxibotTurn): Response {
         let reply = try {
             answer(turn)
         } catch (e: AiError) {
             println("[UserQuestion] handler failed (${e.status} ${e.code}): ${e.message}")
-            if (e.code == DEADLINE_EXCEEDED || e.message.contains("timeout") || e.message.contains("timed out")) {
+            if (isBudgetFailure(e)) {
                 return fail(408, "Request timeout. Please try again.")
             }
             return fail(500, "Internal server error")
@@ -220,6 +295,8 @@ public class Maxibot {
 
     public func answer(turn: MaxibotTurn): MaxibotReply {
         let client = agent() ?? throw AiError(500, "AI clients failed to initialize")
+        client.turnDeadline = MonoTime.now() + turnBudget()
+        turn.progress("understanding_request")
         let stored = loadChatMessages(turn.chatId)
         let messages = ArrayList<JsonObject>([jsonOf([("role", JsonString("system")),
             ("content", JsonString(systemPrompt(describeBusinessNow())))])])
@@ -358,6 +435,7 @@ public class Maxibot {
                 JsonObject()
             }
             let name = jsonText(function, "name")
+            turn.progress(progressStageFor(name))
             reply = match (name) {
                 case "check_customer_status" => MaxibotReply(customerStatus(normalizeStatusCategories(arguments.get("categories")),
                     turn))
@@ -461,6 +539,7 @@ public class Maxibot {
                 case _ => MaxibotReply("")
             }
         }
+        turn.progress("preparing_response")
         notices.add(reply.text)
         notices.add(all: footers)
         reply.text = sanitizeClientText(String.join(notices.toArray() |> map { part: String => part.trimAscii() } |>
@@ -1011,7 +1090,7 @@ public class Maxibot {
             case None => JsonString("auto")
         }
         firstMessage(client.chat(messages, jsonOf([("temperature", JsonInt(0)), ("tools", JsonArray(tools)),
-            ("tool_choice", choice)])))
+            ("tool_choice", choice), (BUDGET_CLASS, JsonString(ROUTING_CALL))])))
     }
 
     func phraseToolResult(client: ChatAgent, messages: ArrayList<JsonObject>, routed: JsonObject, call: JsonObject,
@@ -1026,7 +1105,7 @@ public class Maxibot {
             ("content", JsonString(result.toString()))]))
         try {
             stripSystemMetaTags(jsonText(firstMessage(client.chat(replyMessages, jsonOf([("max_tokens", JsonInt(TOOL_REPLY_TOKENS)),
-                ("temperature", JsonInt(0))]))), "content"))
+                ("temperature", JsonInt(0)), (BUDGET_CLASS, JsonString(REPLY_CALL))]))), "content"))
         } catch (e: AiError) {
             println("[Catalog] could not phrase the failure; sending the plain one (${e.code})")
             SEARCH_UNAVAILABLE_MESSAGE
@@ -1125,6 +1204,16 @@ func lastPartRequest(stored: ArrayList<JsonObject>): String {
         }
     }
     ""
+}
+
+func progressStageFor(tool: String): String {
+    match (tool) {
+        case "scrape_website" => "checking_vehicle"
+        case "find_and_send_pictures" => "image_processing"
+        case "make_reservation" => "reservation_processing"
+        case "check_customer_status" => "preparing_response"
+        case _ => "order_processing"
+    }
 }
 
 func withTags(text: String, tags: Array<String>): String {
