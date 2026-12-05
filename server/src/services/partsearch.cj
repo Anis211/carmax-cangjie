@@ -163,7 +163,7 @@ public class PartSearch {
         let partName1 = resumedQuery ?? (if (isPlaceholderPartName(modelName)) { jsonText(supplied, "partName1") } else { modelName })
         let task = agent.map { client: ChatAgent => TaskModel(db, client) }
         let nameCheck: ?GenAI = if (geminiConfigured()) { genaiClient() } else { None }
-        let resolved = resolveSearchPartName(db, partName1, "", jsonText(supplied, "partName1"), jsonText(supplied, "rawSearchQuery"),
+        let resolved = resolveSearchPartName(db, partName1, turn.photoPart, jsonText(supplied, "partName1"), jsonText(supplied, "rawSearchQuery"),
             userText, jsonText(supplied, "vin"), task, nameCheck)
         let reply = PartSearchReply()
         let partName = resolved.partName

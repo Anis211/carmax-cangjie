@@ -121,21 +121,21 @@ class ClarifyTest {
                 result
             })
         let chat = "1000000001"
-        let asked = maxibot.answer(MaxibotTurn(chat, ["нужна фара"], 0, userId: 1))
+        let asked = maxibot.answer(MaxibotTurn(chat, ["нужна фара"], [], userId: 1))
         @Expect(asked.text, "Уточните, пожалуйста: «фара» нужна слева, справа, или с обеих сторон?")
         @Expect(jobs.size, 0)
-        let answered = maxibot.answer(MaxibotTurn(chat, ["левая"], 0, userId: 1))
-        let searched = if (jobs.isEmpty()) { maxibot.answer(MaxibotTurn(chat, ["нет"], 0, userId: 1)) } else { answered }
+        let answered = maxibot.answer(MaxibotTurn(chat, ["левая"], [], userId: 1))
+        let searched = if (jobs.isEmpty()) { maxibot.answer(MaxibotTurn(chat, ["нет"], [], userId: 1)) } else { answered }
         @Expect(jobs.size, 1)
         @Expect(jobs[0].contains("лев"), true)
         @Expect(searched.text.contains("Японские — 2 варианта"), true)
         db.query("delete from ai_cache", [])
-        let japanese = maxibot.answer(MaxibotTurn(chat, ["японские"], 0, userId: 1))
+        let japanese = maxibot.answer(MaxibotTurn(chat, ["японские"], [], userId: 1))
         @Expect(japanese.text.contains("Немецкие"), false)
         @Expect(jobs.size, 1)
-        let reveal = maxibot.answer(MaxibotTurn(chat, ["а какой фирмы?"], 0, userId: 1))
+        let reveal = maxibot.answer(MaxibotTurn(chat, ["а какой фирмы?"], [], userId: 1))
         @Expect(reveal.text.contains("AISIN") && reveal.text.contains("DENSO") && !reveal.text.contains("TRW"), true)
-        let picked = maxibot.answer(MaxibotTurn(chat, ["второй"], 0, userId: 1))
+        let picked = maxibot.answer(MaxibotTurn(chat, ["второй"], [], userId: 1))
         @Expect(picked.text.contains("✅ Добавлено в заказ"), true)
         let row = Int64.parse(jsonScalar(db.json("select id::text from chats where external_id = $1", [chat])))
         let cart = getCart(db, row).getOrThrow()

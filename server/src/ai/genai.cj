@@ -59,6 +59,7 @@ public class GenRequest {
 public class GenResponse {
     public var text = ""
     public var finishReason = "STOP"
+    public var blockReason = ""
     public var searchQueries = ArrayList<String>()
     public var sources = ArrayList<(String, String)>()
     public var promptTokens = 0
@@ -371,6 +372,9 @@ func fromGemini(json: JsonObject): GenResponse {
                 }
             }
         }
+    }
+    if (let Some(feedback: JsonObject) <- json.get("promptFeedback")) {
+        response.blockReason = jsonText(feedback, "blockReason")
     }
     if (let Some(usage: JsonObject) <- json.get("usageMetadata")) {
         response.promptTokens = intOf(usage.get("promptTokenCount"))

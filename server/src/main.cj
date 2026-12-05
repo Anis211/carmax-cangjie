@@ -83,6 +83,11 @@ class Api <: HttpRequestDistributor {
                 }
                 return
             }
+            if (request.method == "POST" && path == TRANSCRIBE_PATH) {
+                respond(ctx, transcribeUpload(readUpTo(request.body, MAX_AUDIO_UPLOAD_BYTES + 1),
+                    request.headers.getFirst("content-type") ?? "", ip))
+                return
+            }
             if (request.method == "POST" && path == VIN_LOOKUP_PATH &&
                 (request.headers.getFirst("accept") ?? "").contains("text/event-stream")) {
                 let body = StringReader(request.body).readToEnd()
@@ -113,6 +118,19 @@ func respond(ctx: HttpContext, response: Response): Unit {
         case Some(bytes) => ctx.responseBuilder.body(bytes)
         case None => ctx.responseBuilder.header("Content-Type", "application/json").body(response.body)
     }
+}
+
+func readUpTo(stream: InputStream, limit: Int64): Array<Byte> {
+    let bytes = ArrayList<Byte>()
+    let chunk = Array<Byte>(65_536, repeat: 0)
+    while (bytes.size < limit) {
+        let read = stream.read(chunk)
+        if (read <= 0) {
+            break
+        }
+        bytes.add(all: chunk[..read])
+    }
+    bytes.toArray()
 }
 
 func baseUrl(request: HttpRequest): String {

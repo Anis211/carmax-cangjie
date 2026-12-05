@@ -54,16 +54,16 @@ class LiveTurnTest {
                 result
             })
         let chat = "1000000001"
-        maxibot.answer(MaxibotTurn(chat, ["масляный фильтр"], 0, userId: 1))
+        maxibot.answer(MaxibotTurn(chat, ["масляный фильтр"], [], userId: 1))
         let stages = ArrayList<String>()
-        let turn = MaxibotTurn(chat, ["нет"], 0, userId: 1)
+        let turn = MaxibotTurn(chat, ["нет"], [], userId: 1)
         turn.progress = { stage: String => stages.add(stage) }
         let searched = maxibot.answer(turn)
         @Expect(searched.text.contains("1 вариант"), true)
         @Expect(stages.toArray(), ["understanding_request", "checking_vehicle", "offers_assembly", "preparing_response"])
         let router = Router()
         maxibot.register(router)
-        maxibot.answer(MaxibotTurn("424270", ["привет"], 0))
+        maxibot.answer(MaxibotTurn("424270", ["привет"], []))
         let quiet = JsonValue.fromStr(router.handle("POST", CHAT_MESSAGES_PATH, "{\"chatId\": \"424270\"}").body).asObject()
         let messages = jsonObjects(quiet.get("chat"))
         @Expect(messages.size, 2)

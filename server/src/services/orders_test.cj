@@ -83,9 +83,9 @@ class OrdersTest {
         let chat = "1000000001"
         let before = orderCount(db, 1)
         for (text in ["передние тормозные колодки", "нет", "2", "это всё"]) {
-            maxibot.answer(MaxibotTurn(chat, [text], 0, userId: 1))
+            maxibot.answer(MaxibotTurn(chat, [text], [], userId: 1))
         }
-        let ordered = maxibot.answer(MaxibotTurn(chat, ["да"], 0, userId: 1))
+        let ordered = maxibot.answer(MaxibotTurn(chat, ["да"], [], userId: 1))
         @Expect(ordered.orderStatus, "success")
         @Expect(ordered.text.contains("Заказ оформлен"), true)
         @Expect(orderCount(db, 1), before + 1)
@@ -104,7 +104,7 @@ class OrdersTest {
         let db = freshOrderDb()
         let auth = Auth(db, "", None)
         let maxibot = Maxibot(db, auth, agent: { => None })
-        let turn = MaxibotTurn("424260", ["возьму"], 0, ip: "10.0.0.9")
+        let turn = MaxibotTurn("424260", ["возьму"], [], ip: "10.0.0.9")
         let chat = maxibot.chatRowFor(turn.chatId)
         saveSearchResult(db, chat, OriginalPart("Колодки", "TOYOTA", "", "0446533471"),
             [pricedOffer("Колодки тормозные TRW", "TRW", "GDB3425", 10000)], 1, 1)

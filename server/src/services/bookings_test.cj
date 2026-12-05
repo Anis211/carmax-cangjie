@@ -93,7 +93,7 @@ class BookingsTest {
         }
         let client = ChatAgent(ChatTarget("openai", "https://api.example/v1", "gpt-4.1", "sk-test"), None, transport)
         let maxibot = Maxibot(db, Auth(db, "", None), agent: { => client })
-        let turn = MaxibotTurn("1000000001", ["завтра в 10"], 0, userId: 1)
+        let turn = MaxibotTurn("1000000001", ["завтра в 10"], [], userId: 1)
         let chat = maxibot.chatRowFor(turn.chatId)
         let line = requestedLine("Колодки тормозные передние", "GDB3425", 13500.0)
         line.brand = "TRW"
@@ -131,7 +131,7 @@ class BookingsTest {
         @Expect(jsonText(free.result.getOrThrow(), "status"), "success")
         @Expect(free.result.getOrThrow().get("freeSlots").getOrThrow().toString().contains("10:00"), false)
         @Expect(free.instruction.startsWith("INSTRUCTION: Summarize availability"), true)
-        let guest = maxibot.reserve(MaxibotTurn("424270", ["завтра"], 0), args, ArrayList<JsonObject>(), None, clock, 0.0, client)
+        let guest = maxibot.reserve(MaxibotTurn("424270", ["завтра"], []), args, ArrayList<JsonObject>(), None, clock, 0.0, client)
         @Expect(jsonText(guest.result.getOrThrow(), "status"), "fail")
         db.close()
     }

@@ -34,6 +34,7 @@ let PICK_OR_YES_NO_REPLY = Regex("^\\s*(?:(?:вариант|номер|№)\\s*)
     "втор${LETTER}*|трет${LETTER}*|четв${LETTER}*|пят${LETTER}*|покажи\\s+ещ(?:е|ё))(?:$|\\s|\\.|,|!)")
 const PHOTO_ONLY_TEXT = "[Фото]"
 public const CHAT_MESSAGES_PATH = "/api/chat/messages"
+public const IMAGE_RESOLVER_PATH = "/api/ai/image-resolver"
 let PROGRESS_KEEPALIVE = Duration.second * 15
 let ALLOWED_KEYS = ["userMessages", "userImages", "source", "chatId", "functionArgs", "debugTrace", "debugTerminalTrace",
     "conversationChannel"]
@@ -47,22 +48,27 @@ let EXTRA_BLANK_LINES = Regex("\\n{3,}")
 public class MaxibotTurn {
     public let chatId: String
     public let texts: Array<String>
-    public let imageCount: Int64
+    public let images: Array<String>
     public let userId: ?Int64
     public let args: JsonObject
     public let baseUrl: String
     public let ip: String
     public var progress: (String) -> Unit = { _: String => }
+    public var photoPart = ""
 
-    public MaxibotTurn(chatId: String, texts: Array<String>, imageCount: Int64, userId!: ?Int64 = None,
+    public MaxibotTurn(chatId: String, texts: Array<String>, images: Array<String>, userId!: ?Int64 = None,
         args!: JsonObject = JsonObject(), baseUrl!: String = "", ip!: String = "") {
         this.chatId = chatId
         this.texts = texts
-        this.imageCount = imageCount
+        this.images = images
         this.userId = userId
         this.args = args
         this.baseUrl = baseUrl
         this.ip = ip
+    }
+
+    public prop imageCount: Int64 {
+        get() { images.size }
     }
 }
 
@@ -84,13 +90,16 @@ public class Maxibot {
     let partOffers: ?(PartSearchJob) -> OfferCheckResult
     let photoFetch: ?(String, Array<(String, String)>) -> WebBytes
     let events: ?Events
+    let vision: () -> ?GenAI
 
     public init(db: Db, auth: Auth, agent!: () -> ?ChatAgent = { => chatAgent() },
         partOffers!: ?(PartSearchJob) -> OfferCheckResult = None,
-        photoFetch!: ?(String, Array<(String, String)>) -> WebBytes = None, events!: ?Events = None) {
+        photoFetch!: ?(String, Array<(String, String)>) -> WebBytes = None, events!: ?Events = None,
+        vision!: () -> ?GenAI = { => if (geminiConfigured()) { genaiClient() } else { None } }) {
         this.db = db
         this.auth = auth
         this.agent = agent
+        this.vision = vision
         this.partOffers = partOffers
         this.photoFetch = photoFetch
         this.events = events
@@ -99,6 +108,7 @@ public class Maxibot {
     public func register(router: Router): Unit {
         router.post(USER_QUESTION_PATH, userQuestion)
         router.post(CHAT_MESSAGES_PATH, chatMessages)
+        router.post(IMAGE_RESOLVER_PATH, resolveImages)
         router.post("/api/maxi/prompt-response", promptResponse)
     }
 
@@ -114,7 +124,7 @@ public class Maxibot {
                 throw ApiError(429, "Too many requests", data: jsonOf([("retry_after_seconds", JsonInt(retryAfter))]))
             }
         }
-        MaxibotTurn(chatId, jsonStrings(body.get("userMessages")), jsonStrings(body.get("userImages")).size, userId: userId,
+        MaxibotTurn(chatId, jsonStrings(body.get("userMessages")), jsonStrings(body.get("userImages")), userId: userId,
             args: (body.get("functionArgs") ?? JsonObject()) as JsonObject ?? JsonObject(), baseUrl: request.baseUrl,
             ip: request.ip)
     }
@@ -307,13 +317,15 @@ public class Maxibot {
                 ("text", JsonString(text))])]))]))
         }
         let lastText = if (turn.texts.isEmpty()) { "" } else { turn.texts[turn.texts.size - 1] }
-        let userText = if (!turn.texts.isEmpty()) {
+        let photo = readPhotos(turn, client, stored, messages)
+        turn.photoPart = photo.partName
+        let userText = withPhotoMemory(if (!turn.texts.isEmpty()) {
             String.join(turn.texts, delimiter: "\n")
         } else if (turn.imageCount > 0) {
             PHOTO_ONLY_TEXT
         } else {
             ""
-        }
+        }, buildPhotoMemoryTag(photo.photos.toArray()))
         let lastAssistant = lastAssistantText(stored) ?? ""
         let chatRow = chatRowIdOf(turn.chatId)
         let settled = chatRow.flatMap { row: Int64 => settleRepairDiscountReply(db, row, lastText) }
@@ -324,8 +336,13 @@ public class Maxibot {
         var plan = CartPlan()
         plan.chatRowId = chatRow
         if (settled.isNone() && statusIntent.isNone()) {
+            let plannerText = if (photo.parts.size >= 2) {
+                numberedPartList(photo.parts.toArray() |> map { part: (String, String) => part[0] } |> collectArray)
+            } else {
+                lastText
+            }
             plan = CartPlanner(db, TaskModel(db, client), { id: String => chatRowFor(id) }).plan(CartTurn(chatRow, turn.chatId,
-                lastText, turn.imageCount > 0, lastAssistant, loyalty, lastPartRequest(stored),
+                plannerText, turn.imageCount > 0, lastAssistant, loyalty, lastPartRequest(stored),
                 turn.args.get("offerNav").flatMap { value: JsonValue => value as JsonObject }, carried))
         }
         if (let Some(query) <- resumedQuery) {
@@ -546,12 +563,79 @@ public class Maxibot {
             filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"))
         plan.morePartsPending = morePartsPending
         addPlanTags(tags, plan, carVin)
+        tags.add(buildPhotoPartTag(photo.partName, photo.confidence))
         tags.add(activeCarTag(carVin))
         saveTurn(turn.chatId, userText, withTags(reply.text, tags.toArray()))
         if (let Some((reason, query)) <- autoContinue) {
             reply.autoContinue = jsonOf([("reason", JsonString(reason)), ("query", JsonString(query))])
         }
         reply
+    }
+
+    func readPhotos(turn: MaxibotTurn, client: ChatAgent, stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>):
+        PhotoIdentification {
+        let note = { text: String =>
+            messages.add(jsonOf([("role", JsonString("user")), ("content", JsonArray([jsonOf([("type", JsonString("text")),
+                ("text", JsonString(text))])]))]))
+        }
+        var photo = PhotoIdentification()
+        let typed = String.join(turn.texts, delimiter: " ")
+        if (turn.images.isEmpty()) {
+            if (!referencesPhoto(typed)) {
+                return photo
+            }
+            if (let Some(descriptions) <- readPhotoMemory(stored)) {
+                note(buildPhotoMemoryHint(descriptions, remembered: true))
+            }
+            if (let Some((name, confidence)) <- readPhotoPart(stored)) {
+                photo.partName = name
+                photo.confidence = confidence
+                note(buildPhotoPartHint(name, confidence, remembered: true))
+            }
+            return photo
+        }
+        let hint = stripVinTokens(typed)
+        if (!(squeezeSpaces(hint).split(" ", removeEmpty: true) |> any { token: String => looksLikeArticle(token) })) {
+            turn.progress("image_processing")
+            try {
+                photo = identifyPartFromImages(resolveImagesForVision(db, turn.images), vision(), client, customerHint: hint)
+            } catch (e: Exception) {
+                println("[UserQuestion] image identification failed (${e.message})")
+            }
+        }
+        let names = photo.parts.toArray() |> map { part: (String, String) => part[0] } |> collectArray
+        if (names.size >= 2) {
+            photo.partName = ""
+            photo.confidence = ""
+            note(buildPhotoListHint(names))
+        } else if (photo.identified) {
+            note(buildPhotoPartHint(photo.partName, photo.confidence))
+        } else {
+            note(PHOTO_UNIDENTIFIED_HINT)
+        }
+        let descriptions = describePhotos(photo.photos.toArray())
+        if (descriptions != "") {
+            note(buildPhotoMemoryHint(descriptions))
+        }
+        photo
+    }
+
+    func resolveImages(request: Request): Response {
+        auth.requireAdmin(request)
+        let body = request.json()
+        if ((stringsWithin(body.get("userImages"), MAX_TURN_IMAGES, MAX_IMAGE_LENGTH) ?? 0) == 0) {
+            throw ApiError(400, "Invalid user images list")
+        }
+        let found = try {
+            identifyPartFromImages(resolveImagesForVision(db, jsonStrings(body.get("userImages"))), vision(), agent())
+        } catch (e: Exception) {
+            eprintln("[ImageResolver] identification failed: ${e.message}")
+            return fail(500, "Error while resolving user images")
+        }
+        if (!found.identified) {
+            return fail(422, "Could not identify a part from the images")
+        }
+        ok(jsonOf([("partName", JsonString(found.partName))]))
     }
 
     func resumeQueueHead(plan: CartPlan, chatRow: Int64, query: String): Unit {
@@ -1143,7 +1227,8 @@ public class Maxibot {
     }
 
     func loadChatMessages(chatId: String): ArrayList<JsonObject> {
-        jsonObjects(db.json("select coalesce(jsonb_agg(jsonb_build_object('role', m.role, 'text', m.text) order by m.id), " +
+        jsonObjects(db.json("select coalesce(jsonb_agg(jsonb_build_object('role', m.role, 'text', m.text, 'created_at', " +
+            "to_char(m.created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) order by m.id), " +
             "'[]')::text from chats c join chat_messages m on m.chat_id = c.id where c.source = 'website' and c.external_id = $1",
             [chatId]))
     }

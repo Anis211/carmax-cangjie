@@ -143,8 +143,8 @@ class MaxibotTest {
         }
         let target = ChatTarget("openai", "https://api.example/v1", "gpt-4.1", "sk-test")
         let maxibot = Maxibot(db, Auth(db, "", None), agent: { => ChatAgent(target, None, transport) })
-        @Expect(maxibot.answer(MaxibotTurn("424242", ["где вы находитесь?"], 0)).text, "Мы на ул. Петрова 23")
-        maxibot.answer(MaxibotTurn("424242", ["спасибо"], 0))
+        @Expect(maxibot.answer(MaxibotTurn("424242", ["где вы находитесь?"], [])).text, "Мы на ул. Петрова 23")
+        maxibot.answer(MaxibotTurn("424242", ["спасибо"], []))
         let second = jsonObjects(seen[1].get("messages"))
         @Expect(second.size, 4)
         @Expect(jsonText(second[1], "content"), "где вы находитесь?")
@@ -167,11 +167,11 @@ class MaxibotTest {
         }
         let target = ChatTarget("openai", "https://api.example/v1", "gpt-4.1", "sk-test")
         let maxibot = Maxibot(db, Auth(db, "", None), agent: { => ChatAgent(target, None, transport) })
-        let reply = maxibot.answer(MaxibotTurn("1000000001", ["Что там с моим заказом?"], 0, userId: 1)).text
+        let reply = maxibot.answer(MaxibotTurn("1000000001", ["Что там с моим заказом?"], [], userId: 1)).text
         @Expect(modelCalls.size, 0)
         @Expect(reply.contains("Автомобиль 1: 2019 Toyota Camry · 123ABC02 · VIN …3456"), true)
         @Expect(reply.contains("Заказ №1"), true)
-        let guest = maxibot.answer(MaxibotTurn("424243", ["Как идёт ремонт моей машины?"], 0)).text
+        let guest = maxibot.answer(MaxibotTurn("424243", ["Как идёт ремонт моей машины?"], [])).text
         @Expect(guest, "Пока не нашёл у вас ремонтов в сервисе.")
         db.close()
     }
