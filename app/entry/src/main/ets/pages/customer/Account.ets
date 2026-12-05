@@ -270,6 +270,7 @@ export struct Account {
         Text(`• ${feature}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
       }, (feature: string) => feature)
       AppButton({ label: 'Войти или создать аккаунт', action: () => this.signIn() })
+      AppButton({ label: 'Спросить Maxibot', secondary: true, action: () => this.nav.pushPath({ name: 'Maxibot' }) })
     }
   }
 
@@ -359,6 +360,14 @@ export struct Account {
       this.iconButton($r('sys.symbol.line_3_horizontal'), 'Открыть боковое меню', () => this.showSidebar = true)
       Text('CARMAX').fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent_text'))
         .layoutWeight(1)
+      Button({ type: ButtonType.Circle }) {
+        Image($r('app.media.maxibot')).width(ICON_SIZE + 6).height(ICON_SIZE + 6)
+      }
+      .width(CONTROL_HEIGHT)
+      .height(CONTROL_HEIGHT)
+      .backgroundColor(Color.Transparent)
+      .accessibilityText('Открыть чат с Maxibot')
+      .onClick(() => this.nav.pushPath({ name: 'Maxibot' }))
       if (!this.guest) {
         Badge({ count: this.unread, position: BadgePosition.RightTop, style: { badgeSize: 16 } }) {
           this.iconButton($r('sys.symbol.bell'), `Уведомления: ${this.unread}`, () => this.openNotifications())

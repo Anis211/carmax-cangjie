@@ -1,0 +1,372 @@
+import { promptAction } from '@kit.ArkUI';
+import { api, ApiError, postStream, STREAM_LOST, StreamResult } from '../../core/ApiClient';
+import { ChatEntry, ChatHistory, MaxibotAnswer, MaxibotPrompt, PromptOption, PromptResult } from '../../core/Models';
+import { BODY_SIZE, CAPTION_SIZE, CONTROL_HEIGHT, CONTROL_RADIUS, GAP, PAGE_PADDING, PANEL_RADIUS } from '../../core/Theme';
+
+const WELCOME = 'Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости, заказах или обслуживании.';
+const GUEST_WELCOME = 'Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости и ценах — это работает без входа ' +
+  'в аккаунт. Заказы, гараж, записи в сервис и история обслуживания открываются после входа.';
+const EMPTY_ANSWER = 'Не удалось подготовить ответ. Попробуйте ещё раз.';
+const STALE_CHOICE = 'Этот выбор уже неактуален. Напишите, пожалуйста, запрос ещё раз.';
+const CHOICE_FAILED = 'Не удалось сохранить выбор.';
+const WAIT_FOR_ANSWER = 'Дождитесь завершения текущего запроса.';
+const THINKING = 'Maxibot думает…';
+const TURN_PATH = '/api/chat/user-question';
+const HISTORY_PATH = '/api/chat/messages';
+const PROMPT_PATH = '/api/maxi/prompt-response';
+const CALLER_TIMEOUT_MS = 210000;
+const POLL_MS = 3000;
+const LIVE_TURN_TTL_MS = 300000;
+const STEP_ROTATE_MS = 2500;
+const MAX_AUTO_CONTINUE_HOPS = 1;
+const SUBSTITUTION_REASON = 'part_substitution';
+const GUEST_ID_MIN = 100000000;
+const GUEST_ID_SPAN = 899999999;
+const BUBBLE_WIDTH = '82%';
+const SEND_ICON_SIZE = 20;
+const INPUT_MAX_LINES = 4;
+const MAX_MESSAGE_CHARS = 4000;
+
+const STATUS_MESSAGES: Map<number, string> = new Map<number, string>([
+  [408, 'Поиск занял слишком много времени. Попробуйте ещё раз.'],
+  [429, 'Слишком много запросов подряд. Подождите минуту и повторите.']
+]);
+
+const STAGE_STEPS: Map<string, string[]> = new Map<string, string[]>([
+  ['understanding_request', ['Разбираем запрос…', 'Уточняем, что именно нужно найти…']],
+  ['checking_vehicle', ['Определяем автомобиль…', 'Сверяем данные машины…']],
+  ['catalog_search', ['Открываем каталог модели…', 'Загружаем узлы и группы каталога…', 'Ищем нужный узел среди групп…',
+    'Уточняем деталь внутри узла…']],
+  ['compatibility_check', ['Проверяем применимость детали…', 'Сверяем деталь с этим автомобилем…']],
+  ['vendor_lookup', ['Проверяем наличие на складах…', 'Собираем цены и сроки доставки…']],
+  ['analog_check', ['Подбираем аналоги…', 'Проверяем совместимость аналогов…', 'Отсеиваем неподходящие…']],
+  ['offers_assembly', ['Определяем страну производства…', 'Группируем предложения…', 'Готовим список вариантов…']],
+  ['image_processing', ['Разбираем фотографию…', 'Определяем деталь по снимку…']],
+  ['order_processing', ['Проверяем данные заказа…', 'Оформляем заказ…']],
+  ['reservation_processing', ['Проверяем свободное время…', 'Готовим запись…']],
+  ['preparing_response', ['Готовим ответ…']]
+]);
+
+interface Bubble {
+  id: string;
+  mine: boolean;
+  text: string;
+  prompt: MaxibotPrompt | null;
+  choice: string;
+}
+
+function guestChatId(): string {
+  let id = AppStorage.get<string>('guestChatId') ?? '';
+  if (id === '') {
+    id = `${Math.floor(GUEST_ID_MIN + Math.random() * GUEST_ID_SPAN)}`;
+    AppStorage.setOrCreate('guestChatId', id);
+  }
+  return id;
+}
+
+function searchArgs(query: string): Record<string, Object> {
+  const args: Record<string, Object> = { 'partName1': query, 'rawSearchQuery': query };
+  return args;
+}
+
+@Component
+export struct Maxibot {
+  @State bubbles: Bubble[] = [];
+  @State draft: string = '';
+  @State busy: boolean = false;
+  @State stage: string = '';
+  @State step: number = 0;
+  @State error: string = '';
+  private guest: boolean = (AppStorage.get<string>('token') ?? '') === '';
+  private chatId: string = guestChatId();
+  private scroller: Scroller = new Scroller();
+  private pollTimer: number = -1;
+  private stepTimer: number = -1;
+  private gone: boolean = false;
+  private sequence: number = 0;
+
+  aboutToAppear(): void {
+    this.bubbles = [this.bubble(false, this.guest ? GUEST_WELCOME : WELCOME, null)];
+    this.stepTimer = setInterval(() => {
+      this.step++;
+    }, STEP_ROTATE_MS);
+    this.restore();
+  }
+
+  aboutToDisappear(): void {
+    this.gone = true;
+    clearTimeout(this.pollTimer);
+    clearInterval(this.stepTimer);
+  }
+
+  bubble(mine: boolean, text: string, prompt: MaxibotPrompt | null): Bubble {
+    this.sequence++;
+    const made: Bubble = { id: `${Date.now()}-${this.sequence}`, mine: mine, text: text, prompt: prompt, choice: '' };
+    return made;
+  }
+
+  push(mine: boolean, text: string, prompt: MaxibotPrompt | null): void {
+    this.bubbles = this.bubbles.concat([this.bubble(mine, text, prompt)]);
+    setTimeout((): void => {
+      this.scroller.scrollEdge(Edge.Bottom);
+    }, 0);
+  }
+
+  async history(): Promise<ChatHistory> {
+    const body: Record<string, Object> = {};
+    if (this.guest) {
+      body['chatId'] = this.chatId;
+    }
+    return api<ChatHistory>('POST', HISTORY_PATH, body);
+  }
+
+  show(history: ChatHistory): void {
+    const welcome = this.bubbles[0];
+    this.bubbles = [welcome].concat((history.chat ?? []).map((entry: ChatEntry) =>
+      this.bubble(entry.metadata.role === 'user', entry.text, null)));
+    setTimeout((): void => {
+      this.scroller.scrollEdge(Edge.Bottom);
+    }, 0);
+  }
+
+  async restore(): Promise<void> {
+    try {
+      const history = await this.history();
+      this.show(history);
+      if (history.liveTurn !== undefined) {
+        this.watch(history.liveTurn.stage);
+      }
+    } catch (e) {
+      this.error = (e as ApiError).message;
+    }
+  }
+
+  watch(stage: string): void {
+    this.busy = true;
+    this.stage = stage;
+    const started = Date.now();
+    const tick = async (): Promise<void> => {
+      if (this.gone) {
+        return;
+      }
+      try {
+        const history = await this.history();
+        if (history.liveTurn !== undefined && Date.now() - started < LIVE_TURN_TTL_MS) {
+          this.stage = history.liveTurn.stage;
+        } else {
+          this.show(history);
+          this.busy = false;
+          return;
+        }
+      } catch (e) {
+      }
+      this.pollTimer = setTimeout(tick, POLL_MS);
+    };
+    this.pollTimer = setTimeout(tick, POLL_MS);
+  }
+
+  async ask(texts: string[], args: Record<string, Object> | null): Promise<MaxibotAnswer> {
+    const body: Record<string, Object> = {
+      'userMessages': texts, 'userImages': [] as string[], 'source': 'chat', 'conversationChannel': 'web',
+      'chatId': this.chatId
+    };
+    if (args !== null) {
+      body['functionArgs'] = args;
+    }
+    if (AppStorage.get<boolean>('mockApi')) {
+      return api<MaxibotAnswer>('POST', TURN_PATH, body);
+    }
+    const result: StreamResult = await postStream(TURN_PATH, body, CALLER_TIMEOUT_MS, (stage: string) => {
+      this.stage = stage;
+    });
+    if (result.status !== 200) {
+      throw new ApiError(STATUS_MESSAGES.get(result.status) ?? `Запрос к Maxibot завершился ошибкой (${result.status})`,
+        result.payload);
+    }
+    return result.payload as Object as MaxibotAnswer;
+  }
+
+  async converse(texts: string[], args: Record<string, Object> | null): Promise<void> {
+    this.busy = true;
+    this.error = '';
+    let next = texts;
+    let nextArgs = args;
+    let hops = 0;
+    try {
+      while (!this.gone) {
+        this.stage = '';
+        const answer = await this.ask(next, nextArgs);
+        this.push(false, (answer.response ?? '') === '' ? EMPTY_ANSWER : answer.response!, answer.prompt ?? null);
+        const query = answer.autoContinue?.query ?? '';
+        const limit = MAX_AUTO_CONTINUE_HOPS + (answer.autoContinue?.reason === SUBSTITUTION_REASON ? 1 : 0);
+        if (query === '' || hops >= limit) {
+          break;
+        }
+        hops++;
+        next = [query];
+        nextArgs = searchArgs(query);
+      }
+    } catch (e) {
+      const failure = e as ApiError;
+      if (failure.message === STREAM_LOST) {
+        this.watch(this.stage);
+        return;
+      }
+      this.error = failure.message;
+    }
+    this.busy = false;
+  }
+
+  send(): void {
+    const text = this.draft.trim();
+    if (text === '' || this.busy) {
+      return;
+    }
+    this.draft = '';
+    this.push(true, text, null);
+    this.converse([text], null);
+  }
+
+  mark(id: string, choice: string): void {
+    this.bubbles = this.bubbles.map((item: Bubble) => {
+      if (item.id !== id) {
+        return item;
+      }
+      const chosen: Bubble = { id: item.id, mine: item.mine, text: item.text, prompt: item.prompt, choice: choice };
+      return chosen;
+    });
+  }
+
+  async choose(item: Bubble, option: PromptOption): Promise<void> {
+    if (this.busy || item.prompt === null) {
+      promptAction.showToast({ message: WAIT_FOR_ANSWER });
+      return;
+    }
+    if (this.guest) {
+      this.mark(item.id, option.label);
+      this.push(true, option.label, null);
+      this.converse([option.label], null);
+      return;
+    }
+    this.busy = true;
+    let result: PromptResult;
+    try {
+      result = await api<PromptResult>('POST', PROMPT_PATH, {
+        'kind': item.prompt.kind, 'nonce': item.prompt.nonce, 'optionId': option.id, 'conversationChannel': 'web'
+      });
+    } catch (e) {
+      this.busy = false;
+      promptAction.showToast({ message: CHOICE_FAILED });
+      return;
+    }
+    this.busy = false;
+    this.mark(item.id, option.label);
+    if (result.status === 'stale') {
+      this.push(false, STALE_CHOICE, null);
+      return;
+    }
+    if ((result.message ?? '') !== '') {
+      this.push(false, result.message!, null);
+    }
+    const query = result.queryText ?? '';
+    if (query === '') {
+      return;
+    }
+    const args = searchArgs(query);
+    if ((result.vin ?? '') !== '') {
+      args['vin'] = result.vin!;
+    }
+    this.converse([query], args);
+  }
+
+  progressText(): string {
+    const steps = STAGE_STEPS.get(this.stage) ?? [THINKING];
+    return steps[this.step % steps.length];
+  }
+
+  @Builder
+  bubbleView(item: Bubble) {
+    Column({ space: 8 }) {
+      Text(item.text)
+        .fontSize(BODY_SIZE)
+        .fontColor(item.mine ? $r('app.color.on_accent') : $r('app.color.copy'))
+        .copyOption(CopyOptions.LocalDevice)
+        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        .borderRadius(PANEL_RADIUS)
+        .backgroundColor(item.mine ? $r('app.color.accent') : $r('app.color.panel'))
+      if (item.prompt !== null && item.choice === '') {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(item.prompt.options, (option: PromptOption) => {
+            Button(option.label, { type: ButtonType.Normal })
+              .fontSize(CAPTION_SIZE)
+              .height(CONTROL_HEIGHT)
+              .borderRadius(CONTROL_RADIUS)
+              .margin({ right: 8, bottom: 8 })
+              .backgroundColor($r('app.color.accent_wash'))
+              .fontColor($r('app.color.accent_text'))
+              .enabled(!this.busy)
+              .onClick(() => this.choose(item, option))
+          }, (option: PromptOption) => option.id)
+        }
+      }
+      if (item.choice !== '') {
+        Text(`Выбрано: ${item.choice}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      }
+    }
+    .alignItems(item.mine ? HorizontalAlign.End : HorizontalAlign.Start)
+    .constraintSize({ maxWidth: BUBBLE_WIDTH })
+  }
+
+  build() {
+    NavDestination() {
+      Column({ space: GAP }) {
+        List({ space: GAP, scroller: this.scroller }) {
+          ForEach(this.bubbles, (item: Bubble) => {
+            ListItem() {
+              Row() {
+                this.bubbleView(item)
+              }
+              .width('100%')
+              .justifyContent(item.mine ? FlexAlign.End : FlexAlign.Start)
+            }
+          }, (item: Bubble) => `${item.id}-${item.choice}`)
+        }
+        .layoutWeight(1)
+        .width('100%')
+        if (this.busy) {
+          Row({ space: 8 }) {
+            LoadingProgress().width(24).height(24).color($r('app.color.accent_text'))
+            Text(this.progressText()).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+          }
+          .width('100%')
+        }
+        if (this.error !== '') {
+          Text(this.error).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text')).width('100%')
+        }
+        Row({ space: 8 }) {
+          TextArea({ text: this.draft, placeholder: 'Напишите сообщение…' })
+            .layoutWeight(1)
+            .maxLength(MAX_MESSAGE_CHARS)
+            .maxLines(INPUT_MAX_LINES)
+            .borderRadius(CONTROL_RADIUS)
+            .onChange((value: string) => this.draft = value)
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.paperplane')).fontSize(SEND_ICON_SIZE).fontColor([$r('app.color.on_accent')])
+          }
+          .width(CONTROL_HEIGHT)
+          .height(CONTROL_HEIGHT)
+          .backgroundColor($r('app.color.accent'))
+          .accessibilityText('Отправить')
+          .enabled(!this.busy && this.draft.trim() !== '')
+          .onClick(() => this.send())
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Bottom)
+      }
+      .padding(PAGE_PADDING)
+      .height('100%')
+      .backgroundColor($r('app.color.ground'))
+    }
+    .title('Maxibot')
+  }
+}

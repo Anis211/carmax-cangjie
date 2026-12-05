@@ -44,6 +44,7 @@ export function setupStorage(): void {
   PersistentStorage.persistProp('mockApi', false);
   PersistentStorage.persistProp('token', '');
   PersistentStorage.persistProp('colorMode', -1);
+  PersistentStorage.persistProp('guestChatId', '');
   AppStorage.setOrCreate('cart', [] as CartLine[]);
 }
 
@@ -99,6 +100,89 @@ export async function signOut(): Promise<void> {
   }
   AppStorage.setOrCreate('token', '');
   AppStorage.setOrCreate('home', 'Landing');
+}
+
+export const STREAM_LOST = 'Соединение прервалось, но ответ ещё готовится.';
+const REFUSAL_PREVIEW_CHARS = 4096;
+
+export interface StreamResult {
+  status: number;
+  payload: Record<string, Object>;
+}
+
+export function postStream(path: string, body: Record<string, Object>, timeoutMs: number,
+  onProgress: (stage: string) => void): Promise<StreamResult> {
+  return new Promise<StreamResult>((resolve, reject) => {
+    const client = http.createHttp();
+    const decoder = util.TextDecoder.create('utf-8');
+    let pending = '';
+    let preview = '';
+    let heard = false;
+    let settled = false;
+    const finish = (result: StreamResult | null, error: ApiError | null): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      client.destroy();
+      if (result !== null) {
+        resolve(result);
+      } else {
+        reject(error);
+      }
+    };
+    const cutOff = (): void => finish(null, new ApiError(heard ? STREAM_LOST : UNREACHABLE, {}));
+    client.on('headersReceive', () => {
+      heard = true;
+    });
+    client.on('dataReceive', (chunk: ArrayBuffer) => {
+      heard = true;
+      const text = decoder.decodeToString(new Uint8Array(chunk), { stream: true });
+      if (preview.length < REFUSAL_PREVIEW_CHARS) {
+        preview += text;
+      }
+      pending += text;
+      const frames = pending.split('\n\n');
+      pending = frames.pop() ?? '';
+      frames.forEach((frame: string) => {
+        const lines = frame.split('\n');
+        const event = lines.find((line: string) => line.startsWith('event: '))?.slice('event: '.length) ?? '';
+        const data = lines.find((line: string) => line.startsWith('data: '))?.slice('data: '.length) ?? '';
+        if (data === '') {
+          return;
+        }
+        try {
+          const parsed = JSON.parse(data) as Record<string, Object>;
+          if (event === 'progress') {
+            onProgress((parsed['stage'] as string) ?? '');
+          } else if (event === 'complete') {
+            finish({ status: parsed['status'] as number, payload: parsed['payload'] as Record<string, Object> }, null);
+          }
+        } catch (e) {
+        }
+      });
+    });
+    client.on('dataEnd', () => {
+      try {
+        const refused = JSON.parse(preview) as Record<string, Object>;
+        finish(null, new ApiError((refused['error'] as string) ?? UNREACHABLE, refused));
+      } catch (e) {
+        cutOff();
+      }
+    });
+    const token = AppStorage.get<string>('token') ?? '';
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' };
+    if (token !== '') {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    client.requestInStream(`${AppStorage.get<string>('serverUrl')}${path}`, {
+      method: http.RequestMethod.POST,
+      header: headers,
+      extraData: JSON.stringify(body),
+      readTimeout: timeoutMs,
+      connectTimeout: TIMEOUT_MS
+    }).catch(cutOff);
+  });
 }
 
 export function openStream(path: string, onEvent: (name: string) => void, onEnd: () => void): () => void {

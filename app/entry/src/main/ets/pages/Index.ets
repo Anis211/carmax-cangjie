@@ -12,6 +12,7 @@ import { Catalog, CatalogUnitPage, CatalogUnits } from './customer/Catalog';
 import { PartPage } from './customer/PartPage';
 import { Vin } from './customer/Vin';
 import { Order } from './customer/Order';
+import { Maxibot } from './customer/Maxibot';
 import { AdminShell } from './admin/AdminShell';
 import { CommandCenter } from './repair/CommandCenter';
 
@@ -71,6 +72,8 @@ struct Index {
       Vin()
     } else if (name === 'Order') {
       Order()
+    } else if (name === 'Maxibot') {
+      Maxibot()
     } else if (name === 'Repair') {
       CommandCenter()
     }

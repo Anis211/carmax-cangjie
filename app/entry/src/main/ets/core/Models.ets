@@ -353,3 +353,53 @@ export interface VinCar {
 export interface VinLookup {
   car: VinCar;
 }
+
+export interface ChatMeta {
+  role: string;
+  createdAt: string;
+}
+
+export interface ChatEntry {
+  text: string;
+  metadata: ChatMeta;
+}
+
+export interface LiveTurn {
+  stage: string;
+  startedAt: number;
+  updatedAt: number;
+}
+
+export interface ChatHistory {
+  chat?: ChatEntry[];
+  liveTurn?: LiveTurn;
+}
+
+export interface PromptOption {
+  id: string;
+  label: string;
+}
+
+export interface MaxibotPrompt {
+  kind: string;
+  nonce: string;
+  options: PromptOption[];
+}
+
+export interface AutoContinue {
+  reason: string;
+  query: string;
+}
+
+export interface MaxibotAnswer {
+  response?: string;
+  prompt?: MaxibotPrompt;
+  autoContinue?: AutoContinue;
+}
+
+export interface PromptResult {
+  status: string;
+  message?: string;
+  queryText?: string;
+  vin?: string;
+}
