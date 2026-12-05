@@ -41,3 +41,12 @@ export function carTitle(make: string | null, model: string | null, fallback: st
   const title = [make ?? '', model ?? ''].join(' ').trim();
   return title === '' ? fallback : title;
 }
+
+export function pluralRu(count: number, one: string, few: string, many: string): string {
+  const tens = count % 100;
+  const units = count % 10;
+  if (tens >= 11 && tens <= 14) {
+    return many;
+  }
+  return units === 1 ? one : units >= 2 && units <= 4 ? few : many;
+}

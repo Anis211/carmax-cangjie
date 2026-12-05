@@ -1,6 +1,10 @@
 import { promptAction } from '@kit.ArkUI';
 import { api, ApiError, postStream, STREAM_LOST, StreamResult } from '../../core/ApiClient';
-import { ChatEntry, ChatHistory, MaxibotAnswer, MaxibotPrompt, PromptOption, PromptResult } from '../../core/Models';
+import {
+  ChatEntry, ChatHistory, MaxibotAnswer, MaxibotPrompt, OfferArticle, OfferChoice, OfferChoices, PromptOption, PromptResult,
+  ReplyChoice
+} from '../../core/Models';
+import { pluralRu } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, CONTROL_HEIGHT, CONTROL_RADIUS, GAP, PAGE_PADDING, PANEL_RADIUS } from '../../core/Theme';
 
 const WELCOME = 'Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости, заказах или обслуживании.';
@@ -52,8 +56,13 @@ interface Bubble {
   mine: boolean;
   text: string;
   prompt: MaxibotPrompt | null;
+  offers: OfferChoices | null;
+  replies: ReplyChoice[];
   choice: string;
+  picked: number;
 }
+
+const ORDINAL_SIZE = 28;
 
 function guestChatId(): string {
   let id = AppStorage.get<string>('guestChatId') ?? '';
@@ -99,14 +108,19 @@ export struct Maxibot {
     clearInterval(this.stepTimer);
   }
 
-  bubble(mine: boolean, text: string, prompt: MaxibotPrompt | null): Bubble {
+  bubble(mine: boolean, text: string, prompt: MaxibotPrompt | null = null, offers: OfferChoices | null = null,
+    replies: ReplyChoice[] = []): Bubble {
     this.sequence++;
-    const made: Bubble = { id: `${Date.now()}-${this.sequence}`, mine: mine, text: text, prompt: prompt, choice: '' };
+    const made: Bubble = {
+      id: `${Date.now()}-${this.sequence}`, mine: mine, text: text, prompt: prompt, offers: offers, replies: replies,
+      choice: '', picked: 0
+    };
     return made;
   }
 
-  push(mine: boolean, text: string, prompt: MaxibotPrompt | null): void {
-    this.bubbles = this.bubbles.concat([this.bubble(mine, text, prompt)]);
+  push(mine: boolean, text: string, prompt: MaxibotPrompt | null = null, offers: OfferChoices | null = null,
+    replies: ReplyChoice[] = []): void {
+    this.bubbles = this.bubbles.concat([this.bubble(mine, text, prompt, offers, replies)]);
     setTimeout((): void => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 0);
@@ -123,7 +137,7 @@ export struct Maxibot {
   show(history: ChatHistory): void {
     const welcome = this.bubbles[0];
     this.bubbles = [welcome].concat((history.chat ?? []).map((entry: ChatEntry) =>
-      this.bubble(entry.metadata.role === 'user', entry.text, null)));
+      this.bubble(entry.metadata.role === 'user', entry.text, null, entry.offerChoices ?? null, entry.replyChoices ?? [])));
     setTimeout((): void => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 0);
@@ -196,7 +210,8 @@ export struct Maxibot {
       while (!this.gone) {
         this.stage = '';
         const answer = await this.ask(next, nextArgs);
-        this.push(false, (answer.response ?? '') === '' ? EMPTY_ANSWER : answer.response!, answer.prompt ?? null);
+        this.push(false, (answer.response ?? '') === '' ? EMPTY_ANSWER : answer.response!, answer.prompt ?? null,
+          answer.offerChoices ?? null, answer.replyChoices ?? []);
         const query = answer.autoContinue?.query ?? '';
         const limit = MAX_AUTO_CONTINUE_HOPS + (answer.autoContinue?.reason === SUBSTITUTION_REASON ? 1 : 0);
         if (query === '' || hops >= limit) {
@@ -227,14 +242,45 @@ export struct Maxibot {
     this.converse([text], null);
   }
 
-  mark(id: string, choice: string): void {
+  mark(id: string, choice: string, picked: number = 0): void {
     this.bubbles = this.bubbles.map((item: Bubble) => {
       if (item.id !== id) {
         return item;
       }
-      const chosen: Bubble = { id: item.id, mine: item.mine, text: item.text, prompt: item.prompt, choice: choice };
+      const chosen: Bubble = {
+        id: item.id, mine: item.mine, text: item.text, prompt: item.prompt, offers: item.offers, replies: item.replies,
+        choice: choice, picked: picked
+      };
       return chosen;
     });
+  }
+
+  live(item: Bubble): boolean {
+    return !item.mine && !this.busy && item.choice === '' && item.picked === 0 &&
+      this.bubbles[this.bubbles.length - 1].id === item.id;
+  }
+
+  answerWith(item: Bubble, label: string, reply: string, picked: number = 0): void {
+    if (!this.live(item)) {
+      promptAction.showToast({ message: WAIT_FOR_ANSWER });
+      return;
+    }
+    this.mark(item.id, label, picked);
+    this.push(true, reply);
+    this.converse([reply], null);
+  }
+
+  offerMeta(entry: OfferChoice): string {
+    const facts: string[] = entry.articles.map((found: OfferArticle) =>
+      found.kind === '' ? `Артикул ${found.article}` : `Артикул ${found.article} · ${found.kind}`);
+    if (entry.variantCount > 0) {
+      facts.push(`${entry.variantCount} ${pluralRu(entry.variantCount, 'вариант', 'варианта', 'вариантов')}`);
+    }
+    const place = [entry.city, entry.timing].filter((part: string) => part !== '').join(' — ');
+    if (place !== '') {
+      facts.push(place);
+    }
+    return facts.join('\n');
   }
 
   async choose(item: Bubble, option: PromptOption): Promise<void> {
@@ -285,15 +331,94 @@ export struct Maxibot {
   }
 
   @Builder
+  textBubble(mine: boolean, text: string) {
+    Text(text)
+      .fontSize(BODY_SIZE)
+      .fontColor(mine ? $r('app.color.on_accent') : $r('app.color.copy'))
+      .copyOption(CopyOptions.LocalDevice)
+      .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+      .borderRadius(PANEL_RADIUS)
+      .backgroundColor(mine ? $r('app.color.accent') : $r('app.color.panel'))
+  }
+
+  @Builder
+  offerRow(item: Bubble, entry: OfferChoice) {
+    Row({ space: 10 }) {
+      Text(item.picked === entry.index ? '✓' : `${entry.index}`)
+        .fontSize(CAPTION_SIZE)
+        .fontWeight(FontWeight.Bold)
+        .textAlign(TextAlign.Center)
+        .width(ORDINAL_SIZE)
+        .height(ORDINAL_SIZE)
+        .borderRadius(ORDINAL_SIZE / 2)
+        .fontColor($r('app.color.accent_text'))
+        .backgroundColor($r('app.color.accent_wash'))
+      Column({ space: 4 }) {
+        Text(entry.hasOriginal ? `${entry.title} · ${entry.kind === 'country' ? 'есть оригинал' : 'оригинал'}` : entry.title)
+          .fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
+        if (this.offerMeta(entry) !== '') {
+          Text(this.offerMeta(entry)).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      if (entry.price !== '') {
+        Text(entry.price).fontSize(CAPTION_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+      }
+    }
+    .width('100%')
+    .padding(10)
+    .borderRadius(CONTROL_RADIUS)
+    .backgroundColor($r('app.color.panel'))
+    .opacity(item.picked !== 0 && item.picked !== entry.index ? 0.45 : 1)
+    .accessibilityText(`${entry.index}. ${entry.title}. ${entry.price}`)
+    .onClick(() => this.answerWith(item, entry.title, entry.reply, entry.index))
+  }
+
+  @Builder
+  offerList(item: Bubble, offers: OfferChoices) {
+    Column({ space: 8 }) {
+      if (offers.before !== '') {
+        this.textBubble(false, offers.before)
+      }
+      if (offers.header !== '') {
+        Text(offers.header).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      }
+      ForEach(offers.entries, (entry: OfferChoice, position: number) => {
+        if (entry.section !== '' && (position === 0 || offers.entries[position - 1].section !== entry.section)) {
+          Text(entry.section).fontSize(CAPTION_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted'))
+        }
+        this.offerRow(item, entry)
+      }, (entry: OfferChoice) => `${entry.index}`)
+      if (offers.after !== '') {
+        this.textBubble(false, offers.after)
+      }
+    }
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
   bubbleView(item: Bubble) {
     Column({ space: 8 }) {
-      Text(item.text)
-        .fontSize(BODY_SIZE)
-        .fontColor(item.mine ? $r('app.color.on_accent') : $r('app.color.copy'))
-        .copyOption(CopyOptions.LocalDevice)
-        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-        .borderRadius(PANEL_RADIUS)
-        .backgroundColor(item.mine ? $r('app.color.accent') : $r('app.color.panel'))
+      if (item.offers !== null) {
+        this.offerList(item, item.offers)
+      } else {
+        this.textBubble(item.mine, item.text)
+      }
+      if (item.replies.length > 0 && this.live(item)) {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(item.replies, (choice: ReplyChoice) => {
+            Button(choice.label, { type: ButtonType.Normal })
+              .fontSize(CAPTION_SIZE)
+              .height(CONTROL_HEIGHT)
+              .borderRadius(CONTROL_RADIUS)
+              .margin({ right: 8, bottom: 8 })
+              .backgroundColor($r('app.color.accent_wash'))
+              .fontColor($r('app.color.accent_text'))
+              .onClick(() => this.answerWith(item, choice.label, choice.reply))
+          }, (choice: ReplyChoice) => choice.reply)
+        }
+      }
       if (item.prompt !== null && item.choice === '') {
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(item.prompt.options, (option: PromptOption) => {
@@ -329,7 +454,7 @@ export struct Maxibot {
               .width('100%')
               .justifyContent(item.mine ? FlexAlign.End : FlexAlign.Start)
             }
-          }, (item: Bubble) => `${item.id}-${item.choice}`)
+          }, (item: Bubble) => `${item.id}-${item.choice}-${item.picked}`)
         }
         .layoutWeight(1)
         .width('100%')

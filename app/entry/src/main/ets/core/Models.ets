@@ -359,9 +359,42 @@ export interface ChatMeta {
   createdAt: string;
 }
 
+export interface OfferArticle {
+  article: string;
+  kind: string;
+}
+
+export interface OfferChoice {
+  index: number;
+  kind: string;
+  title: string;
+  variantCount: number;
+  hasOriginal: boolean;
+  articles: OfferArticle[];
+  price: string;
+  city: string;
+  timing: string;
+  section: string;
+  reply: string;
+}
+
+export interface OfferChoices {
+  header: string;
+  before: string;
+  after: string;
+  entries: OfferChoice[];
+}
+
+export interface ReplyChoice {
+  label: string;
+  reply: string;
+}
+
 export interface ChatEntry {
   text: string;
   metadata: ChatMeta;
+  offerChoices?: OfferChoices;
+  replyChoices?: ReplyChoice[];
 }
 
 export interface LiveTurn {
@@ -393,6 +426,8 @@ export interface AutoContinue {
 
 export interface MaxibotAnswer {
   response?: string;
+  offerChoices?: OfferChoices;
+  replyChoices?: ReplyChoice[];
   prompt?: MaxibotPrompt;
   autoContinue?: AutoContinue;
 }

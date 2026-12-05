@@ -189,6 +189,12 @@ public class Maxibot {
             "'\\[SYSTEM_META:[^\\]]*\\]', '', 'g')), 'metadata', jsonb_build_object('role', m.role, 'createdAt', m.created_at)) " +
             "order by m.id), '[]')::text from chats c join chat_messages m on m.chat_id = c.id where c.source = 'website' and " +
             "c.external_id = $1", [chatId])
+        for (entry in jsonObjects(chat)) {
+            if (entry.get("metadata").flatMap { meta: JsonValue => (meta as JsonObject).map { m: JsonObject => jsonText(m, "role") } } ==
+                Some("assistant")) {
+                putChoices(entry, jsonText(entry, "text"))
+            }
+        }
         let result = jsonOf([("chat", chat)])
         if (let Some(turn) <- live) {
             result.put("liveTurn", turn)
@@ -207,6 +213,7 @@ public class Maxibot {
             return fail(500, "Internal server error")
         }
         let answered = jsonOf([("response", JsonString(reply.text)), ("matchedPartIds", JsonArray()), ("oemCandidates", JsonArray())])
+        putChoices(answered, reply.text)
         if (let Some(prompt) <- reply.prompt) {
             answered.put("promptSent", JsonBool(true))
             answered.put("prompt", prompt)
