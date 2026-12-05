@@ -153,9 +153,17 @@ func refererFor(url: String): Array<(String, String)> {
     [("Referer", "https://${labels[labels.size - 2]}.${labels[labels.size - 1]}/")]
 }
 
+func photoRequestHeaders(url: String): Array<(String, String)> {
+    refererFor(url).concat([("User-Agent", BROWSER_USER_AGENT),
+        ("Accept", "image/avif,image/webp,image/${ANY_TYPE},${ANY_TYPE}/${ANY_TYPE};q=0.8")])
+}
+
+public func fetchOfferPhoto(url: String, headers: Array<(String, String)>): WebBytes {
+    getBytes(url, headers, MAX_PHOTO_BYTES, PHOTO_FETCH_TIMEOUT)
+}
+
 public class OfferPhotos {
-    public OfferPhotos(let db: Db, let baseUrl: String, let fetch!: (String, Array<(String, String)>) -> WebBytes = {
-        url: String, headers: Array<(String, String)> => getBytes(url, headers, MAX_PHOTO_BYTES, PHOTO_FETCH_TIMEOUT) }) {}
+    public OfferPhotos(let db: Db, let baseUrl: String, let fetch!: (String, Array<(String, String)>) -> WebBytes = fetchOfferPhoto) {}
 
     public func materialize(offer: VendorOffer): Array<String> {
         let pending = offerPictureUrls(offer) |> map { url: String => spawn { storeOne(url) } } |> collectArray
@@ -170,8 +178,7 @@ public class OfferPhotos {
             }
         }
         let reply = try {
-            fetch(sourceUrl, refererFor(sourceUrl).concat([("User-Agent", BROWSER_USER_AGENT),
-                ("Accept", "image/avif,image/webp,image/${ANY_TYPE},${ANY_TYPE}/${ANY_TYPE};q=0.8")]))
+            fetch(sourceUrl, photoRequestHeaders(sourceUrl))
         } catch (e: Exception) {
             println("[Pictures] fetch failed (${e.message})")
             return None

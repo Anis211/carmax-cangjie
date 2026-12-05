@@ -475,7 +475,29 @@ public func readKitAckAnswer(text: String): ?String {
 }
 
 public class CartCompanion {
-    public CartCompanion(public let name: String, public let reason: String, public let forPart: String) {}
+    public var inKit: ?Bool = None
+
+    public CartCompanion(public let name: String, public let reason: String, public let forPart: String,
+        public let forArticle!: String = "", public let forBrand!: String = "") {}
+}
+
+let KIT_HEDGE = "если нет в комплекте"
+let KIT_MISSING_NOTE = "в комплекте выбранной детали её нет"
+
+func withoutKitHedge(reason: String): String {
+    let at = lower(reason).indexOf(KIT_HEDGE) ?? return reason.trimAscii()
+    var start = at
+    while (start > 0 && reason[start - 1] == b' ') {
+        start--
+    }
+    if (start > 0 && (reason[start - 1] == b',' || reason[start - 1] == b'(')) {
+        start--
+    }
+    var end = at + KIT_HEDGE.size
+    if (end < reason.size && reason[end] == b')') {
+        end++
+    }
+    "${reason[..start]}${reason[end..]}".trimAscii()
 }
 
 public class CompanionsMessage {
@@ -497,20 +519,39 @@ func companionsList(companions: Array<CartCompanion>, verb: String): String {
 }
 
 public func buildCompanionsMessage(companions: Array<CartCompanion>, repairAtShop: Bool): CompanionsMessage {
-    if (companions.isEmpty()) {
-        return CompanionsMessage(KIT_INCLUDED_NOTE, None, true, None)
+    let included = companions |> filter { item: CartCompanion => item.inKit == Some(true) } |> collectArray
+    let needed = companions |> filter { item: CartCompanion => item.inKit != Some(true) } |> map { item: CartCompanion =>
+        if (item.inKit == Some(false)) {
+            CartCompanion(item.name, String.join([withoutKitHedge(item.reason), KIT_MISSING_NOTE] |>
+                filter { piece: String => piece != "" } |> collectArray, delimiter: "; "), item.forPart,
+                forArticle: item.forArticle, forBrand: item.forBrand)
+        } else {
+            item
+        }
+    } |> collectArray
+    let blocks = ArrayList<String>()
+    if (!included.isEmpty()) {
+        blocks.add("✅ Уже есть в комплекте (видно на фото товара):\n" + String.join(included |> enumerate |>
+            map { entry: (Int64, CartCompanion) => "${entry[0] + 1}) ${entry[1].name}" } |> collectArray, delimiter: "\n"))
+    }
+    let text = { last: String =>
+        blocks.add(last)
+        String.join(blocks.toArray(), delimiter: "\n\n")
+    }
+    if (needed.isEmpty()) {
+        return CompanionsMessage(text(KIT_INCLUDED_NOTE), None, true, None)
     }
     if (repairAtShop) {
         let parts = ArrayList<String>()
-        for (item in companions where item.forPart != "" && !parts.contains(item.forPart)) {
+        for (item in needed where item.forPart != "" && !parts.contains(item.forPart)) {
             parts.add(item.forPart)
         }
-        return CompanionsMessage("${companionsList(companions, "нужны ещё")}\n\n${REPAIR_SHOP_COMPANIONS_NOTE}", None, true,
+        return CompanionsMessage(text("${companionsList(needed, "нужны ещё")}\n\n${REPAIR_SHOP_COMPANIONS_NOTE}"), None, true,
             (if (parts.isEmpty()) { "деталь" } else { String.join(parts.toArray(), delimiter: ", ") },
-                companions |> map { item: CartCompanion => item.name } |> collectArray))
+                needed |> map { item: CartCompanion => item.name } |> collectArray))
     }
-    CompanionsMessage("${companionsList(companions, "обычно нужны ещё")}\n\n${COMPANIONS_QUESTION}",
-        companions |> map { item: CartCompanion => item.name } |> collectArray, false, None)
+    CompanionsMessage(text("${companionsList(needed, "обычно нужны ещё")}\n\n${COMPANIONS_QUESTION}"),
+        needed |> map { item: CartCompanion => item.name } |> collectArray, false, None)
 }
 
 func companionKey(name: String): String {
@@ -540,7 +581,8 @@ public func companionsForCart(db: Db, vin: String, chatRowId: Int64, cart: Cart,
                 (inCart |> any { name: String => name.contains(key) || key.contains(name) })) {
                 continue
             }
-            found.add(CartCompanion(companion.name, companion.reason, if (query != "") { query } else { item.partName }))
+            found.add(CartCompanion(companion.name, companion.reason, if (query != "") { query } else { item.partName },
+                forArticle: item.article, forBrand: item.brand))
         }
     }
     let chosen = found.toArray()[..min(found.size, MAX_COMPANIONS_OFFERED)]

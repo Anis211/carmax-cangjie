@@ -341,7 +341,8 @@ public class Maxibot {
             } else {
                 lastText
             }
-            plan = CartPlanner(db, TaskModel(db, client), { id: String => chatRowFor(id) }).plan(CartTurn(chatRow, turn.chatId,
+            plan = CartPlanner(db, TaskModel(db, client), { id: String => chatRowFor(id) }, kitCheck: checkKits).plan(
+                CartTurn(chatRow, turn.chatId,
                 plannerText, turn.imageCount > 0, lastAssistant, loyalty, lastPartRequest(stored),
                 turn.args.get("offerNav").flatMap { value: JsonValue => value as JsonObject }, carried))
         }
@@ -618,6 +619,21 @@ public class Maxibot {
             note(buildPhotoMemoryHint(descriptions))
         }
         photo
+    }
+
+    func checkKits(chatRow: Int64, companions: Array<CartCompanion>): Array<CartCompanion> {
+        if (companions.isEmpty()) {
+            return companions
+        }
+        try {
+            match (vision()) {
+                case Some(genai) => markCompanionsInKit(db, chatRow, companions, genai, photoFetch ?? fetchKitPhoto)
+                case None => companions
+            }
+        } catch (e: Exception) {
+            println("[KitContents] skipped (${e.message})")
+            companions
+        }
     }
 
     func resolveImages(request: Request): Response {

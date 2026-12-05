@@ -76,7 +76,8 @@ class NavPick {
 public class CartPlanner {
     public CartPlanner(let db: Db, let task: ?TaskModel, let chatRowFor: (String) -> Int64,
         let readReply!: (String, String, Array<(String, String)>) -> ?String = { question: String, reply: String,
-            options: Array<(String, String)> => jevReadReply(question, reply, options) }) {}
+            options: Array<(String, String)> => jevReadReply(question, reply, options) },
+        let kitCheck!: (Int64, Array<CartCompanion>) -> Array<CartCompanion> = { _: Int64, found: Array<CartCompanion> => found }) {}
 
     public func plan(turn: CartTurn): CartPlan {
         let plan = CartPlan()
@@ -372,7 +373,7 @@ public class CartPlanner {
             }
         }
         if (justPicked && itemCount > 0) {
-            let companions = companionsForCart(db, turn.vin, chatRow, cart.getOrThrow(), queue)
+            let companions = kitCheck(chatRow, companionsForCart(db, turn.vin, chatRow, cart.getOrThrow(), queue))
             if (!companions.isEmpty()) {
                 let message = buildCompanionsMessage(companions, readRepairDiscountPrompt(db, chatRow).status == "accepted")
                 plan.companionsPending = message.pending
