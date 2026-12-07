@@ -35,7 +35,7 @@ public func picturesTool(): JsonObject {
 """).asObject()
 }
 
-public func offerPictureUrls(offer: VendorOffer): Array<String> {
+public func offerPictureUrls(offer: VendorOffer, limit!: Int64 = MAX_OFFER_PHOTOS): Array<String> {
     let urls = ArrayList<String>()
     for (raw in offer.pictures) {
         let url = raw.trimAscii()
@@ -43,7 +43,7 @@ public func offerPictureUrls(offer: VendorOffer): Array<String> {
         if ((scheme.startsWith("https://") || scheme.startsWith("http://")) && !urls.contains(url)) {
             urls.add(url)
         }
-        if (urls.size >= MAX_OFFER_PHOTOS) {
+        if (urls.size >= limit) {
             break
         }
     }
@@ -165,8 +165,8 @@ public func fetchOfferPhoto(url: String, headers: Array<(String, String)>): WebB
 public class OfferPhotos {
     public OfferPhotos(let db: Db, let baseUrl: String, let fetch!: (String, Array<(String, String)>) -> WebBytes = fetchOfferPhoto) {}
 
-    public func materialize(offer: VendorOffer): Array<String> {
-        let pending = offerPictureUrls(offer) |> map { url: String => spawn { storeOne(url) } } |> collectArray
+    public func materialize(offer: VendorOffer, limit!: Int64 = MAX_OFFER_PHOTOS): Array<String> {
+        let pending = offerPictureUrls(offer, limit: limit) |> map { url: String => spawn { storeOne(url) } } |> collectArray
         pending |> filterMap { photo: Future<?String> => photo.get() } |> collectArray
     }
 

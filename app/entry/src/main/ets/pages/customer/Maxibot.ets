@@ -1,8 +1,8 @@
 import { promptAction } from '@kit.ArkUI';
 import { api, ApiError, postStream, STREAM_LOST, StreamResult } from '../../core/ApiClient';
 import {
-  ChatEntry, ChatHistory, MaxibotAnswer, MaxibotPrompt, OfferArticle, OfferChoice, OfferChoices, PromptOption, PromptResult,
-  ReplyChoice
+  ChatEntry, ChatHistory, MaxibotAnswer, MaxibotPrompt, OfferArticle, OfferChoice, OfferChoices, OfferNavRef, PromptOption,
+  PromptResult, ReplyChoice, RowProductQuery
 } from '../../core/Models';
 import { pluralRu } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, CONTROL_HEIGHT, CONTROL_RADIUS, GAP, PAGE_PADDING, PANEL_RADIUS } from '../../core/Theme';
@@ -57,6 +57,7 @@ interface Bubble {
   text: string;
   prompt: MaxibotPrompt | null;
   offers: OfferChoices | null;
+  offerNav: OfferNavRef | null;
   replies: ReplyChoice[];
   choice: string;
   picked: number;
@@ -80,6 +81,7 @@ function searchArgs(query: string): Record<string, Object> {
 
 @Component
 export struct Maxibot {
+  @Consume('nav') nav: NavPathStack;
   @State bubbles: Bubble[] = [];
   @State draft: string = '';
   @State busy: boolean = false;
@@ -109,18 +111,18 @@ export struct Maxibot {
   }
 
   bubble(mine: boolean, text: string, prompt: MaxibotPrompt | null = null, offers: OfferChoices | null = null,
-    replies: ReplyChoice[] = []): Bubble {
+    replies: ReplyChoice[] = [], offerNav: OfferNavRef | null = null): Bubble {
     this.sequence++;
     const made: Bubble = {
-      id: `${Date.now()}-${this.sequence}`, mine: mine, text: text, prompt: prompt, offers: offers, replies: replies,
-      choice: '', picked: 0
+      id: `${Date.now()}-${this.sequence}`, mine: mine, text: text, prompt: prompt, offers: offers, offerNav: offerNav,
+      replies: replies, choice: '', picked: 0
     };
     return made;
   }
 
   push(mine: boolean, text: string, prompt: MaxibotPrompt | null = null, offers: OfferChoices | null = null,
-    replies: ReplyChoice[] = []): void {
-    this.bubbles = this.bubbles.concat([this.bubble(mine, text, prompt, offers, replies)]);
+    replies: ReplyChoice[] = [], offerNav: OfferNavRef | null = null): void {
+    this.bubbles = this.bubbles.concat([this.bubble(mine, text, prompt, offers, replies, offerNav)]);
     setTimeout((): void => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 0);
@@ -137,7 +139,8 @@ export struct Maxibot {
   show(history: ChatHistory): void {
     const welcome = this.bubbles[0];
     this.bubbles = [welcome].concat((history.chat ?? []).map((entry: ChatEntry) =>
-      this.bubble(entry.metadata.role === 'user', entry.text, null, entry.offerChoices ?? null, entry.replyChoices ?? [])));
+      this.bubble(entry.metadata.role === 'user', entry.text, null, entry.offerChoices ?? null, entry.replyChoices ?? [],
+        entry.offerNav ?? null)));
     setTimeout((): void => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 0);
@@ -211,7 +214,7 @@ export struct Maxibot {
         this.stage = '';
         const answer = await this.ask(next, nextArgs);
         this.push(false, (answer.response ?? '') === '' ? EMPTY_ANSWER : answer.response!, answer.prompt ?? null,
-          answer.offerChoices ?? null, answer.replyChoices ?? []);
+          answer.offerChoices ?? null, answer.replyChoices ?? [], answer.offerNav ?? null);
         const query = answer.autoContinue?.query ?? '';
         const limit = MAX_AUTO_CONTINUE_HOPS + (answer.autoContinue?.reason === SUBSTITUTION_REASON ? 1 : 0);
         if (query === '' || hops >= limit) {
@@ -248,8 +251,8 @@ export struct Maxibot {
         return item;
       }
       const chosen: Bubble = {
-        id: item.id, mine: item.mine, text: item.text, prompt: item.prompt, offers: item.offers, replies: item.replies,
-        choice: choice, picked: picked
+        id: item.id, mine: item.mine, text: item.text, prompt: item.prompt, offers: item.offers, offerNav: item.offerNav,
+        replies: item.replies, choice: choice, picked: picked
       };
       return chosen;
     });
@@ -268,6 +271,11 @@ export struct Maxibot {
     this.mark(item.id, label, picked);
     this.push(true, reply);
     this.converse([reply], null);
+  }
+
+  inspect(nav: OfferNavRef, entry: OfferChoice): void {
+    const query: RowProductQuery = { navId: nav.id, level: nav.level, n: entry.index, guid: '', title: entry.title };
+    this.nav.pushPath({ name: 'MaxibotProduct', param: query });
   }
 
   offerMeta(entry: OfferChoice): string {
@@ -364,6 +372,16 @@ export struct Maxibot {
       .layoutWeight(1)
       if (entry.price !== '') {
         Text(entry.price).fontSize(CAPTION_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+      }
+      if (item.offerNav !== null) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.camera')).fontSize(CAPTION_SIZE + 4).fontColor([$r('app.color.accent_text')])
+        }
+        .width(CONTROL_HEIGHT)
+        .height(CONTROL_HEIGHT)
+        .backgroundColor(Color.Transparent)
+        .accessibilityText(`Фото и характеристики: ${entry.title}`)
+        .onClick(() => this.inspect(item.offerNav!, entry))
       }
     }
     .width('100%')

@@ -185,14 +185,18 @@ public class Maxibot {
         }
         let chatId = chatIdOf(request, body)
         let live = liveTurns.read(chatId)
-        let chat = db.json("select coalesce(jsonb_agg(jsonb_build_object('text', trim(regexp_replace(m.text, " +
-            "'\\[SYSTEM_META:[^\\]]*\\]', '', 'g')), 'metadata', jsonb_build_object('role', m.role, 'createdAt', m.created_at)) " +
-            "order by m.id), '[]')::text from chats c join chat_messages m on m.chat_id = c.id where c.source = 'website' and " +
-            "c.external_id = $1", [chatId])
+        let chat = db.json("select coalesce(jsonb_agg(jsonb_build_object('text', m.text, 'metadata', " +
+            "jsonb_build_object('role', m.role, 'createdAt', m.created_at)) order by m.id), '[]')::text from chats c " +
+            "join chat_messages m on m.chat_id = c.id where c.source = 'website' and c.external_id = $1", [chatId])
         for (entry in jsonObjects(chat)) {
+            let raw = jsonText(entry, "text")
+            entry.put("text", JsonString(stripSystemMetaTags(raw)))
             if (entry.get("metadata").flatMap { meta: JsonValue => (meta as JsonObject).map { m: JsonObject => jsonText(m, "role") } } ==
                 Some("assistant")) {
                 putChoices(entry, jsonText(entry, "text"))
+                if (let Some(tag) <- readOfferNavTag(raw)) {
+                    entry.put("offerNav", OfferNavView(tag.level, "", tag.kind, 0, tag.parent, tag.next, []).descriptor(tag.id))
+                }
             }
         }
         let result = jsonOf([("chat", chat)])

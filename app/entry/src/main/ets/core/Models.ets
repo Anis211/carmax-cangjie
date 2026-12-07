@@ -390,9 +390,15 @@ export interface ReplyChoice {
   reply: string;
 }
 
+export interface OfferNavRef {
+  id: string;
+  level: string;
+}
+
 export interface ChatEntry {
   text: string;
   metadata: ChatMeta;
+  offerNav?: OfferNavRef;
   offerChoices?: OfferChoices;
   replyChoices?: ReplyChoice[];
 }
@@ -426,6 +432,7 @@ export interface AutoContinue {
 
 export interface MaxibotAnswer {
   response?: string;
+  offerNav?: OfferNavRef;
   offerChoices?: OfferChoices;
   replyChoices?: ReplyChoice[];
   prompt?: MaxibotPrompt;
@@ -437,4 +444,76 @@ export interface PromptResult {
   message?: string;
   queryText?: string;
   vin?: string;
+}
+
+export interface RowProductQuery {
+  navId: string;
+  level: string;
+  n: number;
+  guid: string;
+  title: string;
+}
+
+export interface ProductVariant {
+  offerIndex: number;
+  brand: string;
+  name: string;
+  isOriginal: boolean;
+  offerCount: number;
+  cities: string[];
+}
+
+export interface RowProduct {
+  kind: string;
+  variant?: ProductVariant;
+  variants?: ProductVariant[];
+}
+
+export interface ProductSpec {
+  name: string;
+  value: string;
+}
+
+export interface RelatedPart {
+  guid: string;
+  brand: string;
+  article: string;
+  name: string;
+}
+
+export interface RelatedGroup {
+  bucket: string;
+  title: string;
+  parts: RelatedPart[];
+}
+
+export interface FitModel {
+  name: string;
+  from: string;
+  to: string;
+  engines: string[];
+}
+
+export interface FitMake {
+  make: string;
+  models: FitModel[];
+}
+
+export interface ProductSheet {
+  guid: string;
+  brand: string;
+  article: string;
+  name: string;
+  category: string;
+  isOriginal: boolean;
+  photos: string[];
+  photoStatus: string;
+  characteristics: ProductSpec[];
+  applicability: FitMake[];
+  related: RelatedGroup[];
+}
+
+export interface ProductDetailsResult {
+  product: ProductSheet;
+  source: string;
 }

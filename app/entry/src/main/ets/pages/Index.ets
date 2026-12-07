@@ -1,6 +1,6 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { api, enter, MeResult, setupStorage } from '../core/ApiClient';
-import { CatalogPlace, PartOrder, PartQuery } from '../core/Models';
+import { CatalogPlace, PartOrder, PartQuery, RowProductQuery } from '../core/Models';
 import { SignIn } from './SignIn';
 import { ServerSettings } from './ServerSettings';
 import { Landing } from './Landing';
@@ -13,6 +13,7 @@ import { PartPage } from './customer/PartPage';
 import { Vin } from './customer/Vin';
 import { Order } from './customer/Order';
 import { Maxibot } from './customer/Maxibot';
+import { MaxibotProduct } from './customer/MaxibotProduct';
 import { AdminShell } from './admin/AdminShell';
 import { CommandCenter } from './repair/CommandCenter';
 
@@ -74,6 +75,8 @@ struct Index {
       Order()
     } else if (name === 'Maxibot') {
       Maxibot()
+    } else if (name === 'MaxibotProduct') {
+      MaxibotProduct({ query: param as RowProductQuery })
     } else if (name === 'Repair') {
       CommandCenter()
     }
