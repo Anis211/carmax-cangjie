@@ -25,6 +25,7 @@ interface Reply {
   authenticated?: boolean;
   user?: User | null;
   admin_elevated?: boolean;
+  urls?: string[];
 }
 
 function reply(body: Reply): string {
@@ -84,6 +85,10 @@ export function mockRequest(method: string, path: string, body: Record<string, O
   if (path === '/api/auth/logout') {
     signedIn = null;
     return reply({ success: true });
+  }
+  if (path === '/api/images/bulk-upload') {
+    const images = (body['images'] as string[]) ?? [];
+    return reply({ success: true, urls: images.map((_: string, index: number) => `mock-image-${index + 1}`) });
   }
   const canned = fixture(path);
   if (canned !== undefined) {

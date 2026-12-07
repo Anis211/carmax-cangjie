@@ -6,6 +6,10 @@ import {
 } from '../../core/Models';
 import { pluralRu } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, CONTROL_HEIGHT, CONTROL_RADIUS, GAP, PAGE_PADDING, PANEL_RADIUS } from '../../core/Theme';
+import {
+  Attachment, MAX_ATTACHMENTS, MaxibotAttachmentTray, MaxibotMediaViewer, MediaItem, mediaThumb, pickMedia, prepareAttachment,
+  Uploaded, uploadAttachments
+} from './MaxibotMedia';
 
 const WELCOME = 'Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости, заказах или обслуживании.';
 const GUEST_WELCOME = 'Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости и ценах — это работает без входа ' +
@@ -30,6 +34,13 @@ const BUBBLE_WIDTH = '82%';
 const SEND_ICON_SIZE = 20;
 const INPUT_MAX_LINES = 4;
 const MAX_MESSAGE_CHARS = 4000;
+const BUBBLE_MEDIA_SIZE = 72;
+const UPLOAD_FAILED = 'Не удалось загрузить вложения. Попробуйте ещё раз.';
+const VIDEO_STILL_READING = 'Видео ещё обрабатывается, подождите секунду.';
+const TOO_MANY_ATTACHMENTS = `Можно прикрепить не больше ${MAX_ATTACHMENTS} фото или видео за раз.`;
+const UNREADABLE_MEDIA = 'Не удалось прочитать файл. Подойдут фото и видео; попробуйте другой или сделайте фото.';
+const PHOTO_CAPTION = 'Фотография нужной запчасти';
+const VIDEO_CAPTION = 'Видео нужной запчасти';
 
 const STATUS_MESSAGES: Map<number, string> = new Map<number, string>([
   [408, 'Поиск занял слишком много времени. Попробуйте ещё раз.'],
@@ -59,6 +70,7 @@ interface Bubble {
   offers: OfferChoices | null;
   offerNav: OfferNavRef | null;
   replies: ReplyChoice[];
+  media: MediaItem[];
   choice: string;
   picked: number;
 }
@@ -88,6 +100,10 @@ export struct Maxibot {
   @State stage: string = '';
   @State step: number = 0;
   @State error: string = '';
+  @State attachments: Attachment[] = [];
+  @State viewerItems: MediaItem[] = [];
+  @State viewerIndex: number = 0;
+  @State viewerOpen: boolean = false;
   private guest: boolean = (AppStorage.get<string>('token') ?? '') === '';
   private chatId: string = guestChatId();
   private scroller: Scroller = new Scroller();
@@ -111,18 +127,18 @@ export struct Maxibot {
   }
 
   bubble(mine: boolean, text: string, prompt: MaxibotPrompt | null = null, offers: OfferChoices | null = null,
-    replies: ReplyChoice[] = [], offerNav: OfferNavRef | null = null): Bubble {
+    replies: ReplyChoice[] = [], offerNav: OfferNavRef | null = null, media: MediaItem[] = []): Bubble {
     this.sequence++;
     const made: Bubble = {
       id: `${Date.now()}-${this.sequence}`, mine: mine, text: text, prompt: prompt, offers: offers, offerNav: offerNav,
-      replies: replies, choice: '', picked: 0
+      replies: replies, media: media, choice: '', picked: 0
     };
     return made;
   }
 
   push(mine: boolean, text: string, prompt: MaxibotPrompt | null = null, offers: OfferChoices | null = null,
-    replies: ReplyChoice[] = [], offerNav: OfferNavRef | null = null): void {
-    this.bubbles = this.bubbles.concat([this.bubble(mine, text, prompt, offers, replies, offerNav)]);
+    replies: ReplyChoice[] = [], offerNav: OfferNavRef | null = null, media: MediaItem[] = []): void {
+    this.bubbles = this.bubbles.concat([this.bubble(mine, text, prompt, offers, replies, offerNav, media)]);
     setTimeout((): void => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 0);
@@ -182,9 +198,9 @@ export struct Maxibot {
     this.pollTimer = setTimeout(tick, POLL_MS);
   }
 
-  async ask(texts: string[], args: Record<string, Object> | null): Promise<MaxibotAnswer> {
+  async ask(texts: string[], args: Record<string, Object> | null, images: string[]): Promise<MaxibotAnswer> {
     const body: Record<string, Object> = {
-      'userMessages': texts, 'userImages': [] as string[], 'source': 'chat', 'conversationChannel': 'web',
+      'userMessages': texts, 'userImages': images, 'source': 'chat', 'conversationChannel': 'web',
       'chatId': this.chatId
     };
     if (args !== null) {
@@ -203,16 +219,17 @@ export struct Maxibot {
     return result.payload as Object as MaxibotAnswer;
   }
 
-  async converse(texts: string[], args: Record<string, Object> | null): Promise<void> {
+  async converse(texts: string[], args: Record<string, Object> | null, images: string[] = []): Promise<void> {
     this.busy = true;
     this.error = '';
     let next = texts;
     let nextArgs = args;
+    let nextImages = images;
     let hops = 0;
     try {
       while (!this.gone) {
         this.stage = '';
-        const answer = await this.ask(next, nextArgs);
+        const answer = await this.ask(next, nextArgs, nextImages);
         this.push(false, (answer.response ?? '') === '' ? EMPTY_ANSWER : answer.response!, answer.prompt ?? null,
           answer.offerChoices ?? null, answer.replyChoices ?? [], answer.offerNav ?? null);
         const query = answer.autoContinue?.query ?? '';
@@ -223,6 +240,7 @@ export struct Maxibot {
         hops++;
         next = [query];
         nextArgs = searchArgs(query);
+        nextImages = [];
       }
     } catch (e) {
       const failure = e as ApiError;
@@ -235,14 +253,95 @@ export struct Maxibot {
     this.busy = false;
   }
 
-  send(): void {
+  reading(): boolean {
+    return this.attachments.some((entry: Attachment) => entry.preview === null);
+  }
+
+  async send(): Promise<void> {
     const text = this.draft.trim();
-    if (text === '' || this.busy) {
+    const staged = this.attachments;
+    if ((text === '' && staged.length === 0) || this.busy) {
       return;
     }
+    if (this.reading()) {
+      this.error = VIDEO_STILL_READING;
+      return;
+    }
+    this.error = '';
     this.draft = '';
-    this.push(true, text, null);
-    this.converse([text], null);
+    this.busy = true;
+    let uploaded: Uploaded;
+    try {
+      uploaded = await uploadAttachments(staged);
+    } catch (e) {
+      this.busy = false;
+      this.error = UPLOAD_FAILED;
+      this.draft = text;
+      return;
+    }
+    this.attachments = [];
+    const video = uploaded.media.some((item: MediaItem) => item.kind === 'video');
+    this.push(true, text !== '' ? text : (video ? VIDEO_CAPTION : PHOTO_CAPTION), null, null, [], null, uploaded.media);
+    this.converse(text === '' ? [] : [text], null, uploaded.urls);
+  }
+
+  async attach(): Promise<void> {
+    const room = MAX_ATTACHMENTS - this.attachments.length;
+    if (room <= 0) {
+      this.error = TOO_MANY_ATTACHMENTS;
+      return;
+    }
+    let uris: string[];
+    try {
+      uris = await pickMedia(room);
+    } catch (e) {
+      return;
+    }
+    if (uris.length === 0) {
+      return;
+    }
+    this.error = '';
+    const incoming = uris.map((uri: string) => {
+      this.sequence++;
+      const entry: Attachment = { id: `a${Date.now()}-${this.sequence}`, uri: uri, kind: '', preview: null, jpegs: [] };
+      return entry;
+    });
+    this.attachments = this.attachments.concat(incoming);
+    for (const entry of incoming) {
+      const prepared = await prepareAttachment(entry.uri);
+      if (this.gone) {
+        return;
+      }
+      if (prepared === null) {
+        this.attachments = this.attachments.filter((item: Attachment) => item.id !== entry.id);
+        this.error = UNREADABLE_MEDIA;
+        continue;
+      }
+      this.attachments = this.attachments.map((item: Attachment) => {
+        if (item.id !== entry.id) {
+          return item;
+        }
+        const ready: Attachment = {
+          id: item.id, uri: item.uri, kind: prepared.kind, preview: prepared.preview, jpegs: prepared.jpegs
+        };
+        return ready;
+      });
+    }
+  }
+
+  view(items: MediaItem[], index: number): void {
+    this.viewerItems = items;
+    this.viewerIndex = index;
+    this.viewerOpen = true;
+  }
+
+  openStaged(index: number): void {
+    const uri = this.attachments[index].uri;
+    const shown = this.attachments.filter((entry: Attachment) => entry.preview !== null).map((entry: Attachment) => {
+      const item: MediaItem = { kind: entry.kind, uri: entry.uri, poster: entry.preview };
+      return item;
+    });
+    this.view(shown, Math.max(0, shown.findIndex((item: MediaItem) => item.uri === uri)));
   }
 
   mark(id: string, choice: string, picked: number = 0): void {
@@ -252,7 +351,7 @@ export struct Maxibot {
       }
       const chosen: Bubble = {
         id: item.id, mine: item.mine, text: item.text, prompt: item.prompt, offers: item.offers, offerNav: item.offerNav,
-        replies: item.replies, choice: choice, picked: picked
+        replies: item.replies, media: item.media, choice: choice, picked: picked
       };
       return chosen;
     });
@@ -423,6 +522,17 @@ export struct Maxibot {
       } else {
         this.textBubble(item.mine, item.text)
       }
+      if (item.media.length > 0) {
+        Row({ space: 6 }) {
+          ForEach(item.media, (shown: MediaItem, index: number) => {
+            Column() {
+              mediaThumb(shown, BUBBLE_MEDIA_SIZE)
+            }
+            .accessibilityText(shown.kind === 'video' ? 'Открыть отправленное видео' : 'Открыть отправленное фото')
+            .onClick(() => this.view(item.media, index))
+          }, (shown: MediaItem) => shown.uri)
+        }
+      }
       if (item.replies.length > 0 && this.live(item)) {
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(item.replies, (choice: ReplyChoice) => {
@@ -460,6 +570,17 @@ export struct Maxibot {
     .constraintSize({ maxWidth: BUBBLE_WIDTH })
   }
 
+  @Builder
+  viewer() {
+    MaxibotMediaViewer({
+      items: this.viewerItems,
+      index: this.viewerIndex,
+      onClose: () => {
+        this.viewerOpen = false;
+      }
+    })
+  }
+
   build() {
     NavDestination() {
       Column({ space: GAP }) {
@@ -486,7 +607,23 @@ export struct Maxibot {
         if (this.error !== '') {
           Text(this.error).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text')).width('100%')
         }
+        if (this.attachments.length > 0) {
+          MaxibotAttachmentTray({
+            files: $attachments,
+            disabled: this.busy,
+            onOpen: (index: number) => this.openStaged(index)
+          })
+        }
         Row({ space: 8 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.paperclip')).fontSize(SEND_ICON_SIZE).fontColor([$r('app.color.accent_text')])
+          }
+          .width(CONTROL_HEIGHT)
+          .height(CONTROL_HEIGHT)
+          .backgroundColor($r('app.color.accent_wash'))
+          .accessibilityText('Прикрепить фото или видео')
+          .enabled(!this.busy && this.attachments.length < MAX_ATTACHMENTS)
+          .onClick(() => this.attach())
           TextArea({ text: this.draft, placeholder: 'Напишите сообщение…' })
             .layoutWeight(1)
             .maxLength(MAX_MESSAGE_CHARS)
@@ -500,7 +637,7 @@ export struct Maxibot {
           .height(CONTROL_HEIGHT)
           .backgroundColor($r('app.color.accent'))
           .accessibilityText('Отправить')
-          .enabled(!this.busy && this.draft.trim() !== '')
+          .enabled(!this.busy && (this.draft.trim() !== '' || this.attachments.length > 0))
           .onClick(() => this.send())
         }
         .width('100%')
@@ -509,6 +646,7 @@ export struct Maxibot {
       .padding(PAGE_PADDING)
       .height('100%')
       .backgroundColor($r('app.color.ground'))
+      .bindContentCover(this.viewerOpen, this.viewer(), { modalTransition: ModalTransition.ALPHA })
     }
     .title('Maxibot')
   }
