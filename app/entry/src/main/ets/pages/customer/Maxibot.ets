@@ -10,6 +10,7 @@ import {
   Attachment, MAX_ATTACHMENTS, MaxibotAttachmentTray, MaxibotMediaViewer, MediaItem, mediaThumb, pickMedia, prepareAttachment,
   Uploaded, uploadAttachments
 } from './MaxibotMedia';
+import { CarOption, MaxibotCarChooser } from './MaxibotCarChooser';
 
 const WELCOME = 'Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости, заказах или обслуживании.';
 const GUEST_WELCOME = 'Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости и ценах — это работает без входа ' +
@@ -208,6 +209,42 @@ export struct Maxibot {
       this.carChoice = context.key;
       this.sessionVehicle = null;
       this.loadGarage();
+    }
+  }
+
+  carOptions(): CarOption[] {
+    const titled = (make: string, model: string): string => {
+      const title = [make, model].filter((part: string) => (part ?? '') !== '').join(' ');
+      return title === '' ? 'Автомобиль' : title;
+    };
+    const options: CarOption[] = this.vinCars().map((car: Car) => {
+      const option: CarOption = {
+        key: `car:${car.id}`, title: titled(car.make, car.model), year: car.year > 0 ? `${car.year}` : '',
+        sub: car.vin.trim().toUpperCase(), vin: true, tone: ''
+      };
+      return option;
+    });
+    this.referenceCars().forEach((entry: ReferenceGarageCar) => {
+      options.push({
+        key: `reference:${entry.id}`, title: titled(entry.make, entry.model), year: entry.year !== null ? `${entry.year}` : '',
+        sub: 'Справочный VIN · требуется уточнение', vin: false, tone: 'reference'
+      });
+    });
+    const session = this.sessionVehicle;
+    if (session !== null) {
+      options.push({
+        key: SESSION_VEHICLE, title: session.label, year: '',
+        sub: session.kind === 'reference' ? 'Справочный VIN · только для этого диалога' : 'Только для этого диалога', vin: false,
+        tone: session.kind === 'reference' ? 'reference' : 'session'
+      });
+    }
+    return options;
+  }
+
+  pickVehicle(key: string): void {
+    this.carChoice = key;
+    if (key !== SESSION_VEHICLE) {
+      this.sessionVehicle = null;
     }
   }
 
@@ -774,6 +811,13 @@ export struct Maxibot {
         }
         if (this.error !== '') {
           Text(this.error).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text')).width('100%')
+        }
+        if (this.carOptions().length > 0) {
+          MaxibotCarChooser({
+            cars: this.carOptions(),
+            value: this.selectionKey(),
+            onChange: (key: string) => this.pickVehicle(key)
+          })
         }
         if (this.attachments.length > 0) {
           MaxibotAttachmentTray({
