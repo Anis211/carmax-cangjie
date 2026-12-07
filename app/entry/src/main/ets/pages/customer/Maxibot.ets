@@ -11,6 +11,9 @@ import {
   Uploaded, uploadAttachments
 } from './MaxibotMedia';
 import { CarOption, MaxibotCarChooser } from './MaxibotCarChooser';
+import { faceForSeed, MaxibotFace } from './MaxibotFace';
+import { MaxibotPerch } from './MaxibotPerch';
+import { discardTake, MaxibotVoiceButton, playTake, VoiceTake } from './MaxibotVoice';
 
 const WELCOME = 'Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости, заказах или обслуживании.';
 const GUEST_WELCOME = 'Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости и ценах — это работает без входа ' +
@@ -42,6 +45,7 @@ const TOO_MANY_ATTACHMENTS = `Можно прикрепить не больше 
 const UNREADABLE_MEDIA = 'Не удалось прочитать файл. Подойдут фото и видео; попробуйте другой или сделайте фото.';
 const PHOTO_CAPTION = 'Фотография нужной запчасти';
 const VEHICLE_PROMPT_KIND = 'vehicle_id';
+const FACE_SIZE = 28;
 const VEHICLE_STALE = 'Этот выбор уже неактуален — ответьте, пожалуйста, на последний вопрос.';
 const RESUME_SEARCH = 'Продолжить подбор';
 const OVERVIEW_PATH = '/api/account/overview';
@@ -83,6 +87,7 @@ interface Bubble {
   media: MediaItem[];
   vehicleLabel: string;
   vehicleKind: string;
+  face: string;
   choice: string;
   picked: number;
 }
@@ -124,6 +129,10 @@ export struct Maxibot {
   @State garage: Overview | null = null;
   @State carChoice: string = '';
   @State sessionVehicle: SessionVehicle | null = null;
+  @State activity: number = 0;
+  @State voiceRecording: boolean = false;
+  @State voiceProcessing: boolean = false;
+  @State voiceReview: VoiceTake | null = null;
   private guest: boolean = (AppStorage.get<string>('token') ?? '') === '';
   private chatId: string = guestChatId();
   private scroller: Scroller = new Scroller();
@@ -133,7 +142,7 @@ export struct Maxibot {
   private sequence: number = 0;
 
   aboutToAppear(): void {
-    this.bubbles = [this.bubble(false, this.guest ? GUEST_WELCOME : WELCOME, null)];
+    this.bubbles = this.withFaces([this.bubble(false, this.guest ? GUEST_WELCOME : WELCOME, null)]);
     this.stepTimer = setInterval(() => {
       this.step++;
     }, STEP_ROTATE_MS);
@@ -262,6 +271,7 @@ export struct Maxibot {
     this.gone = true;
     clearTimeout(this.pollTimer);
     clearInterval(this.stepTimer);
+    this.dropVoice();
   }
 
   bubble(mine: boolean, text: string, prompt: MaxibotPrompt | null = null, offers: OfferChoices | null = null,
@@ -269,13 +279,36 @@ export struct Maxibot {
     this.sequence++;
     const made: Bubble = {
       id: `${Date.now()}-${this.sequence}`, mine: mine, text: text, prompt: prompt, offers: offers, offerNav: offerNav,
-      replies: replies, media: media, vehicleLabel: '', vehicleKind: '', choice: '', picked: 0
+      replies: replies, media: media, vehicleLabel: '', vehicleKind: '', face: '', choice: '', picked: 0
     };
     return made;
   }
 
+  withFaces(list: Bubble[]): Bubble[] {
+    let previous = '';
+    list.forEach((item: Bubble) => {
+      if (item.mine) {
+        return;
+      }
+      if (item.face === '') {
+        item.face = faceForSeed(item.id, previous);
+      }
+      previous = item.face;
+    });
+    return list;
+  }
+
+  lastFace(): string {
+    for (let i = this.bubbles.length - 1; i >= 0; i--) {
+      if (!this.bubbles[i].mine) {
+        return this.bubbles[i].face;
+      }
+    }
+    return '';
+  }
+
   append(made: Bubble): void {
-    this.bubbles = this.bubbles.concat([made]);
+    this.bubbles = this.withFaces(this.bubbles.concat([made]));
     setTimeout((): void => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 0);
@@ -283,7 +316,7 @@ export struct Maxibot {
 
   push(mine: boolean, text: string, prompt: MaxibotPrompt | null = null, offers: OfferChoices | null = null,
     replies: ReplyChoice[] = [], offerNav: OfferNavRef | null = null, media: MediaItem[] = []): void {
-    this.bubbles = this.bubbles.concat([this.bubble(mine, text, prompt, offers, replies, offerNav, media)]);
+    this.bubbles = this.withFaces(this.bubbles.concat([this.bubble(mine, text, prompt, offers, replies, offerNav, media)]));
     setTimeout((): void => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 0);
@@ -299,9 +332,9 @@ export struct Maxibot {
 
   show(history: ChatHistory): void {
     const welcome = this.bubbles[0];
-    this.bubbles = [welcome].concat((history.chat ?? []).map((entry: ChatEntry) =>
+    this.bubbles = this.withFaces([welcome].concat((history.chat ?? []).map((entry: ChatEntry) =>
       this.bubble(entry.metadata.role === 'user', entry.text, null, entry.offerChoices ?? null, entry.replyChoices ?? [],
-        entry.offerNav ?? null)));
+        entry.offerNav ?? null))));
     setTimeout((): void => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 0);
@@ -490,6 +523,80 @@ export struct Maxibot {
     }
   }
 
+  heard(take: VoiceTake): void {
+    if (this.voiceReview !== null) {
+      discardTake(this.voiceReview.path);
+    }
+    this.voiceReview = take;
+  }
+
+  dropVoice(): void {
+    if (this.voiceReview !== null) {
+      discardTake(this.voiceReview.path);
+    }
+    this.voiceReview = null;
+  }
+
+  sendVoice(): void {
+    const take = this.voiceReview;
+    if (take === null || take.text.trim() === '' || this.busy) {
+      return;
+    }
+    this.dropVoice();
+    this.draft = take.text.trim();
+    this.send();
+  }
+
+  @Builder
+  voicePanel(take: VoiceTake) {
+    Column({ space: 8 }) {
+      Text('Проверьте расшифровку').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      TextArea({ text: take.text })
+        .maxLines(INPUT_MAX_LINES)
+        .borderRadius(CONTROL_RADIUS)
+        .onChange((value: string) => {
+          this.voiceReview = { text: value, path: take.path };
+        })
+      Row({ space: 8 }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.play_fill')).fontSize(SEND_ICON_SIZE).fontColor([$r('app.color.accent_text')])
+        }
+        .width(CONTROL_HEIGHT)
+        .height(CONTROL_HEIGHT)
+        .backgroundColor($r('app.color.accent_wash'))
+        .accessibilityText('Прослушать запись')
+        .onClick(() => playTake(take.path))
+        Blank()
+        Button('Отмена', { type: ButtonType.Normal })
+          .fontSize(CAPTION_SIZE)
+          .height(CONTROL_HEIGHT)
+          .backgroundColor(Color.Transparent)
+          .fontColor($r('app.color.muted'))
+          .onClick(() => this.dropVoice())
+        Button('Перезаписать', { type: ButtonType.Normal })
+          .fontSize(CAPTION_SIZE)
+          .height(CONTROL_HEIGHT)
+          .backgroundColor(Color.Transparent)
+          .fontColor($r('app.color.accent_text'))
+          .onClick(() => this.dropVoice())
+        Button('Отправить', { type: ButtonType.Normal })
+          .fontSize(CAPTION_SIZE)
+          .height(CONTROL_HEIGHT)
+          .borderRadius(CONTROL_RADIUS)
+          .backgroundColor($r('app.color.accent'))
+          .fontColor($r('app.color.on_accent'))
+          .enabled(!this.busy && take.text.trim() !== '')
+          .onClick(() => this.sendVoice())
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding(10)
+    .borderRadius(CONTROL_RADIUS)
+    .backgroundColor($r('app.color.panel'))
+    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 12 })))
+  }
+
   view(items: MediaItem[], index: number): void {
     this.viewerItems = items;
     this.viewerIndex = index;
@@ -512,8 +619,8 @@ export struct Maxibot {
       }
       const chosen: Bubble = {
         id: item.id, mine: item.mine, text: item.text, prompt: item.prompt, offers: item.offers, offerNav: item.offerNav,
-        replies: item.replies, media: item.media, vehicleLabel: item.vehicleLabel, vehicleKind: item.vehicleKind, choice: choice,
-        picked: picked
+        replies: item.replies, media: item.media, vehicleLabel: item.vehicleLabel, vehicleKind: item.vehicleKind, face: item.face,
+        choice: choice, picked: picked
       };
       return chosen;
     });
@@ -792,10 +899,14 @@ export struct Maxibot {
         List({ space: GAP, scroller: this.scroller }) {
           ForEach(this.bubbles, (item: Bubble) => {
             ListItem() {
-              Row() {
+              Row({ space: 8 }) {
+                if (!item.mine) {
+                  MaxibotFace({ face: item.face, size: FACE_SIZE })
+                }
                 this.bubbleView(item)
               }
               .width('100%')
+              .alignItems(VerticalAlign.Top)
               .justifyContent(item.mine ? FlexAlign.End : FlexAlign.Start)
             }
           }, (item: Bubble) => `${item.id}-${item.choice}-${item.picked}`)
@@ -804,6 +915,7 @@ export struct Maxibot {
         .width('100%')
         if (this.busy) {
           Row({ space: 8 }) {
+            MaxibotFace({ face: faceForSeed(`process-${this.sequence}`, this.lastFace()), size: FACE_SIZE })
             LoadingProgress().width(24).height(24).color($r('app.color.accent_text'))
             Text(this.progressText()).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
           }
@@ -812,12 +924,23 @@ export struct Maxibot {
         if (this.error !== '') {
           Text(this.error).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text')).width('100%')
         }
-        if (this.carOptions().length > 0) {
-          MaxibotCarChooser({
-            cars: this.carOptions(),
-            value: this.selectionKey(),
-            onChange: (key: string) => this.pickVehicle(key)
-          })
+        Row({ space: 8 }) {
+          if (this.carOptions().length > 0) {
+            MaxibotCarChooser({
+              cars: this.carOptions(),
+              value: this.selectionKey(),
+              onChange: (key: string) => this.pickVehicle(key)
+            })
+              .layoutWeight(1)
+          } else {
+            Blank()
+          }
+          MaxibotPerch({ busy: this.busy || this.voiceProcessing, activity: this.activity })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Bottom)
+        if (this.voiceReview !== null) {
+          this.voicePanel(this.voiceReview)
         }
         if (this.attachments.length > 0) {
           MaxibotAttachmentTray({
@@ -835,22 +958,40 @@ export struct Maxibot {
           .backgroundColor($r('app.color.accent_wash'))
           .accessibilityText('Прикрепить фото или видео')
           .enabled(!this.busy && this.attachments.length < MAX_ATTACHMENTS)
+          .visibility(this.voiceRecording ? Visibility.None : Visibility.Visible)
           .onClick(() => this.attach())
-          TextArea({ text: this.draft, placeholder: 'Напишите сообщение…' })
-            .layoutWeight(1)
-            .maxLength(MAX_MESSAGE_CHARS)
-            .maxLines(INPUT_MAX_LINES)
-            .borderRadius(CONTROL_RADIUS)
-            .onChange((value: string) => this.draft = value)
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.paperplane')).fontSize(SEND_ICON_SIZE).fontColor([$r('app.color.on_accent')])
+          if (!this.voiceRecording) {
+            TextArea({ text: this.draft, placeholder: 'Напишите сообщение…' })
+              .layoutWeight(1)
+              .maxLength(MAX_MESSAGE_CHARS)
+              .maxLines(INPUT_MAX_LINES)
+              .borderRadius(CONTROL_RADIUS)
+              .onChange((value: string) => {
+                this.draft = value;
+                this.activity++;
+              })
           }
-          .width(CONTROL_HEIGHT)
-          .height(CONTROL_HEIGHT)
-          .backgroundColor($r('app.color.accent'))
-          .accessibilityText('Отправить')
-          .enabled(!this.busy && (this.draft.trim() !== '' || this.attachments.length > 0))
-          .onClick(() => this.send())
+          if (this.draft.trim() !== '' || this.attachments.length > 0) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.paperplane')).fontSize(SEND_ICON_SIZE).fontColor([$r('app.color.on_accent')])
+            }
+            .width(CONTROL_HEIGHT)
+            .height(CONTROL_HEIGHT)
+            .backgroundColor($r('app.color.accent'))
+            .accessibilityText('Отправить')
+            .enabled(!this.busy)
+            .onClick(() => this.send())
+          } else {
+            MaxibotVoiceButton({
+              disabled: this.busy,
+              processing: $voiceProcessing,
+              recording: $voiceRecording,
+              onTake: (take: VoiceTake) => this.heard(take),
+              onError: (message: string) => {
+                this.error = message;
+              }
+            })
+          }
         }
         .width('100%')
         .alignItems(VerticalAlign.Bottom)
@@ -858,6 +999,11 @@ export struct Maxibot {
       .padding(PAGE_PADDING)
       .height('100%')
       .backgroundColor($r('app.color.ground'))
+      .onTouch((event: TouchEvent) => {
+        if (event.type === TouchType.Down) {
+          this.activity++;
+        }
+      })
       .bindContentCover(this.viewerOpen, this.viewer(), { modalTransition: ModalTransition.ALPHA })
     }
     .title('Maxibot')

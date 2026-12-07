@@ -11,6 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "CarMax"
+    },
+    {
+      "name": "microphone_reason",
+      "value": "Голосовые сообщения для Maxibot"
     }
   ]
 }

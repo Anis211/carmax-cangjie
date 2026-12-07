@@ -1,12 +1,13 @@
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
-import { mockRequest } from './MockApi';
+import { MOCK_TRANSCRIPT, mockRequest } from './MockApi';
 import { CartLine } from './Models';
 
 export const DEFAULT_SERVER_URL = 'http://10.0.2.2:8080';
 const TIMEOUT_MS = 8000;
 const STREAM_IDLE_MS = 60000;
 const UNREACHABLE = 'Сервер недоступен. Проверьте адрес в настройках сервера.';
+const UPLOAD_TIMEOUT_MS = 90000;
 
 export interface User {
   name: string;
@@ -86,6 +87,49 @@ export async function api<T>(method: string, path: string, body: Record<string, 
     throw new ApiError((parsed['error'] as string) ?? UNREACHABLE, parsed);
   }
   return parsed as Object as T;
+}
+
+export interface Transcription {
+  transcription?: string;
+}
+
+export async function postAudio(path: string, body: ArrayBuffer, contentType: string): Promise<Transcription> {
+  if (AppStorage.get<boolean>('mockApi')) {
+    const canned: Transcription = { transcription: MOCK_TRANSCRIPT };
+    return canned;
+  }
+  const token = AppStorage.get<string>('token') ?? '';
+  const headers: Record<string, string> = { 'Content-Type': contentType };
+  if (token !== '') {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  const client = http.createHttp();
+  let text: string;
+  try {
+    const response = await client.request(`${AppStorage.get<string>('serverUrl')}${path}`, {
+      method: http.RequestMethod.POST,
+      header: headers,
+      extraData: body,
+      expectDataType: http.HttpDataType.STRING,
+      connectTimeout: TIMEOUT_MS,
+      readTimeout: UPLOAD_TIMEOUT_MS
+    });
+    text = response.result as string;
+  } catch (e) {
+    throw new ApiError(UNREACHABLE, {});
+  } finally {
+    client.destroy();
+  }
+  let parsed: Record<string, Object>;
+  try {
+    parsed = JSON.parse(text) as Record<string, Object>;
+  } catch (e) {
+    throw new ApiError(UNREACHABLE, {});
+  }
+  if (parsed['success'] !== true) {
+    throw new ApiError((parsed['error'] as string) ?? UNREACHABLE, parsed);
+  }
+  return parsed as Object as Transcription;
 }
 
 export function enter(home: string, user: User): void {

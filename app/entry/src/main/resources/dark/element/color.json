@@ -79,6 +79,14 @@
     {
       "name": "copy_soft",
       "value": "#D5D8DD"
+    },
+    {
+      "name": "maxibot_body",
+      "value": "#C8323D"
+    },
+    {
+      "name": "maxibot_eyes",
+      "value": "#FFFFFF"
     }
   ]
 }

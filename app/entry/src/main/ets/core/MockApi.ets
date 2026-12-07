@@ -3,6 +3,7 @@ import { resourceManager } from '@kit.LocalizationKit';
 import { User } from './ApiClient';
 
 export const MOCK_CODE = '123456';
+export const MOCK_TRANSCRIPT = 'Нужны передние тормозные колодки';
 const MOCK_TOKEN = 'mock-token';
 const ADMIN_PHONE = '+77011000004';
 
