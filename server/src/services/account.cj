@@ -195,6 +195,8 @@ public class Account {
         data.put("profile", publicUser(user))
         data.put("channels", JsonArray([JsonString(user.chatSource)]))
         data.put("pinned_car_id", if (isPinned) { pinned.asObject().get("id").getOrThrow() } else { JsonNull() })
+        data.put("reference_garage", JsonArray(loadVehicleGarage(db, user.id).referenceGarage |> map { entry: ReferenceGarageEntry =>
+            (entry.toJson() as JsonValue).getOrThrow() } |> collectArrayList))
         withSessionsProgress(data)
         if (let Some(priority) <- data.get("priority")) {
             if (priority is JsonObject) {

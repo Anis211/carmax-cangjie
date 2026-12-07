@@ -37,7 +37,13 @@ public const CHAT_MESSAGES_PATH = "/api/chat/messages"
 public const IMAGE_RESOLVER_PATH = "/api/ai/image-resolver"
 let PROGRESS_KEEPALIVE = Duration.second * 15
 let ALLOWED_KEYS = ["userMessages", "userImages", "source", "chatId", "functionArgs", "debugTrace", "debugTerminalTrace",
-    "conversationChannel"]
+    "conversationChannel", "vehicleSelection"]
+let SELECTION_KINDS = ["car", "reference", "session", "none"]
+let SELECTION_KEYS = ["kind", "carId", "referenceGarageId"]
+let VEHICLE_OPTION_LETTERS = "abcdefghijklmnopqrstuvwxyz_"
+const MIN_VEHICLE_OPTION = 2
+const MAX_VEHICLE_OPTION = 24
+const MAX_REFERENCE_OPTION_DIGITS = 10
 let CHANNEL_OFFSETS = HashMap<String, Int64>([("web", ACCOUNT_CHAT_ID_OFFSET), ("telegram", 2_000_000_000),
     ("whatsapp", 3_000_000_000), ("instagram", 4_000_000_000)])
 let maxibotTurns = FixedWindowLimiter(120, Duration.minute)
@@ -45,16 +51,47 @@ let maxibotTurnsPerChat = FixedWindowLimiter(20, Duration.minute)
 let SYSTEM_META_TAG = Regex("[ \\t]*\\[SYSTEM_META:[^\\]]*\\]")
 let EXTRA_BLANK_LINES = Regex("\\n{3,}")
 
+public class VehicleGate {
+    public var override = VehicleOverride()
+    public var context = JsonObject()
+    public var note = ""
+    public var forceSearch = false
+
+    public prop decision: ?VehicleDecision {
+        get() { if (override.mode == "decision") { override.decision } else { None } }
+    }
+
+    public prop selection: ?VehicleOverride {
+        get() { if (override.mode == "selection") { override } else { None } }
+    }
+
+    public prop caution: String {
+        get() { if (decision.map { chosen: VehicleDecision => chosen.kind == "reference" } ?? false) {
+            "\n\n${REFERENCE_SEARCH_NOTE}" } else { "" } }
+    }
+
+    public prop carriedVin: ?String {
+        get() {
+            match (decision) {
+                case Some(chosen) => if (chosen.kind == "reference") { "" } else { chosen.vin }
+                case None => selection.map { chosen: VehicleOverride => chosen.vin ?? "" }
+            }
+        }
+    }
+}
+
 public class MaxibotTurn {
     public let chatId: String
-    public let texts: Array<String>
-    public let images: Array<String>
+    public var texts: Array<String>
+    public var images: Array<String>
     public let userId: ?Int64
-    public let args: JsonObject
+    public var args: JsonObject
     public let baseUrl: String
     public let ip: String
     public var progress: (String) -> Unit = { _: String => }
     public var photoPart = ""
+    public var selection: ?JsonObject = None
+    public var vehicle: ?VehicleGate = None
 
     public MaxibotTurn(chatId: String, texts: Array<String>, images: Array<String>, userId!: ?Int64 = None,
         args!: JsonObject = JsonObject(), baseUrl!: String = "", ip!: String = "") {
@@ -79,6 +116,7 @@ public class MaxibotReply {
     public var images: Array<String> = []
     public var autoContinue: ?JsonObject = None
     public var orderStatus = ""
+    public var vehicleContext: ?JsonObject = None
 
     public MaxibotReply(public var text: String) {}
 }
@@ -124,9 +162,11 @@ public class Maxibot {
                 throw ApiError(429, "Too many requests", data: jsonOf([("retry_after_seconds", JsonInt(retryAfter))]))
             }
         }
-        MaxibotTurn(chatId, jsonStrings(body.get("userMessages")), jsonStrings(body.get("userImages")), userId: userId,
+        let turn = MaxibotTurn(chatId, jsonStrings(body.get("userMessages")), jsonStrings(body.get("userImages")), userId: userId,
             args: (body.get("functionArgs") ?? JsonObject()) as JsonObject ?? JsonObject(), baseUrl: request.baseUrl,
             ip: request.ip)
+        turn.selection = body.get("vehicleSelection").flatMap { value: JsonValue => value as JsonObject }
+        turn
     }
 
     func userQuestion(request: Request): Response {
@@ -216,8 +256,17 @@ public class Maxibot {
             }
             return fail(500, "Internal server error")
         }
+        if (let Some(gate) <- turn.vehicle) {
+            if (reply.text != "") {
+                reply.text = "${gate.note}${reply.text}${gate.caution}"
+            }
+            reply.vehicleContext = gate.context
+        }
         let answered = jsonOf([("response", JsonString(reply.text)), ("matchedPartIds", JsonArray()), ("oemCandidates", JsonArray())])
         putChoices(answered, reply.text)
+        if (let Some(context) <- reply.vehicleContext) {
+            answered.put("vehicleContext", context)
+        }
         if (let Some(prompt) <- reply.prompt) {
             answered.put("promptSent", JsonBool(true))
             answered.put("prompt", prompt)
@@ -241,9 +290,60 @@ public class Maxibot {
         ok(answered)
     }
 
+    func vehicleChoice(request: Request, body: JsonObject): Response {
+        let channel = if (body.get("conversationChannel").isNone()) { "web" } else { jsonText(body, "conversationChannel") }
+        if (channel != "web" && channel != "telegram") {
+            throw ApiError(400, "Unsupported conversation channel.")
+        }
+        let nonce = jsonText(body, "nonce")
+        if (!validPromptNonce(nonce)) {
+            throw ApiError(400, "Malformed prompt reference.")
+        }
+        let optionId = jsonText(body, "optionId")
+        if (!validVehicleOption(optionId)) {
+            throw ApiError(400, "Choose one of the offered options.")
+        }
+        let userId = auth.session(request).map { session: Session => session.user.id }
+        let externalId = match (userId) {
+            case Some(id) => "${(CHANNEL_OFFSETS.get(channel) ?? 0) + id}"
+            case None where validExternalChatId(body.get("chatId")) => chatIdOf(request, body)
+            case None => throw ApiError(400, "Unknown conversation.")
+        }
+        let result = try {
+            answerVehicleChoice(db, externalId, userId, nonce, optionId, loadVehicleGarage(db, userId),
+                vehicleFlowDeps(db, userId, vision))
+        } catch (e: ApiError) {
+            throw e
+        } catch (e: Exception) {
+            println("[Maxi] vehicle prompt answer failed (${e.message})")
+            return fail(502, "That choice could not be saved. Please try again.")
+        }
+        if (result.status == "stale") {
+            return ok(jsonOf([("ok", JsonBool(true)), ("status", JsonString("stale"))]))
+        }
+        let status = if (result.resumeToken != "") { "resumed" } else if (result.selection.isSome()) { "switched" } else { "applied" }
+        let answered = jsonOf([("ok", JsonBool(true)), ("status", JsonString(status)),
+            ("message", result.message.map { text: String => (JsonString(text) as JsonValue).getOrThrow() } ?? JsonNull()),
+            ("prompt", result.prompt.map { prompt: JsonObject => (prompt as JsonValue).getOrThrow() } ?? JsonNull()),
+            ("vehicleContext", result.vehicleContext.map { context: JsonObject => (context as JsonValue).getOrThrow() } ?? JsonNull())])
+        if (result.resumeToken != "") {
+            answered.put("vehicleSearchToken", JsonString(result.resumeToken))
+        }
+        if (let Some(selection) <- result.selection) {
+            answered.put("selection", jsonOf([("kind", JsonString(selection.kind)), ("carId", intJson(selection.carId)),
+                ("referenceGarageId", intJson(selection.referenceGarageId))]))
+            answered.put("queryText", result.resumeQuery.map { text: String => (JsonString(text) as JsonValue).getOrThrow() } ??
+                JsonNull())
+        }
+        ok(answered)
+    }
+
     func promptResponse(request: Request): Response {
-        let user = auth.requireUser(request)
         let body = request.json()
+        if (jsonText(body, "kind") == VEHICLE_PROMPT_KIND) {
+            return vehicleChoice(request, body)
+        }
+        let user = auth.requireUser(request)
         let channel = if (body.get("conversationChannel").isNone()) { "web" } else { jsonText(body, "conversationChannel") }
         if (channel != "web" && channel != "telegram") {
             throw ApiError(400, "Unsupported conversation channel.")
@@ -253,8 +353,7 @@ public class Maxibot {
             throw ApiError(400, "Unsupported prompt kind.")
         }
         let nonce = jsonText(body, "nonce")
-        if (nonce.size < 8 || nonce.size > 16 || !(nonce.toRuneArray() |> all { r: Rune =>
-            r.isAsciiLetter() || r.isAsciiNumber() || r == r'_' || r == r'-' })) {
+        if (!validPromptNonce(nonce)) {
             throw ApiError(400, "Malformed prompt reference.")
         }
         let chatId = "${(CHANNEL_OFFSETS.get(channel) ?? 0) + user.id}"
@@ -314,10 +413,65 @@ public class Maxibot {
         }
     }
 
+    func gateVehicle(turn: MaxibotTurn): ?MaxibotReply {
+        let raw = turn.selection ?? return None
+        turn.progress("checking_vehicle")
+        let input = VehicleTurnInput()
+        input.userId = turn.userId
+        input.text = String.join(turn.texts, delimiter: "\n")
+        input.images = turn.images
+        input.rawSelection = raw
+        input.functionArgs = turn.args
+        let gate = VehicleGate()
+        try {
+            let outcome = handleVehicleTurn(db, turn.chatId, input, loadVehicleGarage(db, turn.userId),
+                vehicleFlowDeps(db, turn.userId, vision))
+            if (outcome.kind != "proceed" && outcome.kind != "pass") {
+                let text = if (outcome.text == "") { "Уточните, пожалуйста, автомобиль." } else { outcome.text }
+                saveTurn(turn.chatId, String.join(turn.texts, delimiter: "\n"), text)
+                let reply = MaxibotReply(text)
+                reply.prompt = outcome.prompt
+                reply.vehicleContext = outcome.vehicleContext
+                return reply
+            }
+            gate.context = outcome.vehicleContext ?? JsonObject()
+            if (outcome.kind == "proceed") {
+                gate.override = decisionOverride(outcome.decision.getOrThrow())
+                gate.note = outcome.note
+                gate.forceSearch = outcome.messages.size == 1
+                turn.texts = outcome.messages
+                turn.images = []
+                turn.args = if (outcome.messages.size == 1) {
+                    jsonOf([("partName1", JsonString(outcome.messages[0])), ("rawSearchQuery", JsonString(outcome.messages[0]))])
+                } else {
+                    JsonObject()
+                }
+            } else {
+                gate.override = outcome.override ?? VehicleOverride()
+                let remaining = JsonObject()
+                for ((key, value) in turn.args.getFields()) {
+                    if (key != "vehicleSearchToken" && key != "activeCarVin") {
+                        remaining.put(key, value)
+                    }
+                }
+                turn.args = remaining
+            }
+        } catch (e: Exception) {
+            println("[VehicleFlow] identification failed (${e.message})")
+            gate.override = VehicleOverride()
+            gate.context = selectionContext(VehicleSelection.none())
+        }
+        turn.vehicle = gate
+        None
+    }
+
     public func answer(turn: MaxibotTurn): MaxibotReply {
         let client = agent() ?? throw AiError(500, "AI clients failed to initialize")
         client.turnDeadline = MonoTime.now() + turnBudget()
         turn.progress("understanding_request")
+        if (let Some(gated) <- gateVehicle(turn)) {
+            return gated
+        }
         let stored = loadChatMessages(turn.chatId)
         let messages = ArrayList<JsonObject>([jsonOf([("role", JsonString("system")),
             ("content", JsonString(systemPrompt(describeBusinessNow())))])])
@@ -342,11 +496,13 @@ public class Maxibot {
         let settled = chatRow.flatMap { row: Int64 => settleRepairDiscountReply(db, row, lastText) }
         let resumedQuery = settled.flatMap { answer: (String, ?String) => answer[1] }
         let statusIntent = detectCustomerStatusIntent(lastText)
-        let carried = if (wantsDifferentCar(lastText)) { "" } else { readActiveCarVin(stored) ?? "" }
+        let gatedVin = turn.vehicle.flatMap { gate: VehicleGate => gate.carriedVin }
+        let carried = gatedVin ?? (if (wantsDifferentCar(lastText)) { "" } else { readActiveCarVin(stored) ?? "" })
+        let forceSearch = turn.vehicle.map { gate: VehicleGate => gate.forceSearch } ?? false
         let loyalty = loyaltyPercentOf(db, turn.userId)
         var plan = CartPlan()
         plan.chatRowId = chatRow
-        if (settled.isNone() && statusIntent.isNone()) {
+        if (settled.isNone() && statusIntent.isNone() && !forceSearch) {
             let plannerText = if (photo.parts.size >= 2) {
                 numberedPartList(photo.parts.toArray() |> map { part: (String, String) => part[0] } |> collectArray)
             } else {
@@ -416,7 +572,7 @@ public class Maxibot {
             SCRAPE_TOOL
         } else if (plan.forcedTool.isSome()) {
             plan.forcedTool
-        } else if (substitutionResume.isSome()) {
+        } else if (substitutionResume.isSome() || forceSearch) {
             SCRAPE_TOOL
         } else if (dateReverification || slotReply) {
             RESERVATION_TOOL
@@ -1352,11 +1508,35 @@ func validIngress(body: JsonObject): Bool {
     if (messages == 0 && images == 0) {
         return false
     }
+    match (body.get("vehicleSelection")) {
+        case Some(selection: JsonObject) =>
+            if (!SELECTION_KINDS.contains(jsonText(selection, "kind")) ||
+                (selection.getFields().keys() |> any { key: String => !SELECTION_KEYS.contains(key) })) {
+                return false
+            }
+        case Some(_) => return false
+        case None => ()
+    }
     match (body.get("functionArgs")) {
         case Some(args: JsonObject) => args.toString().size <= MAX_FUNCTION_ARGS_BYTES
         case Some(_) => false
         case None => true
     }
+}
+
+func validPromptNonce(nonce: String): Bool {
+    nonce.size >= 8 && nonce.size <= 16 && (nonce.toRuneArray() |> all { r: Rune =>
+        r.isAsciiLetter() || r.isAsciiNumber() || r == r'_' || r == r'-' })
+}
+
+func validVehicleOption(optionId: String): Bool {
+    if (optionId.startsWith("ref:")) {
+        let digits = optionId[4..]
+        return digits.size >= 1 && digits.size <= MAX_REFERENCE_OPTION_DIGITS && digits[0] != b'0' &&
+            (digits.toRuneArray() |> all { r: Rune => r.isAsciiNumber() })
+    }
+    optionId.size >= MIN_VEHICLE_OPTION && optionId.size <= MAX_VEHICLE_OPTION &&
+        (optionId.toRuneArray() |> all { r: Rune => VEHICLE_OPTION_LETTERS.contains(String(r)) })
 }
 
 func validExternalChatId(value: ?JsonValue): Bool {

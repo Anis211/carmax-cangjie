@@ -140,6 +140,7 @@ export interface Overview {
   pinned_car_id: number | null;
   priority: OverviewPriority | null;
   channels: string[];
+  reference_garage?: ReferenceGarageCar[];
 }
 
 export function pinnedCar(overview: Overview): Car | null {
@@ -417,12 +418,34 @@ export interface ChatHistory {
 export interface PromptOption {
   id: string;
   label: string;
+  secondary?: boolean;
 }
 
 export interface MaxibotPrompt {
   kind: string;
   nonce: string;
+  text?: string;
   options: PromptOption[];
+}
+
+export interface VehicleContext {
+  kind: string;
+  key: string;
+  label: string;
+}
+
+export interface VehicleChoice {
+  kind: string;
+  carId: number | null;
+  referenceGarageId: number | null;
+}
+
+export interface ReferenceGarageCar {
+  id: number;
+  make: string;
+  model: string;
+  year: number | null;
+  engine: string;
 }
 
 export interface AutoContinue {
@@ -437,6 +460,7 @@ export interface MaxibotAnswer {
   replyChoices?: ReplyChoice[];
   prompt?: MaxibotPrompt;
   autoContinue?: AutoContinue;
+  vehicleContext?: VehicleContext;
 }
 
 export interface PromptResult {
@@ -444,6 +468,10 @@ export interface PromptResult {
   message?: string;
   queryText?: string;
   vin?: string;
+  prompt?: MaxibotPrompt;
+  vehicleSearchToken?: string;
+  selection?: VehicleChoice;
+  vehicleContext?: VehicleContext;
 }
 
 export interface RowProductQuery {

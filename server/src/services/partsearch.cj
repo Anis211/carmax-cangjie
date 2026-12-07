@@ -187,12 +187,23 @@ public class PartSearch {
         }
         let direct = looksLikeArticle(partName)
         var car = SearchCarChoice()
+        let gateDecision = turn.vehicle.flatMap { gate: VehicleGate => gate.decision }
         if (direct) {
             car.vin = resolved.vin
             car.kind = "article"
+        } else if (let Some(decision) <- gateDecision) {
+            car.vin = decision.vin
+            car.kind = decision.kind
+            car.persist = decision.persistVin
+            car.car = decision.carId.flatMap { id: Int64 => loadClientCars(db, turn.userId) |> filter { owned: JsonObject =>
+                jsonScalar(owned.get("id")) == id.toString() } |> first }
+            if (car.kind != "reference") {
+                reply.activeVin = car.vin
+            }
         } else {
             car = chooseSearchCar(db, turn.userId, turn.chatId, partName, resolved.vin, jsonText(supplied, "activeCarVin"),
-                if (isPlaceholderPartName(modelVin)) { "" } else { modelVin }, stored, messages, userText, agent, catalogMatchModel())
+                if (isPlaceholderPartName(modelVin)) { "" } else { modelVin }, stored, messages, userText, agent, catalogMatchModel(),
+                selection: turn.vehicle.flatMap { gate: VehicleGate => gate.selection })
             if (car.status == "prompt") {
                 reply.text = car.reply
                 reply.prompt = car.prompt
@@ -476,7 +487,9 @@ public class PartSearch {
                 markReferenceFailed(db, id)
             }
         } else if (let Some(decoded) <- vinCar) {
-            persistSearchedCar(db, job.userId, job.car.vin, decoded)
+            if (job.car.persist) {
+                persistSearchedCar(db, job.userId, job.car.vin, decoded)
+            }
             recordReferenceVin(db, job.car.vin, decoded, jsonText(decoded, "catalog"))
         }
     }

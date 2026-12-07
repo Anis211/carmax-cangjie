@@ -1,8 +1,8 @@
 import { promptAction } from '@kit.ArkUI';
 import { api, ApiError, postStream, STREAM_LOST, StreamResult } from '../../core/ApiClient';
 import {
-  ChatEntry, ChatHistory, MaxibotAnswer, MaxibotPrompt, OfferArticle, OfferChoice, OfferChoices, OfferNavRef, PromptOption,
-  PromptResult, ReplyChoice, RowProductQuery
+  Car, ChatEntry, ChatHistory, MaxibotAnswer, MaxibotPrompt, OfferArticle, OfferChoice, OfferChoices, OfferNavRef, Overview, PromptOption,
+  PromptResult, ReferenceGarageCar, ReplyChoice, RowProductQuery, VehicleChoice, VehicleContext
 } from '../../core/Models';
 import { pluralRu } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, CONTROL_HEIGHT, CONTROL_RADIUS, GAP, PAGE_PADDING, PANEL_RADIUS } from '../../core/Theme';
@@ -40,6 +40,15 @@ const VIDEO_STILL_READING = 'Видео ещё обрабатывается, п�
 const TOO_MANY_ATTACHMENTS = `Можно прикрепить не больше ${MAX_ATTACHMENTS} фото или видео за раз.`;
 const UNREADABLE_MEDIA = 'Не удалось прочитать файл. Подойдут фото и видео; попробуйте другой или сделайте фото.';
 const PHOTO_CAPTION = 'Фотография нужной запчасти';
+const VEHICLE_PROMPT_KIND = 'vehicle_id';
+const VEHICLE_STALE = 'Этот выбор уже неактуален — ответьте, пожалуйста, на последний вопрос.';
+const RESUME_SEARCH = 'Продолжить подбор';
+const OVERVIEW_PATH = '/api/account/overview';
+const VIN_LENGTH = 17;
+const NO_VEHICLE = 'none';
+const SESSION_VEHICLE = 'session';
+const CAR_KEY = /^car:(\d+)$/;
+const REFERENCE_KEY = /^reference:(\d+)$/;
 const VIDEO_CAPTION = 'Видео нужной запчасти';
 
 const STATUS_MESSAGES: Map<number, string> = new Map<number, string>([
@@ -71,8 +80,15 @@ interface Bubble {
   offerNav: OfferNavRef | null;
   replies: ReplyChoice[];
   media: MediaItem[];
+  vehicleLabel: string;
+  vehicleKind: string;
   choice: string;
   picked: number;
+}
+
+export interface SessionVehicle {
+  kind: string;
+  label: string;
 }
 
 const ORDINAL_SIZE = 28;
@@ -104,6 +120,9 @@ export struct Maxibot {
   @State viewerItems: MediaItem[] = [];
   @State viewerIndex: number = 0;
   @State viewerOpen: boolean = false;
+  @State garage: Overview | null = null;
+  @State carChoice: string = '';
+  @State sessionVehicle: SessionVehicle | null = null;
   private guest: boolean = (AppStorage.get<string>('token') ?? '') === '';
   private chatId: string = guestChatId();
   private scroller: Scroller = new Scroller();
@@ -118,6 +137,88 @@ export struct Maxibot {
       this.step++;
     }, STEP_ROTATE_MS);
     this.restore();
+    this.loadGarage();
+  }
+
+  async loadGarage(): Promise<void> {
+    if (this.guest) {
+      return;
+    }
+    try {
+      this.garage = await api<Overview>('GET', OVERVIEW_PATH);
+    } catch (e) {
+    }
+  }
+
+  vinCars(): Car[] {
+    return (this.garage?.garage ?? []).filter((car: Car) => car.vin.trim().length === VIN_LENGTH);
+  }
+
+  referenceCars(): ReferenceGarageCar[] {
+    return this.garage?.reference_garage ?? [];
+  }
+
+  listed(key: string): boolean {
+    if (key === NO_VEHICLE) {
+      return true;
+    }
+    if (key === SESSION_VEHICLE) {
+      return this.sessionVehicle !== null;
+    }
+    if (key.startsWith('car:')) {
+      return this.vinCars().some((car: Car) => `car:${car.id}` === key);
+    }
+    return this.referenceCars().some((entry: ReferenceGarageCar) => `reference:${entry.id}` === key);
+  }
+
+  selectionKey(): string {
+    if (this.carChoice !== '') {
+      return this.listed(this.carChoice) ? this.carChoice : NO_VEHICLE;
+    }
+    const cars = this.vinCars();
+    const pinned = cars.find((car: Car) => car.id === this.garage?.pinned_car_id) ?? (cars.length > 0 ? cars[0] : undefined);
+    return pinned === undefined ? NO_VEHICLE : `car:${pinned.id}`;
+  }
+
+  vehicleSelection(): Record<string, Object> {
+    const key = this.selectionKey();
+    const car = CAR_KEY.exec(key);
+    if (car !== null) {
+      const chosen: Record<string, Object> = { 'kind': 'car', 'carId': car[1] };
+      return chosen;
+    }
+    const reference = REFERENCE_KEY.exec(key);
+    if (reference !== null) {
+      const chosen: Record<string, Object> = { 'kind': 'reference', 'referenceGarageId': reference[1] };
+      return chosen;
+    }
+    const plain: Record<string, Object> = { 'kind': key === SESSION_VEHICLE ? SESSION_VEHICLE : NO_VEHICLE };
+    return plain;
+  }
+
+  adoptVehicleContext(context: VehicleContext | undefined): void {
+    if (context === undefined) {
+      return;
+    }
+    if (context.key === SESSION_VEHICLE && (context.kind === 'temporary' || context.kind === 'reference')) {
+      const label = (context.label ?? '').replace(/ · .*$/, '');
+      this.sessionVehicle = { kind: context.kind, label: label === '' ? 'Автомобиль' : label };
+      this.carChoice = SESSION_VEHICLE;
+    } else if ((CAR_KEY.test(context.key) || REFERENCE_KEY.test(context.key)) && context.key !== this.selectionKey()) {
+      this.carChoice = context.key;
+      this.sessionVehicle = null;
+      this.loadGarage();
+    }
+  }
+
+  chooseVehicle(choice: VehicleChoice): void {
+    if (choice.kind === 'car' && choice.carId !== null) {
+      this.carChoice = `car:${choice.carId}`;
+    } else if (choice.kind === 'reference' && choice.referenceGarageId !== null) {
+      this.carChoice = `reference:${choice.referenceGarageId}`;
+    } else {
+      this.carChoice = NO_VEHICLE;
+    }
   }
 
   aboutToDisappear(): void {
@@ -131,9 +232,16 @@ export struct Maxibot {
     this.sequence++;
     const made: Bubble = {
       id: `${Date.now()}-${this.sequence}`, mine: mine, text: text, prompt: prompt, offers: offers, offerNav: offerNav,
-      replies: replies, media: media, choice: '', picked: 0
+      replies: replies, media: media, vehicleLabel: '', vehicleKind: '', choice: '', picked: 0
     };
     return made;
+  }
+
+  append(made: Bubble): void {
+    this.bubbles = this.bubbles.concat([made]);
+    setTimeout((): void => {
+      this.scroller.scrollEdge(Edge.Bottom);
+    }, 0);
   }
 
   push(mine: boolean, text: string, prompt: MaxibotPrompt | null = null, offers: OfferChoices | null = null,
@@ -201,7 +309,7 @@ export struct Maxibot {
   async ask(texts: string[], args: Record<string, Object> | null, images: string[]): Promise<MaxibotAnswer> {
     const body: Record<string, Object> = {
       'userMessages': texts, 'userImages': images, 'source': 'chat', 'conversationChannel': 'web',
-      'chatId': this.chatId
+      'chatId': this.chatId, 'vehicleSelection': this.vehicleSelection()
     };
     if (args !== null) {
       body['functionArgs'] = args;
@@ -229,9 +337,25 @@ export struct Maxibot {
     try {
       while (!this.gone) {
         this.stage = '';
+        const sentKey = this.selectionKey();
         const answer = await this.ask(next, nextArgs, nextImages);
-        this.push(false, (answer.response ?? '') === '' ? EMPTY_ANSWER : answer.response!, answer.prompt ?? null,
-          answer.offerChoices ?? null, answer.replyChoices ?? [], answer.offerNav ?? null);
+        const switched = this.selectionKey() !== sentKey;
+        if (!switched) {
+          this.adoptVehicleContext(answer.vehicleContext);
+        }
+        const used = answer.vehicleContext !== undefined && answer.vehicleContext.kind !== 'none' &&
+          answer.vehicleContext.kind !== 'pending' ? answer.vehicleContext : undefined;
+        const text = (answer.response ?? '') === '' ? EMPTY_ANSWER : answer.response!;
+        const usedLabel = used !== undefined ? ` (${used.label})` : '';
+        const made = this.bubble(false, switched ? `Ответ для прежнего автомобиля${usedLabel} — внизу уже выбран другой. ` +
+          `Повторите запрос, если он нужен для нового автомобиля.\n\n${text}` : text,
+          answer.prompt ?? null, answer.offerChoices ?? null, answer.replyChoices ?? [], answer.offerNav ?? null);
+        made.vehicleLabel = used?.label ?? '';
+        made.vehicleKind = used?.kind ?? '';
+        this.append(made);
+        if (switched) {
+          break;
+        }
         const query = answer.autoContinue?.query ?? '';
         const limit = MAX_AUTO_CONTINUE_HOPS + (answer.autoContinue?.reason === SUBSTITUTION_REASON ? 1 : 0);
         if (query === '' || hops >= limit) {
@@ -351,7 +475,8 @@ export struct Maxibot {
       }
       const chosen: Bubble = {
         id: item.id, mine: item.mine, text: item.text, prompt: item.prompt, offers: item.offers, offerNav: item.offerNav,
-        replies: item.replies, media: item.media, choice: choice, picked: picked
+        replies: item.replies, media: item.media, vehicleLabel: item.vehicleLabel, vehicleKind: item.vehicleKind, choice: choice,
+        picked: picked
       };
       return chosen;
     });
@@ -390,9 +515,47 @@ export struct Maxibot {
     return facts.join('\n');
   }
 
+  async answerVehiclePrompt(item: Bubble, prompt: MaxibotPrompt, option: PromptOption): Promise<void> {
+    this.busy = true;
+    let result: PromptResult;
+    try {
+      result = await api<PromptResult>('POST', PROMPT_PATH, {
+        'kind': prompt.kind, 'nonce': prompt.nonce, 'optionId': option.id, 'conversationChannel': 'web', 'chatId': this.chatId
+      });
+    } catch (e) {
+      this.busy = false;
+      promptAction.showToast({ message: CHOICE_FAILED });
+      return;
+    }
+    this.busy = false;
+    this.mark(item.id, option.label);
+    if (result.status === 'stale') {
+      this.push(false, VEHICLE_STALE, null);
+      return;
+    }
+    if (result.status === 'switched' && result.selection !== undefined) {
+      this.chooseVehicle(result.selection);
+    }
+    const text = (result.message ?? '') !== '' ? result.message! : (result.prompt?.text ?? '');
+    if (text !== '' || result.prompt !== undefined) {
+      this.push(false, text, result.prompt ?? null);
+    }
+    this.adoptVehicleContext(result.vehicleContext);
+    if (result.status === 'resumed' && (result.vehicleSearchToken ?? '') !== '') {
+      const args: Record<string, Object> = { 'vehicleSearchToken': result.vehicleSearchToken! };
+      this.converse([RESUME_SEARCH], args);
+    } else if (result.status === 'switched' && (result.queryText ?? '') !== '') {
+      this.converse([result.queryText!], null);
+    }
+  }
+
   async choose(item: Bubble, option: PromptOption): Promise<void> {
     if (this.busy || item.prompt === null) {
       promptAction.showToast({ message: WAIT_FOR_ANSWER });
+      return;
+    }
+    if (item.prompt.kind === VEHICLE_PROMPT_KIND) {
+      await this.answerVehiclePrompt(item, item.prompt, option);
       return;
     }
     if (this.guest) {
@@ -564,6 +727,11 @@ export struct Maxibot {
       }
       if (item.choice !== '') {
         Text(`Выбрано: ${item.choice}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      }
+      if (item.vehicleLabel !== '') {
+        Text(`${item.vehicleKind === 'reference' ? 'Подбор по справочному VIN: ' : 'Автомобиль: '}${item.vehicleLabel}`)
+          .fontSize(CAPTION_SIZE)
+          .fontColor(item.vehicleKind === 'reference' ? $r('app.color.warning_text') : $r('app.color.muted'))
       }
     }
     .alignItems(item.mine ? HorizontalAlign.End : HorizontalAlign.Start)

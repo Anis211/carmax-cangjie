@@ -509,19 +509,28 @@ public class SearchCarChoice {
     public var car: ?JsonObject = None
     public var reply = ""
     public var prompt: ?JsonObject = None
+    public var persist = true
 }
 
 public func chooseSearchCar(db: Db, userId: ?Int64, chatExternalId: String, partName: String, turnVin: String,
     composerCarVin: String, modelVin: String, stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>, userText: String,
     agent: ?ChatAgent, model: String, pickSaved!: (Array<JsonObject>, Array<String>) -> ?Int64 = {
-        cars: Array<JsonObject>, texts: Array<String> => jevPickSavedCar(cars, texts) }): SearchCarChoice {
+        cars: Array<JsonObject>, texts: Array<String> => jevPickSavedCar(cars, texts) }, selection!: ?VehicleOverride = None):
+    SearchCarChoice {
     let choice = SearchCarChoice()
     let cars = loadClientCars(db, userId)
     let different = wantsDifferentCar(userText)
-    let active = if (different) { None<String> } else if (composerCarVin.trimAscii() != "") { composerCarVin } else {
+    let active = if (different) {
+        None<String>
+    } else if (let Some(chosen) <- selection) {
+        chosen.vin
+    } else if (composerCarVin.trimAscii() != "") {
+        composerCarVin
+    } else {
         readActiveCarVin(stored)
     }
-    let decision = resolveSearchVin(turnVin, active, modelVin, collectHistoryVins(stored), cars, different)
+    let historyVins = if (selection.isSome()) { Array<String>() } else { collectHistoryVins(stored) }
+    let decision = resolveSearchVin(turnVin, active, modelVin, historyVins, cars, different)
     if (decision.status == "resolved") {
         choice.vin = decision.vin
         choice.car = cars |> filter { car: JsonObject => jsonText(car, "vin").trimAscii().toAsciiUpper() == decision.vin } |> first
