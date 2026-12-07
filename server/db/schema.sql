@@ -621,3 +621,23 @@ create table if not exists maxibot_vehicle_requests (
 create unique index if not exists maxibot_vehicle_requests_open_chat_idx on maxibot_vehicle_requests (chat_source, chat_external_id)
     where status in ('pending', 'active');
 create index if not exists maxibot_vehicle_requests_expires_idx on maxibot_vehicle_requests (expires_at);
+
+create table if not exists maxi_chats (
+    id uuid primary key default gen_random_uuid(),
+    user_id integer not null references users (id) on delete cascade,
+    title text not null default 'New chat',
+    gemini_interaction_id text,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+);
+create index if not exists maxi_chats_user_updated_idx on maxi_chats (user_id, updated_at);
+
+create table if not exists maxi_messages (
+    id uuid primary key default gen_random_uuid(),
+    chat_id uuid not null references maxi_chats (id) on delete cascade,
+    role text not null,
+    content text not null,
+    metadata jsonb not null default '{}',
+    created_at timestamptz not null default now()
+);
+create index if not exists maxi_messages_chat_created_idx on maxi_messages (chat_id, created_at);

@@ -159,6 +159,10 @@ public class Router {
         routes.add(Route("PATCH", splitPath(pattern), handler))
     }
 
+    public func delete(pattern: String, handler: Handler): Unit {
+        routes.add(Route("DELETE", splitPath(pattern), handler))
+    }
+
     public func handle(method: String, path: String, body: String, query!: String = "",
         authorization!: String = "", ip!: String = "", baseUrl!: String = ""): Response {
         let segments = splitPath(path)
