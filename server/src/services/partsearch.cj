@@ -125,6 +125,7 @@ public class PartSearchReply {
     public var substitution: ?PartSubstitute = None
     public var searchAttempted = false
     public var unavailable: ?(String, String) = None
+    public var questionTag = ""
 }
 
 public class ExpansionTarget {
@@ -207,21 +208,15 @@ public class PartSearch {
             if (car.status == "prompt") {
                 reply.text = car.reply
                 reply.prompt = car.prompt
+                reply.questionTag = car.questionTag
                 reply.activeVin = ""
                 return reply
             }
-            if (car.status != "resolved") {
-                reply.toolResult = jsonOf([("status", JsonString("needs_vehicle")), ("message", JsonString(
-                    "Ask the customer for their car's VIN code (17 characters) so the right part can be found. The part they " +
-                    "asked for is already saved -- do NOT ask them to repeat it, and do NOT claim to be searching yet.")),
-                    ("partNumber", JsonNull())])
-                return reply
-            }
-            if (car.kind != "reference") {
+            if (car.kind != "reference" && car.kind != "described") {
                 reply.activeVin = car.vin
             }
         }
-        let persistable = if (car.kind == "reference") { "" } else { car.vin }
+        let persistable = if (car.kind == "reference" || car.kind == "described") { "" } else { car.vin }
         reply.searchAttempted = true
         try {
             let result = search(PartSearchJob(partName, jsonText(supplied, "rawSearchQuery"), car, persistable, direct, turn.userId,
@@ -447,6 +442,10 @@ public class PartSearch {
         if (job.direct) {
             rossko = searchRosskoArticle(db, job.partName)
             resolution.partNumber = job.partName.trimAscii()
+        } else if (let Some(described) <- job.car.described) {
+            progress("catalog_search")
+            let live = OemSources.live(db, agent, client, loadClientCars(db, job.userId), job.messages, "")
+            resolution = resolveDescribedOem(live, described, job.partName, job.rawSearchQuery)
         } else {
             if (normalizeVin(job.car.vin).isNone()) {
                 throw PartSearchError("invalid_vin_syntax")

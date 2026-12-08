@@ -6,6 +6,7 @@ import std.env.*
 import std.regex.*
 import stdx.encoding.json.*
 import carmax_server.parts.*
+import carmax_server.storage.*
 import carmax_server.util.*
 
 const MAX_SHORT_CAR_ANSWER = 40
@@ -15,22 +16,7 @@ let ENGINE_UNKNOWN_REPLY = Regex("^(?:не\\s+знаю|без\\s+понятия|
 let ENGINE_ASKED = Regex("объ(?:е|ё)м${LETTER}*\\s+двигател")
 let VIN_IS_BETTER = "Если под рукой есть VIN (17 символов) — пришлите его: по VIN подбор точнее, чем по марке, модели и году."
 
-public class RememberedCar {
-    public var make = ""
-    public var model = ""
-    public var year: ?Int64 = None
-    public var engine = ""
-    public var engineUnknown = false
-
-    public init() {}
-
-    public init(make: String, model: String, year: ?Int64, engine: String) {
-        this.make = make
-        this.model = model
-        this.year = year
-        this.engine = engine
-    }
-
+extend VehicleSpec {
     public prop empty: Bool {
         get() { make == "" && model == "" && year.isNone() && engine == "" && !engineUnknown }
     }
@@ -39,31 +25,14 @@ public class RememberedCar {
         get() { buildCarDescriptor(make, model, year, engine, []) }
     }
 
-    public func copy(): RememberedCar {
-        let car = RememberedCar(make, model, year, engine)
+    public func copy(): VehicleSpec {
+        let car = VehicleSpec(make, model, year, engine)
         car.engineUnknown = engineUnknown
         car
     }
 
     public func context(): CarContext {
         CarContext("customer_said", make, model, year, engine, if (engine == "") { [] } else { ["engine: ${engine}"] })
-    }
-
-    public func toJson(): JsonObject {
-        jsonObjectOf([("make", JsonString(make)), ("model", JsonString(model)), ("engine", JsonString(engine)),
-            ("year", match (year) {
-                case Some(value) => JsonInt(value)
-                case None => JsonNull()
-            })])
-    }
-
-    public static func fromJson(json: JsonObject): ?RememberedCar {
-        let car = RememberedCar(jsonText(json, "make").trimAscii(), jsonText(json, "model").trimAscii(), match (json.get("year")) {
-            case Some(value: JsonInt) => value.getValue()
-            case Some(value: JsonString) => Int64.tryParse(value.getValue())
-            case _ => None
-        }, jsonText(json, "engine").trimAscii())
-        if (car.make == "" || car.model == "") { None } else { car }
     }
 }
 
@@ -75,12 +44,12 @@ public func askedAboutYear(lastAssistant: String): Bool {
     lastAssistant.contains("Какого года")
 }
 
-public func readCarFacts(text: String, lastAssistant!: String = ""): ?RememberedCar {
+public func readCarFacts(text: String, lastAssistant!: String = ""): ?VehicleSpec {
     let value = text.trimAscii()
     if (value == "" || readVin(value).isSome()) {
         return None
     }
-    let facts = RememberedCar()
+    let facts = VehicleSpec()
     let mention = parseVehicleMention(value)
     if (let Some(named) <- mention) {
         facts.make = named.make
@@ -108,7 +77,7 @@ func carKey(value: String): String {
     String.join(letterRuns(lower(value), digits: true), delimiter: "")
 }
 
-public func mergeCar(base: ?RememberedCar, update: ?RememberedCar): ?RememberedCar {
+public func mergeCar(base: ?VehicleSpec, update: ?VehicleSpec): ?VehicleSpec {
     let incoming = (update ?? return base).copy()
     if (let Some(current) <- base) {
         if (current.make != "" && incoming.make != "" && incoming.model == "" && lower(incoming.make) != lower(current.make)) {
@@ -123,7 +92,7 @@ public func mergeCar(base: ?RememberedCar, update: ?RememberedCar): ?RememberedC
         case Some(current) => (incoming.make == "" || current.make == "" || carKey(incoming.make) == carKey(current.make)) &&
             (incoming.model == "" || current.model == "" || carKey(incoming.model) == carKey(current.model))
     }
-    let merged = if (sameCar) { base.map { current: RememberedCar => current.copy() } ?? RememberedCar() } else { RememberedCar() }
+    let merged = if (sameCar) { base.map { current: VehicleSpec => current.copy() } ?? VehicleSpec() } else { VehicleSpec() }
     if (incoming.make != "") { merged.make = incoming.make }
     if (incoming.model != "") { merged.model = incoming.model }
     if (incoming.year.isSome()) { merged.year = incoming.year }
@@ -135,8 +104,8 @@ public func mergeCar(base: ?RememberedCar, update: ?RememberedCar): ?RememberedC
     merged
 }
 
-public func carFromConversation(stored: ArrayList<JsonObject>, currentText: String, lastAssistant!: String = ""): ?RememberedCar {
-    var car: ?RememberedCar = None
+public func carFromConversation(stored: ArrayList<JsonObject>, currentText: String, lastAssistant!: String = ""): ?VehicleSpec {
+    var car: ?VehicleSpec = None
     var previousAssistant = ""
     for (message in stored) {
         let role = jsonText(message, "role")
@@ -154,8 +123,8 @@ public func carFromConversation(stored: ArrayList<JsonObject>, currentText: Stri
     }
 }
 
-public func describedCarFor(remembered: ?RememberedCar, fallback: () -> ?CarContext): ?RememberedCar {
-    let known = remembered.flatMap { car: RememberedCar => if (car.make == "" || car.model == "") { None } else { car } }
+public func describedCarFor(remembered: ?VehicleSpec, fallback: () -> ?CarContext): ?VehicleSpec {
+    let known = remembered.flatMap { car: VehicleSpec => if (car.make == "" || car.model == "") { None } else { car } }
     if (let Some(car) <- known) {
         if (car.year.isSome() && (car.engine != "" || car.engineUnknown)) {
             return car
@@ -163,7 +132,7 @@ public func describedCarFor(remembered: ?RememberedCar, fallback: () -> ?CarCont
     }
     let extra = try { fallback() } catch (_: Exception) { None<CarContext> }
     match ((known, extra)) {
-        case (None, Some(model)) where model.make != "" => RememberedCar(model.make, model.model, model.year, "")
+        case (None, Some(model)) where model.make != "" => VehicleSpec(model.make, model.model, model.year, "")
         case (None, _) => None
         case (Some(car), Some(model)) where lower(model.make) == lower(car.make) =>
             let filled = car.copy()
@@ -173,7 +142,21 @@ public func describedCarFor(remembered: ?RememberedCar, fallback: () -> ?CarCont
     }
 }
 
-public func carDetailsGap(car: ?RememberedCar, engineAsked!: Bool = false): String {
+public func findReferenceForDescribedCar(db: Db, car: VehicleSpec, engineAsked!: Bool = false): ?(?Int64, String) {
+    if (car.make == "" || car.model == "") {
+        return None
+    }
+    if (let Some((id, vin)) <- lookupReferenceVin(db, VehicleConfig(car.make, car.model, car.year, car.engine, "", "", ""))) {
+        return (Some(id), vin)
+    }
+    if (car.year.isNone() || (car.engine == "" && !engineAsked)) {
+        return None
+    }
+    let candidate = (findReferenceCandidates(db, car, modelKeysFor(car.make, car.model)) |> first) ?? return None
+    referenceCatalogVin(db, candidate.id).map { vin: String => (None<Int64>, vin) }
+}
+
+public func carDetailsGap(car: ?VehicleSpec, engineAsked!: Bool = false): String {
     let found = car ?? return "car"
     if (found.make == "" || found.model == "") {
         "car"
@@ -186,15 +169,15 @@ public func carDetailsGap(car: ?RememberedCar, engineAsked!: Bool = false): Stri
     }
 }
 
-public func describedCarComplete(car: ?RememberedCar, engineAsked!: Bool = false): Bool {
+public func describedCarComplete(car: ?VehicleSpec, engineAsked!: Bool = false): Bool {
     let found = car ?? return false
     found.make != "" && found.model != "" && found.year.isSome() && (found.engine != "" || found.engineUnknown || engineAsked)
 }
 
-public func buildCarDetailsQuestion(gap: String, car!: ?RememberedCar = None, partName!: String = ""): String {
+public func buildCarDetailsQuestion(gap: String, car!: ?VehicleSpec = None, partName!: String = ""): String {
     let part = partName.trimAscii()
     let forPart = if (part == "") { "" } else { " «${part}»" }
-    let known = car ?? RememberedCar()
+    let known = car ?? VehicleSpec()
     if (gap == "engine") {
         let vehicle = String.join([known.make, known.model, known.year.map { y: Int64 => y.toString() } ?? ""] |>
             filter { piece: String => piece != "" } |> collectArray, delimiter: " ")

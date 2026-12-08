@@ -137,6 +137,18 @@ public func resolveOemNumber(sources: OemSources, vin: String, persistableVin: S
     resolution
 }
 
+public func resolveDescribedOem(sources: OemSources, car: CarContext, partName: String, rawSearchQuery: String): OemResolution {
+    let resolution = OemResolution()
+    resolution.carContext = car
+    try {
+        recoverMissingOem(sources, resolution, "", partName, rawSearchQuery, "described_only")
+    } catch (e: PartSearchError) {
+        e.context = e.context ?? car
+        throw e
+    }
+    resolution
+}
+
 func recoverMissingOem(sources: OemSources, resolution: OemResolution, vin: String, partName: String, rawSearchQuery: String,
     reason: String): Unit {
     println("[GeminiOEM] the Rossko OEM searcher found no article (reason=${reason})")
@@ -144,9 +156,9 @@ func recoverMissingOem(sources: OemSources, resolution: OemResolution, vin: Stri
         println("[GeminiOEM] GEMINI_API_KEY not set — fallback skipped, customer sees not-found")
         throw PartSearchError("no_part_found")
     }
-    let context = try { sources.describeCar(resolution.vinCar) } catch (_: CarDetailsNeeded) {
+    let context = resolution.carContext ?? (try { sources.describeCar(resolution.vinCar) } catch (_: CarDetailsNeeded) {
         throw PartSearchError("needs_car_details")
-    }
+    })
     resolution.carContext = context
     let (recovered, diagnostics) = sources.recoverOem(context, vin, partName, rawSearchQuery)
     let found = match (recovered) {

@@ -510,6 +510,8 @@ public class SearchCarChoice {
     public var reply = ""
     public var prompt: ?JsonObject = None
     public var persist = true
+    public var described: ?CarContext = None
+    public var questionTag = ""
 }
 
 public func chooseSearchCar(db: Db, userId: ?Int64, chatExternalId: String, partName: String, turnVin: String,
@@ -537,37 +539,44 @@ public func chooseSearchCar(db: Db, userId: ?Int64, chatExternalId: String, part
         choice.kind = if (choice.car.isSome()) { "owned_car" } else { "user_vin" }
         return choice
     }
-    var described = describeSearchCar(cars, messages, agent, model, pickSaved: pickSaved)
-    if (let Some(car) <- described) {
-        if (car.engine.trimAscii() == "") {
-            if (let Some(engine) <- engineAnswerFromHistory(stored, userText)) {
-                described = CarContext(car.source, car.make, car.model, car.year, engine, ["engine: ${engine}"])
-            }
+    let described = describedCarFor(carFromConversation(stored, userText), { =>
+        describeSearchCar(cars, messages, agent, model, pickSaved: pickSaved) }).map { car: VehicleSpec =>
+        if (car.engine == "") {
+            car.engine = engineAnswerFromHistory(stored, userText) ?? ""
         }
+        car
     }
-    let reference = described.flatMap { car: CarContext =>
-        lookupReferenceVin(db, VehicleConfig(car.make, car.model, car.year, car.engine, "", "", ""))
-    }
-    if (let Some((id, vin)) <- reference) {
-        markReferenceUsed(db, id)
+    let engineAsked = (described.map { car: VehicleSpec => car.engineUnknown } ?? false) || askedEngineVolumeLast(stored)
+    if (let Some((id, vin)) <- described.flatMap { car: VehicleSpec => findReferenceForDescribedCar(db, car, engineAsked: engineAsked) }) {
+        if (let Some(used) <- id) {
+            markReferenceUsed(db, used)
+        }
         choice.vin = vin
         choice.kind = "reference"
         choice.referenceId = id
         return choice
     }
-    if (!askedEngineVolumeLast(stored) && specGapForContext(described)) {
+    let context = described.map { car: VehicleSpec => car.context() }
+    if (!engineAsked && specGapForContext(context)) {
         promptForCarSelection(db, userId, chatExternalId, partName)
         choice.status = "prompt"
-        choice.reply = engineVolumeQuestion(described)
+        choice.reply = engineVolumeQuestion(context)
+        choice.questionTag = buildCarQuestionTag(partName)
+        return choice
+    }
+    if (describedCarComplete(described, engineAsked: engineAsked)) {
+        choice.kind = "described"
+        choice.described = context
         return choice
     }
     let prompt = promptForCarSelection(db, userId, chatExternalId, partName)
+    choice.status = "prompt"
     if (prompt.kind == "choose_car") {
-        choice.status = "prompt"
         choice.reply = prompt.text
         choice.prompt = prompt.payload()
     } else {
-        choice.status = "needs_vehicle"
+        choice.reply = buildCarDetailsQuestion(carDetailsGap(described, engineAsked: engineAsked), car: described, partName: partName)
+        choice.questionTag = buildCarQuestionTag(partName)
     }
     choice
 }

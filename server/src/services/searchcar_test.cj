@@ -190,7 +190,21 @@ class SearchCarTest {
         let empty = ArrayList<JsonObject>()
         let noPick = { _: Array<JsonObject>, _: Array<String> => None<Int64> }
         let guest = chooseSearchCar(db, None, "424245", "колодки", "", "", "", empty, empty, "колодки", None, "m", pickSaved: noPick)
-        @Expect(guest.status, "needs_vehicle")
+        @Expect(guest.status, "prompt")
+        @Expect(guest.reply.contains("марку, модель, год выпуска и объём двигателя"), true)
+        @Expect(readCarQuestionTag(guest.questionTag), Some("колодки"))
+        let askedYear = chooseSearchCar(db, None, "424245", "колодки", "", "", "", empty, empty, "колодки на lexus gs300", None, "m",
+            pickSaved: noPick)
+        @Expect(askedYear.reply.startsWith("Какого года ваш Lexus gs300?"), true)
+        let toldAll = ArrayList<JsonObject>([storedTurn("user", "колодки на lexus gs300"), storedTurn("assistant", askedYear.reply)])
+        let withYear = chooseSearchCar(db, None, "424245", "колодки", "", "", "", toldAll, empty, "2012", None, "m", pickSaved: noPick)
+        @Expect(withYear.reply.contains("объём двигателя вашего Lexus gs300 2012"), true)
+        toldAll.add(storedTurn("user", "2012"))
+        toldAll.add(storedTurn("assistant", withYear.reply))
+        let described = chooseSearchCar(db, None, "424245", "колодки", "", "", "", toldAll, empty, "не знаю", None, "m",
+            pickSaved: noPick)
+        @Expect("${described.status}|${described.kind}|${described.vin}", "resolved|described|")
+        @Expect(described.described.map { car: CarContext => car.cacheKey() != "" } ?? false, true)
         addCar(db, user, "JT2BF22K1W0123456", "Toyota", "Camry")
         let single = chooseSearchCar(db, user, "1000000078", "колодки", "", "", "", empty, empty, "колодки", None, "m",
             pickSaved: noPick)

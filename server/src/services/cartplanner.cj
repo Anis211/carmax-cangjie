@@ -189,6 +189,19 @@ public class CartPlanner {
                     plan.sideTurn = true
             }
         }
+        var answeredCarQuestion = false
+        let carQuestionPart = if (answersOurQuestion && !consumed) { readCarQuestionTag(turn.lastAssistant) } else { None<String> }
+        if (let Some(partName) <- carQuestionPart) {
+            match (queue.flatMap { q: PartQueue => q.current() }) {
+                case Some(head) where head.status == "pending" => answeredCarQuestion = true
+                case None =>
+                    plan.chatRowId = row ?? chatRowFor(turn.chatId)
+                    plan.forcedTool = SCRAPE_TOOL
+                    plan.forcedArgs = jsonOf([("partName1", JsonString(partName)), ("rawSearchQuery", JsonString(partName))])
+                    return keepState(plan, queue, cart)
+                case _ => ()
+            }
+        }
         let unavailable = if (answersOurQuestion && !consumed) { readPartUnavailableTag(turn.lastAssistant) } else {
             None<UnavailablePart>
         }
@@ -426,7 +439,8 @@ public class CartPlanner {
             }
         }
         let queueHop = queueHasQuery(queue, text)
-        if (!plan.ambiguous && !consumed && !queueHop && !isAwaitingReservationSlot(turn.lastAssistant)) {
+        let readsNewParts = !plan.ambiguous && !consumed && !queueHop && !answeredCarQuestion
+        if (readsNewParts && !isAwaitingReservationSlot(turn.lastAssistant)) {
             let listText = stripVinTokens(text)
             let (parts, _) = parsePartList(listText)
             let readByModel = { => readParts(listText).flatMap { found: PartExtraction =>
@@ -456,7 +470,7 @@ public class CartPlanner {
             }
         }
         let pending = queue.flatMap { q: PartQueue => q.current() }
-        let movesList = consumed || justPicked || queueHop || plan.prepareQueue || isQueueNudge(text)
+        let movesList = consumed || justPicked || queueHop || answeredCarQuestion || plan.prepareQueue || isQueueNudge(text)
         if (let Some(item) <- pending) {
             if (item.status == "pending" && !movesList) {
                 plan.sideTurn = true

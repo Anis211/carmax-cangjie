@@ -9,7 +9,7 @@ import carmax_server.util.*
 
 let ENGINE_QUESTION = "Подскажите, пожалуйста, объём двигателя вашего Lexus GS300 2012 — например 1.4 или 1.6."
 
-func carText(car: ?RememberedCar): String {
+func carText(car: ?VehicleSpec): String {
     match (car) {
         case Some(found) => "${found.make}|${found.model}|${found.year}|${found.engine}|${found.engineUnknown}"
         case None => "none"
@@ -20,8 +20,8 @@ func said(role: String, text: String): JsonObject {
     jsonObjectOf([("role", JsonString(role)), ("text", JsonString(text))])
 }
 
-func lexus(engine!: String = ""): RememberedCar {
-    RememberedCar("Lexus", "GS300", 2012, engine)
+func lexus(engine!: String = ""): VehicleSpec {
+    VehicleSpec("Lexus", "GS300", 2012, engine)
 }
 
 func cartLine(name: String, oem: String): CartItem {
@@ -48,14 +48,14 @@ class CarMemoryTest {
 
     @TestCase
     func remembersAcrossTurns(): Unit {
-        var car = mergeCar(None, RememberedCar("Lexus", "gs300", 2012, ""))
-        car = mergeCar(car, RememberedCar("", "", None, "2.5"))
+        var car = mergeCar(None, VehicleSpec("Lexus", "gs300", 2012, ""))
+        car = mergeCar(car, VehicleSpec("", "", None, "2.5"))
         @Expect(carText(car), "Lexus|gs300|Some(2012)|2.5|false")
-        car = mergeCar(car, RememberedCar("Lexus", "GS300", 2012, "3.0"))
+        car = mergeCar(car, VehicleSpec("Lexus", "GS300", 2012, "3.0"))
         @Expect(car.getOrThrow().engine, "3.0")
-        @Expect(carText(mergeCar(lexus(engine: "3.0"), RememberedCar("Toyota", "Camry", None, ""))), "Toyota|Camry|None||false")
-        @Expect(carText(mergeCar(lexus(), RememberedCar("Toyota", "", None, ""))), "Lexus|GS300|Some(2012)||false")
-        @Expect(carText(mergeCar(RememberedCar("Lexus", "gs300", 2012, ""), RememberedCar("Lexus", "GS 300", None, "3.0"))),
+        @Expect(carText(mergeCar(lexus(engine: "3.0"), VehicleSpec("Toyota", "Camry", None, ""))), "Toyota|Camry|None||false")
+        @Expect(carText(mergeCar(lexus(), VehicleSpec("Toyota", "", None, ""))), "Lexus|GS300|Some(2012)||false")
+        @Expect(carText(mergeCar(VehicleSpec("Lexus", "gs300", 2012, ""), VehicleSpec("Lexus", "GS 300", None, "3.0"))),
             "Lexus|GS 300|Some(2012)|3.0|false")
         @Expect(carDetailsGap(lexus(engine: "2.5")), "")
         @Expect(lexus(engine: "2.5").descriptor, "Lexus GS300 2012 2.5")
@@ -70,7 +70,7 @@ class CarMemoryTest {
         })
         @Expect(consulted.isEmpty(), true)
         @Expect(carText(complete), "Lexus|GS300|Some(2012)|2.5|false")
-        let filled = describedCarFor(RememberedCar("Lexus", "GS300", None, "2.5"), { =>
+        let filled = describedCarFor(VehicleSpec("Lexus", "GS300", None, "2.5"), { =>
             CarContext("model", "Lexus", "GS 300", 2012, "3.5", [])
         })
         @Expect(carText(filled), "Lexus|GS300|Some(2012)|2.5|false")
@@ -104,7 +104,7 @@ class CarMemoryTest {
     @TestCase
     func asksOnlyWhatIsMissing(): Unit {
         @Expect(carDetailsGap(None), "car")
-        @Expect(carDetailsGap(RememberedCar("Lexus", "GS300", None, "")), "year")
+        @Expect(carDetailsGap(VehicleSpec("Lexus", "GS300", None, "")), "year")
         @Expect(carDetailsGap(lexus()), "engine")
         @Expect(carDetailsGap(lexus(engine: "3.0")), "")
         @Expect(describedCarComplete(lexus()), false)
@@ -115,7 +115,7 @@ class CarMemoryTest {
         @Expect(engine.contains("«не знаю»"), true)
         @Expect(askedAboutEngine(engine), true)
         for (gap in ["car", "year"]) {
-            let text = buildCarDetailsQuestion(gap, car: RememberedCar("Lexus", "GS300", None, ""), partName: "сальник")
+            let text = buildCarDetailsQuestion(gap, car: VehicleSpec("Lexus", "GS300", None, ""), partName: "сальник")
             @Expect(text.contains("по VIN подбор точнее"), true)
             @Expect(text.contains("«сальник»"), true)
         }
@@ -124,10 +124,6 @@ class CarMemoryTest {
         @Expect(readCarQuestionTag("Вопрос\n${buildCarQuestionTag("сальник коленчатого вала задний")}"),
             Some("сальник коленчатого вала задний"))
         @Expect(readCarQuestionTag("Вопрос").isNone(), true)
-        let stored = RememberedCar.fromJson(jsonObjectOf([("make", JsonString(" Lexus ")), ("model", JsonString("GS300")),
-            ("year", JsonString("2012"))]))
-        @Expect(carText(stored), "Lexus|GS300|Some(2012)||false")
-        @Expect(RememberedCar.fromJson(jsonObjectOf([("make", JsonString("Lexus"))])).isNone(), true)
     }
 
     @TestCase

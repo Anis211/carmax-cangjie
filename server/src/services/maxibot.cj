@@ -672,6 +672,7 @@ public class Maxibot {
                     carVin = searched.activeVin ?? carried
                     tags.add(searched.navTag)
                     tags.add(vendorTierTag(searched.vendorTierArticle))
+                    tags.add(searched.questionTag)
                     if (let Some((partName, oem)) <- searched.unavailable) {
                         tags.add(buildPartUnavailableTag(UnavailablePart(partName, oem,
                             plan.activeQueueItem.map { item: QueueItem => item.id })))

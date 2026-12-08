@@ -83,6 +83,22 @@ class CartPlannerTest {
     }
 
     @TestCase
+    func resumesTheSearchTheCarQuestionWasAskedFor(): Unit {
+        let db = plannerDb()
+        let planner = CartPlanner(db, None, { id: String => plannerRow(db, id) })
+        let asked = "${buildCarDetailsQuestion("car", partName: "сальник")}\n${buildCarQuestionTag("сальник коленвала")}"
+        let single = planner.plan(plannerTurn(None, "Lexus GS300 2012, 3.0", asked))
+        @Expect(single.forcedTool, Some(SCRAPE_TOOL))
+        @Expect(jsonText(single.forcedArgs, "partName1"), "сальник коленвала")
+        let row = single.chatRowId.getOrThrow()
+        startPartQueue(db, row, ["сальник коленвала", "колодки"])
+        let listed = planner.plan(plannerTurn(row, "Lexus GS300 2012\n3.0", asked))
+        @Expect(listed.listProposal.isNone(), true)
+        @Expect(listed.activeQueueItem.map { item: QueueItem => item.query }, Some("сальник коленвала"))
+        db.close()
+    }
+
+    @TestCase
     func decidesAboutAPartWeCouldNotOffer(): Unit {
         let db = plannerDb()
         let row = plannerRow(db, "chat-1")

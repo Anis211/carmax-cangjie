@@ -93,6 +93,24 @@ class OemResolveTest {
     }
 
     @TestCase
+    func findsTheNumberForADescribedCarWithoutTheCatalog(): Unit {
+        let fake = FakeOemSources()
+        fake.carKnown = false
+        fake.recovered = oemOf("04465-33450")
+        let lexus = CarContext("customer_said", "Lexus", "GS300", 2012, "3.0", ["engine: 3.0"])
+        let resolved = resolveDescribedOem(fake.sources(), lexus, "колодки передние", "")
+        @Expect(resolved.partNumber, "04465-33450")
+        @Expect(resolved.fallback.isSome(), true)
+        @Expect(resolved.catalog.isNone(), true)
+        @Expect(fake.calls.toArray(), ["recover"])
+        fake.recovered = None
+        let failed = try { resolveDescribedOem(fake.sources(), lexus, "колодки", ""); "" } catch (e: PartSearchError) {
+            "${e.code}|${e.context.map { c: CarContext => c.model } ?? ""}"
+        }
+        @Expect(failed, "no_part_found|GS300")
+    }
+
+    @TestCase
     func asksForASecondOpinionOnlyWhenRosskoDataRejectsTheNumber(): Unit {
         let fake = FakeOemSources()
         fake.compat = compatOf("rejected", "rossko_cartypes")
