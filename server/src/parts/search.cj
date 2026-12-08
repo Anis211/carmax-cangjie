@@ -231,6 +231,9 @@ public func vendorOfferJson(offer: VendorOffer): JsonObject {
     json.put("cached", JsonBool(offer.cached))
     json.put("previouslyShown", JsonBool(offer.previouslyShown))
     json.put("_phase10Compatibility", offer.storedCompatibility)
+    if (offer.compatibilityCaution) {
+        json.put("compatibilityCaution", JsonBool(true))
+    }
     json.put("stocks", JsonArray(offer.stocks |> map { stock: Stock =>
         let row = JsonObject()
         for ((key, value) in [("place", stock.place), ("city", stock.city), ("location", stock.location), ("currency", stock.currency),
@@ -277,6 +280,7 @@ public func vendorOfferFromJson(item: JsonObject): VendorOffer {
     offer.cached = jsonTruthy(item.get("cached"))
     offer.previouslyShown = jsonTruthy(item.get("previouslyShown"))
     offer.storedCompatibility = item.get("_phase10Compatibility") ?? JsonNull()
+    offer.compatibilityCaution = jsonTruthy(item.get("compatibilityCaution"))
     for (row in jsonObjects(item.get("stocks"))) {
         let stock = Stock()
         stock.place = jsonText(row, "place")

@@ -1355,6 +1355,10 @@ public class Maxibot {
                         outcome.orderLines = cart.getOrThrow().items |> map { item: CartItem => orderLineOf(item) } |> collectArray
                     } else if (let Some(pending) <- requestCartConfirmation(db, chatRow)) {
                         notices.add("🧾 Ваш заказ:\n\n${formatCartSummary(pending, discount)}")
+                        let notice = buildCompatibilityNotice(cautionedCartItems(pending, cautionedOemNumbers(db, chatRow)))
+                        if (notice != "") {
+                            notices.add(notice)
+                        }
                         notices.add(CART_CONFIRM_QUESTION)
                     }
             }

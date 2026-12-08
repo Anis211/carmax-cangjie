@@ -466,6 +466,9 @@ public func checkVendorOffers(checks: OfferChecks, merged: MergedOffers, resolut
             throw PartSearchError("oem_fitment_unverified")
         }
         println("[GeminiOEM] gate 2/2 PASS (decision=${gate.decision}) — accepted ${oem}")
+        for (offer in analogs) {
+            offer.compatibilityCaution = true
+        }
     }
     result.offers = analogs
     result

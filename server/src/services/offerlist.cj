@@ -682,6 +682,16 @@ public func latestSearch(db: Db, chatRowId: Int64, article!: ?String = None): ?S
         "and ($2::text is null or r.original_article = $2) order by r.id desc limit 1", [chatRowId.toString(), article]))
 }
 
+public func cautionedOemNumbers(db: Db, chatRowId: Int64): HashSet<String> {
+    let rows = db.json("select coalesce(jsonb_agg(distinct r.original_article), '[]'::jsonb)::text from chat_search_results r " +
+        "where r.chat_id = $1::int and r.analogs @> '[{\"compatibilityCaution\": true}]'::jsonb", [chatRowId.toString()])
+    let numbers = HashSet<String>()
+    for (article in jsonStrings(rows)) {
+        numbers.add(normalizeArticle(article))
+    }
+    numbers
+}
+
 public func updateSearchCursor(db: Db, searchId: Int64, currentIndex: Int64, hasMore: Bool): Unit {
     try {
         db.query("update chat_search_results set pagination_current_index = $2::int, pagination_has_more = $3::boolean " +

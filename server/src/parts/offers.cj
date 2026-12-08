@@ -48,6 +48,7 @@ public class VendorOffer {
     public var cached = false
     public var previouslyShown = false
     public var storedCompatibility: JsonValue = JsonNull()
+    public var compatibilityCaution = false
 }
 
 public class OriginalPart {
