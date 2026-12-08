@@ -796,7 +796,7 @@ export struct Maxibot {
     .backgroundColor($r('app.color.panel'))
     .opacity(item.picked !== 0 && item.picked !== entry.index ? 0.45 : 1)
     .accessibilityText(`${entry.index}. ${entry.title}. ${entry.price}`)
-    .onClick(() => this.answerWith(item, entry.title, entry.reply, entry.index))
+    .onClick(() => this.answerWith(item, entry.kind === 'country' ? entry.title : `${entry.index}) ${entry.title}`, entry.reply, entry.index))
   }
 
   @Builder

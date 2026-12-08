@@ -117,7 +117,6 @@ public class PartSearchReply {
     public var prompt: ?JsonObject = None
     public var activeVin: ?String = None
     public var navTag = ""
-    public var countryTag = ""
     public var offerNav: ?JsonObject = None
     public var vendorTierArticle = ""
     public var noMoreOffers = false
@@ -325,7 +324,6 @@ public class PartSearch {
             }
             return
         }
-        let resolved = brandCountries(batch)
         let notes = OfferListNotes()
         notes.offers = batch
         notes.remainingCount = view.offers.size - firstEnd
@@ -333,17 +331,15 @@ public class PartSearch {
         notes.remainingElsewhere = view.preferredCount > 0 && firstEnd >= view.preferredCount
         notes.compatibilityStatus = result.compatibility.status
         notes.expansionFoundNothing = foundNothing
-        reply.text = assembleOfferReply([formatCountryGroupSummary(batch, resolved, percent), OFFER_LIST_LINE,
+        reply.text = assembleOfferReply([formatCountryGroupSummary(batch, percent, oemNumber: original.article), OFFER_LIST_LINE,
             formatOfferListNotes(notes)])
         if (isSectionedOfferList(batch)) {
             return
         }
-        reply.countryTag = countryGroupTag(groupOffersByCountry(batch, resolved), None)
         let snapshot = OfferNavSnapshot()
         snapshot.oemNumber = original.article
         snapshot.offers = view.offers
         snapshot.preferredCount = view.preferredCount
-        snapshot.resolved = resolved
         snapshot.discountPercent = percent
         snapshot.locationMatched = view.locationMatched
         try {
@@ -375,7 +371,8 @@ public class PartSearch {
         notes.elsewherePage = view.preferredCount > 0 && start >= view.preferredCount
         notes.remainingElsewhere = view.preferredCount > 0 && end >= view.preferredCount
         let reply = PartSearchReply()
-        reply.text = assembleOfferReply([formatCountryGroupSummary(batch, brandCountries(batch), readChatRepairDiscount(db, chatRowId)),
+        reply.text = assembleOfferReply([formatCountryGroupSummary(batch, readChatRepairDiscount(db, chatRowId),
+            oemNumber: search.original.article),
             OFFER_LIST_LINE, formatOfferListNotes(notes)])
         updateSearchCursor(db, search.id, end, total > end)
         reply
@@ -396,7 +393,7 @@ public class PartSearch {
         notes.locationMatched = view.locationMatched
         notes.expansionFoundNothing = foundNothing
         notes.expansionUnavailable = unavailable
-        reply.text = assembleOfferReply([formatCountryGroupSummary(shown, brandCountries(shown), readChatRepairDiscount(db, chatRowId)),
+        reply.text = assembleOfferReply([formatCountryGroupSummary(shown, readChatRepairDiscount(db, chatRowId)),
             formatOfferListNotes(notes)])
         reply
     }
@@ -425,10 +422,6 @@ public class PartSearch {
         prefetchPartSet(db, vin, result.original.article, name, result.carContext, client)
         prefetchPartCompanions(db, vin, result.original.article, name, result.carContext, client)
         ()
-    }
-
-    func brandCountries(offers: Array<VendorOffer>): HashMap<String, BrandCountry> {
-        resolveBrandCountries(db, offers, if (geminiConfigured()) { genaiClient() } else { None })
     }
 
     func liveOffers(job: PartSearchJob): OfferCheckResult {

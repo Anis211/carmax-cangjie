@@ -411,11 +411,79 @@ func supplierLocation(s: Scan, i: Int64): ?(Int64, String) {
     None
 }
 
-public func stripArticleNumbers(text: String): String {
+let NUMBER_LINE_LABELS = ["Артикул:", "OEM-номер:"]
+let NUMBER_LINE_KINDS = ["(оригинал)", "(аналог)"]
+
+func numberLineValue(line: String): ?String {
+    let trimmed = line.trimAscii()
+    let label = (NUMBER_LINE_LABELS |> filter { l: String => trimmed.startsWith(l) } |> first) ?? return None
+    let words = trimmed[label.size..].split(" ", removeEmpty: true)
+    if (words.size == 1 || (words.size == 2 && NUMBER_LINE_KINDS.contains(words[1]))) {
+        Some(words[0])
+    } else {
+        None
+    }
+}
+
+public func collectShownArticles(texts: Array<String>): HashSet<String> {
+    let shown = HashSet<String>()
+    for (text in texts) {
+        for (line in text.split("\n")) {
+            if (let Some(number) <- numberLineValue(line)) {
+                shown.add(normalizeArticle(number))
+            }
+        }
+        let current = StringBuilder()
+        for (r in (text + " ").toRuneArray()) {
+            if (isTokenBreak(r)) {
+                var token = current.toString()
+                current.reset()
+                while (token.size > 0 && TOKEN_TAIL.contains(String(token.toRuneArray()[token.toRuneArray().size - 1]))) {
+                    let runes = token.toRuneArray()
+                    token = String(runes[..runes.size - 1])
+                }
+                if (isArticleToken(token)) {
+                    shown.add(normalizeArticle(token))
+                }
+            } else {
+                current.append(r)
+            }
+        }
+    }
+    shown
+}
+
+public func stripArticleNumbers(text: String, keep!: ?HashSet<String> = None): String {
     if (text == "") {
         return ""
     }
-    let unlabeled = replaceAllMatches(text) { s: Scan, i: Int64 =>
+    let kept = text.split("\n") |> filter { line: String =>
+        match (numberLineValue(line)) {
+            case Some(number) => keep.map { allowed: HashSet<String> => allowed.contains(normalizeArticle(number)) } ?? false
+            case None => true
+        }
+    } |> collectArray
+    let withoutLines = String.join(kept, delimiter: "\n")
+    if (let Some(allowed) <- keep) {
+        return replaceAllMatches(withoutLines) { s: Scan, i: Int64 =>
+            if (i > 0 && !isTokenBreak(s.src[i - 1])) {
+                return None
+            }
+            let end = s.run(i) { r: Rune => !isTokenBreak(r) }
+            if (end == i) {
+                return None
+            }
+            var coreEnd = end
+            while (coreEnd > i && TOKEN_TAIL.contains(s.src[coreEnd - 1].toString())) {
+                coreEnd--
+            }
+            let core = s.text(i, coreEnd)
+            if (isArticleToken(core) && !allowed.contains(normalizeArticle(core))) { (end, s.text(coreEnd, end)) } else {
+                (end, s.text(i, end))
+            }
+        }
+    }
+    let unlabeled = replaceAllMatches(withoutLines) { s: Scan, i: Int64 =>
         if (i == 0) {
             if (let Some(end) <- articleLabel(s, 0)) {
                 return (end, "")
@@ -592,13 +660,13 @@ public func tidyRedactedText(text: String): String {
     String.join(lines, delimiter: "\n").trim()
 }
 
-public func sanitizeClientText(text: String, allowArticles!: Bool = false): String {
+public func sanitizeClientText(text: String, allowArticles!: Bool = false, shownArticles!: ?HashSet<String> = None): String {
     if (text == "") {
         return ""
     }
     let withoutToolCalls = stripToolCallLeakage(stripStreetAddresses(stripSystemChatter(text)))
     let withoutSuppliers = supplierWordToWarehouse(stripSupplierNames(withoutToolCalls))
-    tidyRedactedText(if (allowArticles) { withoutSuppliers } else { stripArticleNumbers(withoutSuppliers) })
+    tidyRedactedText(if (allowArticles) { withoutSuppliers } else { stripArticleNumbers(withoutSuppliers, keep: shownArticles) })
 }
 
 public func hasLeakedIdentifiers(text: String): Bool {

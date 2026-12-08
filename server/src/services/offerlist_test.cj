@@ -36,19 +36,25 @@ class OfferListTest {
     func groupsOffersByCountryWithCarMaxNotes(): Unit {
         let offers = [stockedOffer("TRW", "A1", 9000), stockedOffer("Mann-Filter", "A2", 11000), stockedOffer("CTR", "B2", 7000),
             stockedOffer("NoName", "C3", 15000)]
-        let summary = formatCountryGroupSummary(offers, HashMap<String, BrandCountry>(), 0.0)
-        @Expect(summary.startsWith("1) Немецкие — 2 варианта\n 💰 9"), true)
-        @Expect(summary.contains("2) Корейские — 1 вариант"), true)
-        @Expect(summary.contains("3) Другие — 1 вариант"), true)
+        let summary = formatCountryGroupSummary(offers, 0.0)
+        @Expect(summary.startsWith("1) TRW\n Артикул: A1 (аналог)\n 💰 9"), true)
+        @Expect(summary.contains("2) Mann-Filter\n Артикул: A2 (аналог)"), true)
+        @Expect(summary.contains("4) NoName"), true)
         @Expect(summary.contains("📍 Наличие: Астана"), true)
-        @Expect(summary.contains("TRW"), false)
-        let one = formatCountryGroupSummary([stockedOffer("TRW", "A1", 9000), stockedOffer("ATE", "A2", 11000)],
-            HashMap<String, BrandCountry>(), 0.0)
-        @Expect(one.startsWith("Немецкие — 2 варианта\n\n1) Колодки тормозные TRW\n"), true)
-        let sectioned = formatCountryGroupSummary([stockedOffer("CTR", "B2", 7000), stockedOffer("TRW", "A1", 9000, shown: true)],
-            HashMap<String, BrandCountry>(), 0.0)
-        @Expect(sectioned.startsWith("Новые варианты с других складов\n\n1) Колодки тормозные CTR"), true)
-        @Expect(sectioned.contains("Показывали ранее\n\n2) Колодки тормозные TRW"), true)
+        @Expect(summary.contains("вариант"), false)
+        @Expect(summary.contains("OEM-номер"), false)
+        let one = formatCountryGroupSummary([stockedOffer("TRW", "A1", 9000), stockedOffer("TRW", "A2", 11000)], 0.0)
+        @Expect(one.startsWith("TRW — 2 варианта\n\n1) TRW\n Артикул: A1 (аналог)\n"), true)
+        let original = stockedOffer("TOYOTA", "04465-33471", 20000)
+        original.isOriginal = true
+        let withOem = formatCountryGroupSummary([stockedOffer("CTR", "B2", 7000), original], 0.0)
+        @Expect(withOem.startsWith("OEM-номер: 04465-33471\n\n1) CTR"), true)
+        @Expect(withOem.contains("2) TOYOTA — оригинал\n Артикул: 04465-33471 (оригинал)"), true)
+        @Expect(formatCountryGroupSummary([stockedOffer("CTR", "B2", 7000)], 0.0, oemNumber: "X-1").startsWith("OEM-номер: X-1\n\n"),
+            true)
+        let sectioned = formatCountryGroupSummary([stockedOffer("CTR", "B2", 7000), stockedOffer("TRW", "A1", 9000, shown: true)], 0.0)
+        @Expect(sectioned.startsWith("Новые варианты с других складов\n\n1) CTR"), true)
+        @Expect(sectioned.contains("Показывали ранее\n\n2) TRW"), true)
         let notes = OfferListNotes()
         notes.offers = offers
         notes.remainingCount = 2
@@ -84,20 +90,22 @@ class OfferListTest {
             collectArray
         @Expect(snapshot.pages.size, 2)
         let first = renderOfferNavLevel(snapshot, "p0").getOrThrow()
-        @Expect(first.kind, "groups")
+        @Expect(first.kind, "offers")
         @Expect(first.next, Some("p1"))
+        @Expect(first.text.startsWith("1) TRW\n Артикул: A0 (аналог)"), true)
         @Expect(first.text.contains("Есть ещё 2 варианта"), true)
+        @Expect(first.offerIndexes, [0, 1, 2, 3, 4, 5, 6])
+        @Expect(first.groups.isEmpty(), true)
         let tag = readOfferNavTag("Список\n${first.tag(snapshot.id)}").getOrThrow()
         @Expect(tag.id, snapshot.id)
         @Expect(tag.next, Some("p1"))
         let opens = { text: String => typedOfferNavAction(snapshot, tag, text).flatMap { a: NavAction => a.open } }
         @Expect(opens("покажи ещё"), Some("p1"))
-        @Expect(opens("2"), Some("p0g1"))
-        @Expect(opens("давайте корейские"), Some("p0g1"))
+        @Expect(typedOfferNavAction(snapshot, tag, "второй").flatMap { a: NavAction => a.pick }, Some(1))
         let opened = renderOfferNavLevel(snapshot, "p0g1").getOrThrow()
         @Expect(opened.kind, "offers")
         @Expect(opened.parent, Some("p0"))
-        @Expect(opened.text.startsWith("Корейские — 3 варианта"), true)
+        @Expect(opened.text.startsWith("CTR — 3 варианта"), true)
         @Expect(opened.offerIndexes, [1, 3, 5])
         let inside = readOfferNavTag(opened.tag(snapshot.id)).getOrThrow()
         @Expect(typedOfferNavAction(snapshot, inside, "второй").flatMap { a: NavAction => a.pick }, Some(3))
@@ -105,17 +113,5 @@ class OfferListTest {
         @Expect(OfferNavSnapshot.fromJson(snapshot.json()).offers.size, 9)
         @Expect(parseOfferNavLevel("p1g12").isSome(), true)
         @Expect(parseOfferNavLevel("p123").isNone(), true)
-    }
-
-    @TestCase
-    func knowsBrandCountriesFromTheTableAndTheModel(): Unit {
-        @Expect(lookupBrandCountry("Mann-Filter").map { c: BrandCountry => c.label }, Some("Немецкие"))
-        @Expect(lookupBrandCountry("Unknown Brand").isNone(), true)
-        let parsed = parseBrandCountryReply("```json\n{\"brands\": [{\"brand\": \"Zekkert\", \"country\": \"Германия\", " +
-            "\"iso2\": \"DE\", \"confidence\": \"high\"}, {\"brand\": \"Kortex\", \"country\": \"Китай\", \"confidence\": " +
-            "\"medium\"}]}\n```", ["Zekkert", "Kortex"])
-        @Expect(parsed.get("zekkert").map { entry: (String, String) => entry[0] }, Some("de"))
-        @Expect(parsed.contains("kortex"), false)
-        @Expect(resolveCountryKey("Южная Корея"), "kr")
     }
 }

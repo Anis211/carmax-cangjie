@@ -107,19 +107,16 @@ class PartSearchTest {
         @Expect(jobs.size, 1)
         @Expect(jobs[0].car.vin, "JT2BF22K1W0123456")
         @Expect(jobs[0].car.kind, "owned_car")
-        for (expected in ["1) Корейские — 1 вариант", "2) Немецкие — 1 вариант", "3) Японские — 1 вариант", "📍 Наличие: Астана",
+        for (expected in ["OEM-номер: 0446533471", " Артикул: ", "📍 Наличие: Астана",
             "Подскажите, какой вариант подходит", "Это все доступные варианты."]) {
             @Expect(found.text.contains(expected), true)
         }
         @Expect(found.text.contains("SYSTEM_META"), false)
-        @Expect(jsonText(found.offerNav ?? JsonObject(), "kind"), "groups")
+        @Expect(jsonText(found.offerNav ?? JsonObject(), "kind"), "offers")
+        @Expect(parseOfferChoices(found.text).getOrThrow().entries.size, 3)
         @Expect(lastAssistantRow(db).contains("search_vin=\"JT2BF22K1W0123456\""), true)
         @Expect(lastAssistantRow(db).contains("offer_nav="), true)
         @Expect(lastAssistantRow(db).contains("vendor_tier_all=\"0446533471\""), true)
-        let opened = maxibot.answer(MaxibotTurn("1000000001", ["2"], [], userId: 1))
-        @Expect(jobs.size, 1)
-        @Expect(opened.text.startsWith("Немецкие — 1 вариант\n\n1) Колодки тормозные TRW"), true)
-        @Expect(lastAssistantRow(db).contains("search_vin=\"JT2BF22K1W0123456\""), true)
         let swept = maxibot.answer(MaxibotTurn("1000000001", ["покажи ещё"], [], userId: 1))
         @Expect(jobs.size, 1)
         @Expect(swept.noMoreOffers, true)
@@ -128,8 +125,8 @@ class PartSearchTest {
         let widened = maxibot.answer(MaxibotTurn("1000000001", ["покажи ещё"], [], userId: 1))
         @Expect(jobs.size, 2)
         @Expect(jobs[1].expansion.map { e: ExpansionTarget => e.original.article }, Some("0446533471"))
-        @Expect(widened.text.startsWith("Показывали ранее\n\n1) Колодки тормозные TRW"), true)
-        @Expect(widened.text.contains("Новые варианты с других складов\n\n4) Колодки тормозные MASUMA"), true)
+        @Expect(widened.text.contains("Показывали ранее\n\n1) "), true)
+        @Expect(widened.text.contains("Новые варианты с других складов\n\n4) MASUMA"), true)
         @Expect(lastAssistantRow(db).contains("vendor_tier_all=\"0446533471\""), true)
         db.close()
     }

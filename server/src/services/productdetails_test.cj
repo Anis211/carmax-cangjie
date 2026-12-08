@@ -61,12 +61,10 @@ class ProductDetailsTest {
         let router = Router()
         details.register(router)
         let post = { path: String, body: String => router.handle("POST", path, body, ip: "10.1.1.1") }
-        let groups = JsonValue.fromStr(post(OFFER_ROW_PRODUCT_PATH,
+        let row = JsonValue.fromStr(post(OFFER_ROW_PRODUCT_PATH,
             "{\"navId\": \"${snapshot.id}\", \"level\": \"p0\", \"n\": 1}").body).asObject()
-        @Expect(jsonText(groups, "kind"), "variants")
-        let variants = jsonObjects(groups.get("variants"))
-        @Expect(variants.size >= 2, true)
-        @Expect(variants |> all { v: JsonObject => jsonScalar(v.get("offerCount")) == "1" }, true)
+        @Expect(jsonText(row, "kind"), "product")
+        @Expect(jsonScalar((row.get("variant").getOrThrow() as JsonObject).getOrThrow().get("offerCount")), "1")
         @Expect(post(OFFER_ROW_PRODUCT_PATH, "{\"navId\": \"${snapshot.id}\", \"level\": \"p0\", \"n\": 9}").status, 404)
         @Expect(post(OFFER_ROW_PRODUCT_PATH, "{\"navId\": \"nope\", \"level\": \"p0\", \"n\": 1}").status, 400)
         let other = JsonValue.fromStr(post(PRODUCT_PATH, "{\"navId\": \"${snapshot.id}\", \"offerIndex\": 1}").body).asObject()

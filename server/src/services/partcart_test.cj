@@ -114,7 +114,8 @@ class PartCartTest {
         let pads = maxibot.answer(MaxibotTurn(chat, ["нет"], [], userId: 1))
         @Expect(jobs.size, 1)
         @Expect(pads.text.startsWith("🔎 Позиция 1 из 2: колодки"), true)
-        @Expect(pads.text.contains("Немецкие — 2 варианта"), true)
+        @Expect(pads.text.contains("OEM-номер: OEM1\n\n1) TRW"), true)
+        @Expect(pads.text.contains("2) ATE"), true)
         let picked = maxibot.answer(MaxibotTurn(chat, ["2"], [], userId: 1))
         @Expect(picked.text.contains("✅ Добавлено в заказ: колодки ATE") || picked.text.contains("✅ Добавлено в заказ: Колодки"),
             true)

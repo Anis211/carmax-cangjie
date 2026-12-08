@@ -230,19 +230,12 @@ func minPrice(offers: ArrayList<VendorOffer>): Float64 {
     lowest
 }
 
-public func groupOffersByCountry(offers: Array<VendorOffer>, resolved: HashMap<String, BrandCountry>): Array<CountryGroup> {
+public func groupOffersByCountry(offers: Array<VendorOffer>): Array<CountryGroup> {
     let groups = HashMap<String, CountryGroup>()
     let order = ArrayList<String>()
     for (offer in offers) {
         let brand = offer.brand.trimAscii()
-        let country = match (lookupBrandCountry(brand)) {
-            case Some(known) => Some(known)
-            case None => resolved.get(normalizeBrandKey(brand))
-        }
-        let (key, label) = match (country) {
-            case Some(found) where found.label != "" => (found.countryKey, found.label)
-            case _ => ("other", OTHER_COUNTRY_LABEL)
-        }
+        let (key, label) = if (brand == "") { ("other", OTHER_COUNTRY_LABEL) } else { ("brand:${normalizeBrandKey(brand)}", brand) }
         if (!groups.contains(key)) {
             groups[key] = CountryGroup(key, label, ArrayList<VendorOffer>())
             order.add(key)
@@ -260,6 +253,20 @@ public func groupOffersByCountry(offers: Array<VendorOffer>, resolved: HashMap<S
         }
     }, stable: true)
     sorted
+}
+
+func namesAGroup(group: CountryGroup): Bool {
+    group.label != "" && group.label != OTHER_COUNTRY_LABEL && group.key != "other"
+}
+
+public func originalOemOf(offers: Array<VendorOffer>): String {
+    (offers |> filter { offer: VendorOffer => offer.isOriginal && offer.article.trimAscii() != "" } |> first).map {
+        offer: VendorOffer => offer.article.trimAscii() } ?? ""
+}
+
+public func withOemLine(text: String, oemNumber: String): String {
+    let oem = oemNumber.trimAscii()
+    if (text == "" || oem == "") { text } else { "OEM-номер: ${oem}\n\n${text}" }
 }
 
 func countPhrase(count: Int64): String {
@@ -319,7 +326,12 @@ func locationLine(offers: Array<VendorOffer>, now: DateTime): ?String {
 }
 
 func offerBlock(offer: VendorOffer, position: Int64, discountPercent: Float64, now: DateTime): String {
-    let lines = ArrayList<String>(["${position}) ${offer.name}${if (offer.isOriginal) { " — оригинал" } else { "" }}"])
+    let brand = offer.brand.trimAscii()
+    let label = if (brand == "") { "Производитель не указан" } else { brand }
+    let lines = ArrayList<String>(["${position}) ${label}${if (offer.isOriginal) { " — оригинал" } else { "" }}"])
+    if (offer.article.trimAscii() != "") {
+        lines.add(" Артикул: ${offer.article.trimAscii()} (${if (offer.isOriginal) { "оригинал" } else { "аналог" }})")
+    }
     if (let Some(line) <- moneyLine([offer], discountPercent)) {
         lines.add(" ${line}")
     }
@@ -350,20 +362,24 @@ public func isSectionedOfferList(offers: Array<VendorOffer>): Bool {
 
 public func formatCountryGroupExpansion(group: CountryGroup, discountPercent: Float64, now!: DateTime = DateTime.now()): String {
     let offers = group.offers.toArray()
-    let blocks = (0..offers.size) |> map { i: Int64 => offerBlock(offers[i], i + 1, discountPercent, now) } |> collectArray
-    let body = String.join(blocks, delimiter: "\n\n")
-    if (group.key == "other" || group.label == OTHER_COUNTRY_LABEL) {
-        body
-    } else {
-        "${group.label} — ${countPhrase(offers.size)}\n\n${body}"
-    }
-}
-
-public func formatCountryGroupSummary(offers: Array<VendorOffer>, resolved: HashMap<String, BrandCountry>, discountPercent: Float64,
-    now!: DateTime = DateTime.now()): String {
     if (offers.isEmpty()) {
         return ""
     }
+    let blocks = (0..offers.size) |> map { i: Int64 => offerBlock(offers[i], i + 1, discountPercent, now) } |> collectArray
+    let body = String.join(blocks, delimiter: "\n\n")
+    if (namesAGroup(group)) { "${group.label} — ${countPhrase(offers.size)}\n\n${body}" } else { body }
+}
+
+func flatGroup(offers: Array<VendorOffer>, groups: Array<CountryGroup>): CountryGroup {
+    if (groups.size == 1) { groups[0] } else { CountryGroup("all", "", ArrayList<VendorOffer>(offers)) }
+}
+
+public func formatCountryGroupSummary(offers: Array<VendorOffer>, discountPercent: Float64, now!: DateTime = DateTime.now(),
+    oemNumber!: String = ""): String {
+    if (offers.isEmpty()) {
+        return ""
+    }
+    let oem = if (oemNumber.trimAscii() != "") { oemNumber } else { originalOemOf(offers) }
     let sections = splitOfferSections(offers)
     if (sections.size >= 2) {
         var position = 0
@@ -375,25 +391,9 @@ public func formatCountryGroupSummary(offers: Array<VendorOffer>, resolved: Hash
                 parts.add(offerBlock(offer, position, discountPercent, now))
             }
         }
-        return String.join(parts.toArray(), delimiter: "\n\n")
+        return withOemLine(String.join(parts.toArray(), delimiter: "\n\n"), oem)
     }
-    let groups = groupOffersByCountry(offers, resolved)
-    if (groups.size == 1) {
-        return formatCountryGroupExpansion(groups[0], discountPercent, now: now)
-    }
-    let blocks = (0..groups.size) |> map { i: Int64 =>
-        let group = groups[i]
-        let lines = ArrayList<String>(["${i + 1}) ${group.label} — ${countPhrase(group.offers.size)}" +
-            (if (group.offers |> any { offer: VendorOffer => offer.isOriginal }) { " (есть оригинал)" } else { "" })])
-        if (let Some(line) <- moneyLine(group.offers.toArray(), discountPercent)) {
-            lines.add(" ${line}")
-        }
-        if (let Some(line) <- locationLine(group.offers.toArray(), now)) {
-            lines.add(" ${line}")
-        }
-        String.join(lines.toArray(), delimiter: "\n")
-    } |> collectArray
-    String.join(blocks, delimiter: "\n\n")
+    withOemLine(formatCountryGroupExpansion(flatGroup(offers, groupOffersByCountry(offers)), discountPercent, now: now), oem)
 }
 
 public class OfferListNotes {
@@ -454,7 +454,6 @@ public class OfferNavSnapshot {
     public var oemNumber = ""
     public var offers: Array<VendorOffer> = []
     public var preferredCount = 0
-    public var resolved = HashMap<String, BrandCountry>()
     public var discountPercent = 0.0
     public var moreSourcesAvailable = false
     public var locationMatched = true
@@ -464,14 +463,9 @@ public class OfferNavSnapshot {
     }
 
     public func json(): JsonObject {
-        let countries = JsonObject()
-        for ((key, country) in resolved) {
-            countries.put(key, jsonObjectOf([("countryKey", JsonString(country.countryKey)), ("label", JsonString(country.label)),
-                ("source", JsonString(country.source))]))
-        }
         jsonObjectOf([("id", JsonString(id)), ("oemNumber", JsonString(oemNumber)),
             ("offers", JsonArray(offers |> map { o: VendorOffer => (vendorOfferJson(o) as JsonValue).getOrThrow() } |> collectArrayList)),
-            ("preferredCount", JsonInt(preferredCount)), ("resolved", countries),
+            ("preferredCount", JsonInt(preferredCount)),
             ("discountPercent", JsonFloat(discountPercent)), ("moreSourcesAvailable", JsonBool(moreSourcesAvailable)),
             ("locationMatched", JsonBool(locationMatched))])
     }
@@ -482,13 +476,6 @@ public class OfferNavSnapshot {
         snapshot.oemNumber = jsonText(json, "oemNumber")
         snapshot.offers = jsonObjects(json.get("offers")) |> map { item: JsonObject => vendorOfferFromJson(item) } |> collectArray
         snapshot.preferredCount = Int64.tryParse(jsonScalar(json.get("preferredCount"))) ?? 0
-        if (let Some(countries: JsonObject) <- json.get("resolved")) {
-            for ((key, value) in countries.getFields()) {
-                let country = value.asObject()
-                snapshot.resolved[key] = BrandCountry(jsonText(country, "countryKey"), jsonText(country, "label"),
-                    jsonText(country, "source"))
-            }
-        }
         snapshot.discountPercent = Float64.tryParse(jsonScalar(json.get("discountPercent"))) ?? 0.0
         snapshot.moreSourcesAvailable = jsonTruthy(json.get("moreSourcesAvailable"))
         snapshot.locationMatched = jsonTruthy(json.get("locationMatched"))
@@ -593,30 +580,27 @@ public func renderOfferNavLevel(snapshot: OfferNavSnapshot, levelText: String, n
     if (offers.isEmpty()) {
         return None
     }
-    let groups = groupOffersByCountry(offers, snapshot.resolved)
+    let groups = groupOffersByCountry(offers)
     let next = if (page == snapshot.pages.size - 1) { None<String> } else { formatOfferNavLevel(page + 1, None) }
     let previous = if (page > 0) { formatOfferNavLevel(page - 1, None) } else { None<String> }
-    if (group.isNone() && groups.size > 1) {
-        let text = formatCountryGroupSummary(offers, snapshot.resolved, snapshot.discountPercent, now: now)
-        let view = OfferNavView(formatOfferNavLevel(page, None), withPageNotes(text, snapshot, page, offers), "groups", groups.size,
-            previous, next, [])
-        view.groups = groups
-        return view
+    let shown = match (group) {
+        case Some(index) where index < groups.size => groups[index]
+        case Some(_) => return None
+        case None => flatGroup(offers, groups)
     }
-    let index = group ?? 0
-    if (index >= groups.size) {
-        return None
-    }
-    let text = formatCountryGroupExpansion(groups[index], snapshot.discountPercent, now: now)
+    let oem = if (snapshot.oemNumber.trimAscii() != "") { snapshot.oemNumber } else { originalOemOf(snapshot.offers) }
+    let text = withOemLine(formatCountryGroupExpansion(shown, snapshot.discountPercent, now: now), oem)
     let inside = group.isSome() && groups.size > 1
-    let indexes = groups[index].offers.toArray() |> map { offer: VendorOffer =>
+    let indexes = shown.offers.toArray() |> map { offer: VendorOffer =>
         ((0..snapshot.offers.size) |> filter { i: Int64 => refEq(snapshot.offers[i], offer) } |> first) ?? -1
     } |> collectArray
     let view = OfferNavView(formatOfferNavLevel(page, group), if (inside) { text } else { withPageNotes(text, snapshot, page, offers) },
         "offers", groups.size, if (inside) { formatOfferNavLevel(page, None) } else { previous }, if (inside) { None } else { next },
         indexes)
-    view.groups = groups
-    view.expandedKey = if (inside) { groups[index].key } else { None }
+    if (inside) {
+        view.groups = groups
+        view.expandedKey = groups[group.getOrThrow()].key
+    }
     view
 }
 
@@ -644,10 +628,6 @@ public class NavAction {
 public func offerNavEntry(snapshot: OfferNavSnapshot, level: String, entry: ?Int64): ?NavAction {
     let n = entry ?? return NavAction(level, None)
     let rendered = renderOfferNavLevel(snapshot, level) ?? return None
-    let (page, _) = parseOfferNavLevel(rendered.level) ?? return None
-    if (rendered.kind == "groups") {
-        return if (n >= 1 && n <= rendered.groupCount) { NavAction(formatOfferNavLevel(page, n - 1), None) } else { None }
-    }
     if (n >= 1 && n <= rendered.offerIndexes.size && rendered.offerIndexes[n - 1] >= 0) {
         NavAction(None, rendered.offerIndexes[n - 1])
     } else {
@@ -671,22 +651,7 @@ public func typedOfferNavAction(snapshot: OfferNavSnapshot, tag: OfferNavTag, te
         }
     }
     let rendered = renderOfferNavLevel(snapshot, tag.level) ?? return None
-    let targets = if (rendered.kind == "groups") { rendered.groupCount } else { rendered.offerIndexes.size }
-    if (let Some(ordinal) <- findOrdinalValue(value, targets)) {
-        return offerNavEntry(snapshot, tag.level, ordinal)
-    }
-    if (rendered.kind != "groups" || value.toRuneArray().size > MAX_NAV_LABEL_TEXT) {
-        return None
-    }
-    let (page, _) = parseOfferNavLevel(rendered.level) ?? return None
-    let (start, end) = snapshot.pages[page]
-    let groups = groupOffersByCountry(snapshot.offers[start..end], snapshot.resolved)
-    for (i in 0..groups.size) {
-        if (value.contains(lower(groups[i].label))) {
-            return NavAction(formatOfferNavLevel(page, i), None)
-        }
-    }
-    None
+    findOrdinalValue(value, rendered.offerIndexes.size).flatMap { ordinal: Int64 => offerNavEntry(snapshot, tag.level, ordinal) }
 }
 
 public class SavedSearch {

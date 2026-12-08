@@ -117,6 +117,7 @@ public class MaxibotReply {
     public var autoContinue: ?JsonObject = None
     public var orderStatus = ""
     public var vehicleContext: ?JsonObject = None
+    public var rendered = false
 
     public MaxibotReply(public var text: String) {}
 }
@@ -525,7 +526,8 @@ public class Maxibot {
             notices.add(brandChoiceQuestion(plan.ambiguousCandidates, chatRow.flatMap { row: Int64 => latestSearch(db, row) }))
         }
         if (plan.answered) {
-            let reply = MaxibotReply(sanitizeClientText(String.join(notices.toArray(), delimiter: "\n\n").trimAscii()))
+            let reply = MaxibotReply(sanitizeClientText(String.join(notices.toArray(), delimiter: "\n\n").trimAscii(),
+                shownArticles: shownArticles(messages, notices.toArray())))
             if (let Some(view) <- plan.navView) {
                 reply.offerNav = view.descriptor(plan.navId)
                 tags.add(view.tag(plan.navId))
@@ -640,7 +642,6 @@ public class Maxibot {
                         substituteAllowed: substitutionResume.isNone())
                     carVin = searched.activeVin ?? carried
                     tags.add(searched.navTag)
-                    tags.add(searched.countryTag)
                     tags.add(vendorTierTag(searched.vendorTierArticle))
                     if (let Some(found) <- searched.substitution) {
                         tags.add(substitutionTag(found))
@@ -657,6 +658,7 @@ public class Maxibot {
                         case Some(result) => phraseToolResult(client, messages, routed, call, result)
                         case None => searched.text
                     })
+                    searchedReply.rendered = searched.toolResult.isNone()
                     searchedReply.prompt = searched.prompt
                     searchedReply.offerNav = searched.offerNav
                     searchedReply.noMoreOffers = searched.noMoreOffers
@@ -725,10 +727,16 @@ public class Maxibot {
             }
         }
         turn.progress("preparing_response")
+        let ours = ArrayList<String>(notices)
+        ours.add(all: footers)
+        if (reply.rendered) {
+            ours.add(reply.text)
+        }
         notices.add(reply.text)
         notices.add(all: footers)
         reply.text = sanitizeClientText(String.join(notices.toArray() |> map { part: String => part.trimAscii() } |>
-            filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"))
+            filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"),
+            shownArticles: shownArticles(messages, ours.toArray()))
         plan.morePartsPending = morePartsPending
         addPlanTags(tags, plan, carVin)
         tags.add(buildPhotoPartTag(photo.partName, photo.confidence))
@@ -1448,6 +1456,23 @@ class CartToolOutcome {
     var autoContinue: ?(String, String) = None
     var morePartsPending = false
     var orderLines: ?Array<OrderLine> = None
+}
+
+func shownArticles(messages: ArrayList<JsonObject>, rendered: Array<String>): HashSet<String> {
+    let texts = ArrayList<String>(rendered)
+    for (message in messages) {
+        match (message.get("content")) {
+            case Some(text: JsonString) => texts.add(text.getValue())
+            case Some(parts: JsonArray) =>
+                for (part in parts.getItems()) {
+                    if (let Some(found) <- (part as JsonObject)) {
+                        texts.add(jsonText(found, "text"))
+                    }
+                }
+            case _ => ()
+        }
+    }
+    collectShownArticles(texts.toArray())
 }
 
 func cartResult(status: String, message: String): JsonObject {

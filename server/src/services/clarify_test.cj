@@ -91,7 +91,7 @@ class ClarifyTest {
     }
 
     @TestCase
-    func walksAnExpiredListByCountry(): Unit {
+    func picksFromAFlatListByPosition(): Unit {
         let db = Db(getVariable("TEST_DATABASE_URL") ?? MAXIBOT_TEST_DATABASE)
         db.exec("set client_min_messages = warning; drop schema public cascade; create schema public; " +
             String.fromUtf8(File.readFrom("db/schema.sql")))
@@ -128,18 +128,16 @@ class ClarifyTest {
         let searched = if (jobs.isEmpty()) { maxibot.answer(MaxibotTurn(chat, ["нет"], [], userId: 1)) } else { answered }
         @Expect(jobs.size, 1)
         @Expect(jobs[0].contains("лев"), true)
-        @Expect(searched.text.contains("Японские — 2 варианта"), true)
-        db.query("delete from ai_cache", [])
-        let japanese = maxibot.answer(MaxibotTurn(chat, ["японские"], [], userId: 1))
-        @Expect(japanese.text.contains("Немецкие"), false)
-        @Expect(jobs.size, 1)
-        let reveal = maxibot.answer(MaxibotTurn(chat, ["а какой фирмы?"], [], userId: 1))
-        @Expect(reveal.text.contains("AISIN") && reveal.text.contains("DENSO") && !reveal.text.contains("TRW"), true)
+        @Expect(searched.text.contains("OEM-номер: OEM1"), true)
+        let rows = parseOfferChoices(searched.text).getOrThrow().entries
+        @Expect(rows.size, 4)
+        @Expect(rows.map { row: OfferChoice => row.title }.contains("DENSO"), true)
+        let second = rows[1].title
         let picked = maxibot.answer(MaxibotTurn(chat, ["второй"], [], userId: 1))
         @Expect(picked.text.contains("✅ Добавлено в заказ"), true)
         let row = Int64.parse(jsonScalar(db.json("select id::text from chats where external_id = $1", [chat])))
         let cart = getCart(db, row).getOrThrow()
-        @Expect(cart.items[0].brand, "DENSO")
+        @Expect(cart.items[0].brand, second)
         @Expect(jobs.size, 1)
         db.close()
     }

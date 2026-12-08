@@ -3,6 +3,8 @@ package carmax_server.services
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
+import stdx.encoding.json.*
+import carmax_server.parts.*
 import carmax_server.util.*
 
 let CHATTER_QUESTION = "Уточните, пожалуйста: рулевая тяга нужна левая или правая?"
@@ -12,6 +14,21 @@ let CHATTER_LEAK = "The clarifying question is already displayed above. Please s
 func failing(texts: Array<String>, check: (String) -> Bool): Array<String> {
     texts |> filter { text: String => !check(text) } |> collectArray
 }
+
+func articleOffer(brand: String, article: String, price: Int64, original!: Bool = false): VendorOffer {
+    let stock = Stock()
+    stock.partPrice = JsonInt(price)
+    stock.city = "Астана"
+    stock.availability = JsonInt(3)
+    let offer = VendorOffer()
+    offer.brand = brand
+    offer.article = article
+    offer.isOriginal = original
+    offer.stocks.add(stock)
+    offer
+}
+
+let ARTICLE_OFFERS = [articleOffer("LYNX", "90915-YZZE1", 9000, original: true), articleOffer("LYNX", "LC-1234", 3000)]
 
 @Test
 class MaxibotParityTest {
@@ -74,5 +91,36 @@ class MaxibotParityTest {
         let block = formatRepairArrivalAddresses()
         @Expect(stripStreetAddresses(block), block)
         @Expect(sanitizeClientText(block).contains("ул. Петрова 28"), true)
+    }
+
+    @TestCase
+    func opensTheListWithTheOemNumberAndShowsArticles(): Unit {
+        let text = formatCountryGroupSummary(ARTICLE_OFFERS, 0.0)
+        @Expect(text.split("\n")[0], "OEM-номер: 90915-YZZE1")
+        @Expect(text.contains("Артикул: 90915-YZZE1"), true)
+        @Expect(text.contains("Артикул: LC-1234"), true)
+        let parsed = parseOfferChoices(text).getOrThrow()
+        let articles = parsed.entries |> flatMap { entry: OfferChoice => entry.articles.toArray() } |>
+            map { found: (String, String) => found[0] } |> collectArray
+        @Expect(articles, ["90915-YZZE1", "LC-1234"])
+        @Expect(parsed.before.contains("OEM-номер: 90915-YZZE1"), true)
+    }
+
+    @TestCase
+    func keepsShownNumbersAndDropsInventedOnes(): Unit {
+        let list = formatCountryGroupSummary(ARTICLE_OFFERS, 0.0)
+        let allow = collectShownArticles([list])
+        let reply = sanitizeClientText("${list}\n\nАртикул аналога LYNX — LC-1234, а ещё подойдёт ZX-99881.", shownArticles: allow)
+        @Expect(reply.contains("Артикул: LC-1234"), true)
+        @Expect(reply.contains("OEM-номер: 90915-YZZE1"), true)
+        @Expect(reply.contains("LC-1234, а ещё"), true)
+        @Expect(reply.contains("ZX-99881"), false)
+        let stripped = sanitizeClientText(list)
+        @Expect(stripped.contains("Артикул") || stripped.contains("OEM-номер") || stripped.contains("LC-1234") ||
+            stripped.contains("YZZE1"), false)
+        @Expect(parseOfferChoices(stripped).getOrThrow().entries.size, parseOfferChoices(list).getOrThrow().entries.size)
+        let typed = collectShownArticles(["Нужен фильтр 90915-YZZE1"])
+        @Expect(sanitizeClientText("Ищу по номеру 90915-YZZE1.", shownArticles: typed).contains("90915-YZZE1"), true)
+        @Expect(sanitizeClientText("Артикул SL-3640 сохранён в заказе.", allowArticles: true).contains("SL-3640"), true)
     }
 }
