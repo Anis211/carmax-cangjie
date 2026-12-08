@@ -124,6 +124,7 @@ public class PartSearchReply {
     public var outage = false
     public var substitution: ?PartSubstitute = None
     public var searchAttempted = false
+    public var unavailable: ?(String, String) = None
 }
 
 public class ExpansionTarget {
@@ -321,6 +322,10 @@ public class PartSearch {
             } else {
                 "Нашёл, какая именно деталь нужна на вашу машину — «${partName}», но сейчас её нет в наличии. Могу заказать её " +
                     "под ваш автомобиль."
+            }
+            if (original.article != "") {
+                reply.text = "${reply.text}\n\n${PART_UNAVAILABLE_QUESTION}"
+                reply.unavailable = (partName, original.article)
             }
             return
         }

@@ -518,10 +518,25 @@ public class Maxibot {
             } else {
                 lastText
             }
-            plan = CartPlanner(db, TaskModel(db, client), { id: String => chatRowFor(id) }, kitCheck: checkKits).plan(
+            let task = TaskModel(db, client)
+            let carLabel = match (turn.vehicle) {
+                case Some(gate) where jsonText(gate.context, "kind") != "none" => jsonText(gate.context, "label").split(" · ")[0]
+                case _ => ""
+            }
+            let readList = { text: String =>
+                Some(readPartListWithSearch(text, carDescriptor: carLabel) ?? extractWithModel(text, task))
+            }
+            let freshPartRequest = turn.imageCount == 0 && !jsonTruthy(turn.args.get("showMore")) &&
+                !jsonTruthy(turn.args.get("continue")) && requiresFreshCatalogLookup(lastText, 0, lastAssistant: lastAssistant)
+            let tappedReadBack = match (turn.args.get("listReadBack")) {
+                case Some(shown: JsonString) => Some(shown.getValue())
+                case _ => None<String>
+            }
+            plan = CartPlanner(db, task, { id: String => chatRowFor(id) }, extractParts: readList, kitCheck: checkKits).plan(
                 CartTurn(chatRow, turn.chatId,
                 plannerText, turn.imageCount > 0, lastAssistant, loyalty, lastPartRequest(stored),
-                turn.args.get("offerNav").flatMap { value: JsonValue => value as JsonObject }, carried))
+                turn.args.get("offerNav").flatMap { value: JsonValue => value as JsonObject }, carried,
+                freshPartRequest: freshPartRequest, tappedReadBack: tappedReadBack))
         }
         if (let Some(query) <- resumedQuery) {
             if (let Some(row) <- chatRow) {
@@ -587,10 +602,13 @@ public class Maxibot {
             SCRAPE_TOOL
         } else if (dateReverification || slotReply) {
             RESERVATION_TOOL
-        } else if (freshLookup) {
+        } else if (freshLookup && (!plan.sideTurn || expansionAsked || showMore)) {
             SCRAPE_TOOL
         } else {
             pickTool
+        }
+        if (plan.inFlight || plan.sideTurn) {
+            messages.add(jsonOf([("role", JsonString("user")), ("content", JsonString(listStateNote(plan)))]))
         }
         let bareName = if (forced == Some(SCRAPE_TOOL) && freshLookup && !expansionAsked && !showMore && plan.forcedTool.isNone() &&
             !dateReverification &&
@@ -625,6 +643,7 @@ public class Maxibot {
         var carVin = carried
         var autoContinue: ?(String, String) = None
         var morePartsPending = plan.morePartsPending
+        var searchedThisTurn = false
         if (let Some(call) <- (jsonObjects(routed.get("tool_calls")) |> first)) {
             let function = (call.get("function") ?? JsonObject()) as JsonObject ?? JsonObject()
             let arguments = try { JsonValue.fromStr(jsonText(function, "arguments")).asObject() } catch (_: Exception) {
@@ -636,6 +655,7 @@ public class Maxibot {
                 case "check_customer_status" => MaxibotReply(customerStatus(normalizeStatusCategories(arguments.get("categories")),
                     turn))
                 case "scrape_website" =>
+                    searchedThisTurn = true
                     let sideQuery = jsonText(plan.forcedArgs, "partName1")
                     let forcedQuery = if (resumedQuery.isSome()) {
                         resumedQuery
@@ -652,6 +672,10 @@ public class Maxibot {
                     carVin = searched.activeVin ?? carried
                     tags.add(searched.navTag)
                     tags.add(vendorTierTag(searched.vendorTierArticle))
+                    if (let Some((partName, oem)) <- searched.unavailable) {
+                        tags.add(buildPartUnavailableTag(UnavailablePart(partName, oem,
+                            plan.activeQueueItem.map { item: QueueItem => item.id })))
+                    }
                     if (let Some(found) <- searched.substitution) {
                         tags.add(substitutionTag(found))
                         if (plan.activeQueueItem.isNone()) {
@@ -736,6 +760,13 @@ public class Maxibot {
             }
         }
         turn.progress("preparing_response")
+        if (let Some(items) <- plan.listProposal && plan.listProposalKeptOpen) {
+            footers.add(buildListProposalReminder(items))
+        } else if (let Some(part) <- plan.partUnavailableOpen && !searchedThisTurn) {
+            footers.add(buildPartUnavailableReminder(part.name))
+        } else if (let Some(queue) <- plan.queue && plan.sideTurn && !searchedThisTurn) {
+            footers.add(describeListWhileAnswering(queue))
+        }
         let ours = ArrayList<String>(notices)
         ours.add(all: footers)
         if (reply.rendered) {
@@ -750,6 +781,9 @@ public class Maxibot {
         addPlanTags(tags, plan, carVin)
         tags.add(buildPhotoPartTag(photo.partName, photo.confidence))
         tags.add(activeCarTag(carVin))
+        if (plan.sideTurn && !searchedThisTurn) {
+            carryPendingTags(tags, lastAssistant)
+        }
         saveTurn(turn.chatId, userText, withTags(reply.text, tags.toArray()))
         if (let Some((reason, query)) <- autoContinue) {
             reply.autoContinue = jsonOf([("reason", JsonString(reason)), ("query", JsonString(query))])
@@ -899,8 +933,8 @@ public class Maxibot {
         if (let Some((query, axis)) <- plan.sideClarify) {
             tags.add(sideClarifyTag(query, axis))
         }
-        if (let Some((items, index)) <- plan.partClarify) {
-            tags.add(partClarifyTag(items, index))
+        if (let Some(items) <- plan.listProposal) {
+            tags.add(buildListProposalTag(items))
         }
         tags.add(brandChoiceTag(if (plan.ambiguous) { plan.ambiguousCandidates } else { plan.offerNarrowing }))
         if (let Some((groups, expandedKey)) <- plan.countryGroups) {
@@ -1611,6 +1645,59 @@ func jsonStrings(value: ?JsonValue): Array<String> {
             collectArray
         case _ => []
     }
+}
+
+func metaTagKey(tag: String): String {
+    let key = StringBuilder()
+    for (rune in tag.trimAscii().replace("[SYSTEM_META:", "").trimAscii().toRuneArray()) {
+        if (!((rune >= r'a' && rune <= r'z') || rune == r'_')) {
+            break
+        }
+        key.append(rune)
+    }
+    key.toString()
+}
+
+public func carryPendingTags(tags: ArrayList<String>, lastAssistant: String): Unit {
+    let present = HashSet<String>(tags |> map { tag: String => metaTagKey(tag) } |> collectArray)
+    for (found in SYSTEM_META_TAG.findAll(lastAssistant)) {
+        let tag = found.matchString().trimAscii()
+        let key = metaTagKey(tag)
+        if (key != "" && key != "search_vin" && !present.contains(key)) {
+            present.add(key)
+            tags.add(tag)
+        }
+    }
+}
+
+func listStateNote(plan: CartPlan): String {
+    let statusLabel = { status: String =>
+        match (status) {
+            case "pending" => "not searched yet"
+            case "searched" => "offers shown, waiting for the customer to pick"
+            case "selected" => "picked, saved to the cart"
+            case "skipped" => "skipped / nothing found"
+            case other => other
+        }
+    }
+    let queueLines = plan.queue.map { queue: PartQueue =>
+        "LIST (${queue.total - queue.open().size}/${queue.total} resolved):\n" + String.join(queue.items |> map { item: QueueItem =>
+            "  ${item.position + 1}) \"${item.query}\" — ${statusLabel(item.status)}" } |> collectArray, delimiter: "\n") + "\n\n"
+    } ?? ""
+    let cartItems = plan.cart.map { cart: Cart => cart.items } ?? []
+    let cartLines = if (cartItems.isEmpty()) { "CART: empty\n\n" } else {
+        "SAVED IN CART:\n" + String.join(cartItems |> map { item: CartItem =>
+            "  - ${describeCartItem(item)}" } |> collectArray, delimiter: "\n") + "\n\n"
+    }
+    "[SYSTEM_NOTE] Durable state of the customer's parts list, as the backend records it. This is authoritative — prefer it " +
+        "over anything you remember from earlier in this conversation.\n\n${queueLines}${cartLines}RULES: state only what has " +
+        "actually happened. Do NOT announce that you are searching a part unless a search tool ran THIS turn. Do NOT search again " +
+        "for a part that is already saved in the cart — the customer has chosen it and is waiting to confirm the order. Do NOT " +
+        "invent a position number. Do NOT tell the customer to say 'дальше' — the backend advances the list by itself once they " +
+        "pick an option." + (if (plan.sideTurn) {
+        "\n\nTHIS MESSAGE is about something else. The backend keeps the list where it is and appends the list's status under " +
+            "your answer itself. Answer only what the customer wrote; do NOT search list parts, do NOT describe the list's progress."
+    } else { "" })
 }
 
 public func stripSystemMetaTags(text: String): String {

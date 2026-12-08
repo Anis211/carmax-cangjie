@@ -85,7 +85,7 @@ class PartCartTest {
             String.fromUtf8(File.readFrom("db/schema.sql")))
         db.exec("begin; ${String.fromUtf8(File.readFrom("db/seed.sql"))} commit;")
         let transport = { _: String, body: String, _: Array<(String, String)>, _: Duration =>
-            let content = if (body.contains("\"tools\"")) {
+            let content = if (body.contains("\"tools\"") && !body.contains("THIS MESSAGE is about something else")) {
                 "\"\", \"tool_calls\": [{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"scrape_website\", " +
                     "\"arguments\": \"{\\\"partName1\\\": \\\"nothing\\\", \\\"vin\\\": \\\"nothing\\\"}\"}}]"
             } else {
@@ -108,8 +108,14 @@ class PartCartTest {
             })
         let chat = "1000000001"
         let first = maxibot.answer(MaxibotTurn(chat, ["колодки\nмасляный фильтр"], [], userId: 1))
-        @Expect(first.text.contains("Понял, ищу 2 позиции по списку:\n1) колодки\n2) масляный фильтр"), true)
-        @Expect(first.text.contains("ремонт будете делать у нас в сервисе?"), true)
+        @Expect(first.text.startsWith("Правильно понял, нужны детали:\n1) колодки\n2) масляный фильтр"), true)
+        @Expect(first.text.endsWith(LIST_CONFIRM_QUESTION), true)
+        @Expect(jobs.size, 0)
+        let delivery = maxibot.answer(MaxibotTurn(chat, ["а доставка есть?"], [], userId: 1))
+        @Expect(delivery.text.contains("Готово"), true)
+        @Expect(delivery.text.endsWith(LIST_CONFIRM_QUESTION), true)
+        let confirmed = maxibot.answer(MaxibotTurn(chat, ["да"], [], userId: 1))
+        @Expect(confirmed.text.contains("ремонт будете делать у нас в сервисе?"), true)
         @Expect(jobs.size, 0)
         let pads = maxibot.answer(MaxibotTurn(chat, ["нет"], [], userId: 1))
         @Expect(jobs.size, 1)

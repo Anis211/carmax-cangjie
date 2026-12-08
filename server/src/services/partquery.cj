@@ -385,6 +385,9 @@ public func isNegative(text: String): Bool {
 public class ExtractedPart {
     public ExtractedPart(public let partName: String, public let raw: String, public let confidence: String,
         public let question: String, public let options: Array<String>) {}
+
+    public var colloquial = false
+    public var restored = false
 }
 
 public class PartExtraction {
@@ -403,7 +406,8 @@ func isUsableName(value: String, maxChars!: Int64 = MAX_EXTRACTED_NAME_CHARS): B
     size >= MIN_NAME_LETTERS && size <= maxChars && (letterRuns(name) |> any { run: String => runeCount(run) >= MIN_NAME_LETTERS })
 }
 
-public func normalizeExtractionResult(parsed: JsonObject): ?(Array<ExtractedPart>, Array<String>) {
+public func normalizeExtractionResult(parsed: JsonObject, maxNameChars!: Int64 = MAX_EXTRACTED_NAME_CHARS):
+    ?(Array<ExtractedPart>, Array<String>) {
     let entries = match (parsed.get("items")) {
         case Some(list: JsonArray) => jsonObjects(list)
         case _ => return None
@@ -411,7 +415,7 @@ public func normalizeExtractionResult(parsed: JsonObject): ?(Array<ExtractedPart
     let items = ArrayList<ExtractedPart>()
     for (entry in entries) {
         let partName = cleanName(jsonText(entry, "partName"))
-        if (!isUsableName(partName) || (items |> any { item: ExtractedPart => lower(item.partName) == lower(partName) })) {
+        if (!isUsableName(partName, maxChars: maxNameChars) || (items |> any { item: ExtractedPart => lower(item.partName) == lower(partName) })) {
             continue
         }
         let question = cleanName(jsonText(entry, "question"))
@@ -419,8 +423,10 @@ public func normalizeExtractionResult(parsed: JsonObject): ?(Array<ExtractedPart
         let options = jsonStrings(entry.get("options")) |> map { o: String => cleanName(o) } |> filter { o: String => o != "" } |>
             take(MAX_EXTRACTED_OPTIONS) |> collectArray
         let raw = cleanName(jsonText(entry, "raw"))
-        items.add(ExtractedPart(partName, if (raw == "") { partName } else { raw }, confidence,
-            if (confidence == "low") { question } else { "" }, if (confidence == "low" && options.size >= 2) { options } else { [] }))
+        let item = ExtractedPart(partName, if (raw == "") { partName } else { raw }, confidence,
+            if (confidence == "low") { question } else { "" }, if (confidence == "low" && options.size >= 2) { options } else { [] })
+        item.colloquial = jsonTruthy(entry.get("colloquial"))
+        items.add(item)
         if (items.size >= MAX_QUEUED_PARTS) {
             break
         }
