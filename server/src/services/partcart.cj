@@ -146,6 +146,26 @@ public func startPartQueue(db: Db, chatRowId: Int64, queries: Array<String>): ?P
     getPartQueue(db, chatRowId)
 }
 
+public func appendToPartQueue(db: Db, chatRowId: Int64, queries: Array<String>): ?PartQueue {
+    let queue = getPartQueue(db, chatRowId) ?? return startPartQueue(db, chatRowId, queries)
+    let known = HashSet<String>(queue.items |> map { item: QueueItem => lower(item.query) } |> collectArray)
+    let fresh = ArrayList<String>()
+    for (value in queries) {
+        let query = value.trimAscii()
+        if (query != "" && known.add(lower(query))) {
+            fresh.add(query)
+        }
+    }
+    if (fresh.isEmpty()) {
+        return queue
+    }
+    let next = (queue.items |> fold(-1) { top: Int64, item: QueueItem => max(top, item.position) }) + 1
+    db.query("insert into part_search_queue_items (queue_id, position, query) select $1::int, $2::int + q.ordinality - 1, q.value " +
+        "from jsonb_array_elements_text($3::jsonb) with ordinality as q", [queue.id.toString(), next.toString(),
+        JsonArray(fresh |> map { query: String => (JsonString(query) as JsonValue).getOrThrow() } |> collectArrayList).toString()])
+    getPartQueue(db, chatRowId)
+}
+
 public func setQueueItemStatus(db: Db, itemId: Int64, status: String, searchedArticle!: ?String = None): Unit {
     db.query("update part_search_queue_items set status = $2, searched_article = coalesce($3, searched_article), " +
         "updated_at = now() where id = $1::int", [itemId.toString(), status, searchedArticle])
@@ -250,6 +270,9 @@ public func formatCartSummary(cart: Cart, discountPercent: Float64): String {
     let rate = if (summary.applied) { summary.percent } else { 0.0 }
     let lines = (0..cart.items.size) |> map { i: Int64 =>
         let item = cart.items[i]
+        if (item.source == "special_order") {
+            return "${i + 1}) ${item.partName}".trimAscii() + "\n   ${SPECIAL_ORDER_PRICE_NOTE}"
+        }
         let quantity = max(1, item.orderQuantity)
         let lineTotal = item.partPrice * Float64(quantity)
         let struck = match (referencePriceFor(item.partPrice, percent: rate)) {
@@ -265,7 +288,9 @@ public func formatCartSummary(cart: Cart, discountPercent: Float64): String {
     } else {
         "Итого: ${formatDiscountMoney(cart.total)} ₸"
     }
-    "${String.join(lines, delimiter: "\n\n")}\n\n${totals}"
+    let specialOrders = cart.items |> filter { item: CartItem => item.source == "special_order" } |> count
+    let specialNote = if (specialOrders > 0) { "\n+ под заказ: ${specialOrders} поз. — ${SPECIAL_ORDER_PRICE_NOTE}" } else { "" }
+    "${String.join(lines, delimiter: "\n\n")}\n\n${totals}${specialNote}"
 }
 
 public func describeCartItem(item: CartItem): String {

@@ -244,6 +244,12 @@ public func parseOfferChoices(text: String): ?OfferChoices {
 }
 
 public func fixedReplyChoices(text: String): Array<(String, String)> {
+    if (text.contains(LIST_CONFIRM_QUESTION)) {
+        return [("✅ Да, всё верно", LIST_CONFIRM_REPLY), ("✏️ Исправить", LIST_FIX_REPLY)]
+    }
+    if (text.contains(PART_UNAVAILABLE_QUESTION)) {
+        return [("🚫 Не нужна — дальше", PART_SKIP_REPLY), ("📦 Заказать оригинал", PART_ORIGINAL_REPLY)]
+    }
     if (text.contains(CART_CONFIRM_QUESTION)) {
         return [("✅ Да, подтверждаю", "Да, подтверждаю заказ"), ("✏️ Нет, есть изменения", "Нет, хочу изменить заказ")]
     }
@@ -263,14 +269,14 @@ public func fixedReplyChoices(text: String): Array<(String, String)> {
 }
 
 public func putChoices(target: JsonObject, text: String): Unit {
-    match (parseOfferChoices(text)) {
-        case Some(choices) => target.put("offerChoices", choices.toJson())
-        case None =>
-            let replies = fixedReplyChoices(text)
-            if (!replies.isEmpty()) {
-                target.put("replyChoices", JsonArray(replies |> map { choice: (String, String) =>
-                    (jsonObjectOf([("label", JsonString(choice[0])), ("reply", JsonString(choice[1]))]) as JsonValue).getOrThrow()
-                } |> collectArrayList))
-            }
+    let replies = fixedReplyChoices(text)
+    if (!replies.isEmpty()) {
+        target.put("replyChoices", JsonArray(replies |> map { choice: (String, String) =>
+            (jsonObjectOf([("label", JsonString(choice[0])), ("reply", JsonString(choice[1]))]) as JsonValue).getOrThrow()
+        } |> collectArrayList))
+        return
+    }
+    if (let Some(choices) <- parseOfferChoices(text)) {
+        target.put("offerChoices", choices.toJson())
     }
 }

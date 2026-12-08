@@ -41,6 +41,10 @@ public func orderLineOf(item: CartItem): OrderLine {
     line.oemNumber = item.oemNumber
     line.orderQuantity = max(1, item.orderQuantity)
     line.partPrice = item.partPrice
+    if (item.source == "special_order") {
+        line.source = "special_order"
+        line.oemNumber = if (item.oemNumber != "") { item.oemNumber } else { item.article }
+    }
     line.listPartPrice = item.listPartPrice
     line.vendorPartPrice = item.vendorPartPrice
     line.source = item.source
@@ -120,6 +124,15 @@ public func findEnrichedParts(requested: Array<OrderLine>, searches: Array<Saved
     requested |> map { wanted: OrderLine =>
         let enriched = OrderLine()
         enriched.orderQuantity = max(1, wanted.orderQuantity)
+        if (wanted.source == "special_order") {
+            enriched.partName = wanted.partName
+            enriched.brand = wanted.brand
+            enriched.article = wanted.article
+            enriched.oemNumber = if (wanted.oemNumber != "") { wanted.oemNumber } else { wanted.article }
+            enriched.source = "special_order"
+            enriched.deliveryLabel = "под заказ"
+            return enriched
+        }
         let (product, original) = match (bestAnalog(candidates.toArray(), wanted)) {
             case Some(found) => found
             case None =>
