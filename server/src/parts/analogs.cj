@@ -268,6 +268,14 @@ public func verifyGeminiAnalogs(db: Db, originalOemCode: String, carContext: ?Ca
     result
 }
 
+public func analogVerdictVehicleKey(vin: String, context: CarContext): String {
+    if (let Some(valid) <- normalizeVin(vin)) {
+        return valid
+    }
+    let key = context.cacheKey()
+    if (key.replace("|", "").trimAscii() == "") { "" } else { key }
+}
+
 func guardBrands(db: Db, oem: String, context: CarContext, vin: String, entries: Array<AnalogCandidate>, client: GenAI,
     deadline: MonoTime, cache: Bool, allBrands: Bool): HashMap<String, GuardVerdict> {
     let order = ArrayList<String>()
@@ -284,17 +292,18 @@ func guardBrands(db: Db, oem: String, context: CarContext, vin: String, entries:
     }
     let brands = if (allBrands) { order.toArray() } else { order.toArray()[..min(order.size, maxAnalogs())] }
     let verdicts = HashMap<String, GuardVerdict>()
+    let vehicle = analogVerdictVehicleKey(vin, context)
     let verdictKey: (String) -> String = { key: String =>
         let sorted = articles[key].toArray()
         sort(sorted)
-        "gemini:analog-verdict:${normalizeArticle(oem)}:${key}:${String.join(sorted, delimiter: ",")}"
+        "gemini:analog-verdict:v2:${vehicle}:${normalizeArticle(oem)}:${key}:${String.join(sorted, delimiter: ",")}"
     }
     let firstAsks = ArrayList<String>()
     let firsts = HashMap<String, BrandAnswer>()
     for (key in brands) {
         if (cache) {
-            if (let Some(hit) <- readAiCache(db, verdictKey(key))) {
-                if (jsonText(hit, "outcome") != "") {
+            if (let Some(hit) <- (if (vehicle == "") { None<JsonObject> } else { readAiCache(db, verdictKey(key)) })) {
+                if (jsonText(hit, "outcome") == "confirmed_grounded") {
                     verdicts[key] = GuardVerdict.fromJson(hit)
                     continue
                 }
@@ -341,7 +350,7 @@ func guardBrands(db: Db, oem: String, context: CarContext, vin: String, entries:
         }
     }
     if (cache) {
-        for ((key, verdict) in verdicts where verdict.outcome != "skipped" && firsts.contains(key)) {
+        for ((key, verdict) in verdicts where vehicle != "" && verdict.outcome == "confirmed_grounded" && firsts.contains(key)) {
             writeAiCache(db, verdictKey(key), verdict.toJson())
         }
     }

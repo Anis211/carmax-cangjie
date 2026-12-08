@@ -65,6 +65,7 @@ public class GenResponse {
     public var promptTokens = 0
     public var outputTokens = 0
     public var thinkingTokens = 0
+    public var cachedTokens = 0
     public var costUsd: ?Float64 = None
     var logEntry: ?JsonObject = None
 
@@ -197,12 +198,18 @@ public class GeminiClient <: GenAI {
 
     public func generate(request: GenRequest): GenResponse {
         let model = if (request.model == "") { geminiModelName() } else { request.model }
-        let reply = send(transport, "${GEMINI_API}/${model}:generateContent", geminiBody(request),
+        let reply = send(transport, "${GEMINI_API}/${model}:generateContent", geminiBody(request, model: model),
             [("x-goog-api-key", apiKey)], request.deadline)
         if (!reply.ok) {
             throw AiError(Int64(reply.status), "gemini ${reply.status}: ${errorDetail(reply.body)}")
         }
-        fromGemini(JsonValue.fromStr(reply.body).asObject())
+        let response = fromGemini(JsonValue.fromStr(reply.body).asObject())
+        let tokens = estimateTokenCost(model, response.promptTokens, response.outputTokens + response.thinkingTokens,
+            cachedTokens: response.cachedTokens)
+        let searches = Float64(response.searchQueries.size) * GROUNDING_QUERY_USD
+        response.costUsd = if (tokens.isNone() && searches == 0.0) { None } else { Some((tokens ?? 0.0) + searches) }
+        recordAiCost(if (request.googleSearch) { "web_search" } else { "chat" }, response.costUsd)
+        response
     }
 }
 
@@ -223,7 +230,9 @@ public class QwenClient <: GenAI {
             throw AiError(if (status == 0) { 502 } else { status },
                 "${provider}: ${if (message == "") { error.toString() } else { message }}")
         }
-        fromChatCompletion(json)
+        let response = fromChatCompletion(json)
+        recordAiCost(if (request.googleSearch) { "web_search" } else { "chat" }, response.costUsd)
+        response
     }
 }
 
@@ -314,7 +323,15 @@ func send(transport: Transport, url: String, body: JsonObject, headers: Array<(S
     transport(url, body.toString(), headers, max(left, MIN_CALL_TIMEOUT))
 }
 
-func geminiBody(request: GenRequest): JsonObject {
+let THINKING_LEVELS = ["minimal", "low", "medium", "high"]
+
+public func geminiThinkingLevel(value: ?String): ?String {
+    let level = (value ?? "low").trimAscii().toAsciiLower()
+    let chosen = if (level == "") { "low" } else { level }
+    if (THINKING_LEVELS.contains(chosen)) { chosen } else { None }
+}
+
+func geminiBody(request: GenRequest, model!: String = ""): JsonObject {
     let content = JsonObject()
     content.put("role", JsonString("user"))
     content.put("parts", JsonArray(request.parts |> map { part: Part => (geminiPart(part) as JsonValue).getOrThrow() } |> collectArrayList))
@@ -331,7 +348,15 @@ func geminiBody(request: GenRequest): JsonObject {
         config.put("responseMimeType", JsonString(request.responseMimeType))
     }
     request.responseSchema.map { schema: JsonValue => config.put("responseSchema", schema) }
-    request.thinkingBudget.map { budget: Int64 => config.put("thinkingConfig", jsonObjectOf([("thinkingBudget", JsonInt(budget))])) }
+    match (request.thinkingBudget) {
+        case Some(budget) => config.put("thinkingConfig", jsonObjectOf([("thinkingBudget", JsonInt(budget))]))
+        case None =>
+            if (model.startsWith("gemini-3")) {
+                if (let Some(level) <- geminiThinkingLevel(getVariable("GEMINI_THINKING_LEVEL"))) {
+                    config.put("thinkingConfig", jsonObjectOf([("thinkingLevel", JsonString(level))]))
+                }
+            }
+    }
     body.put("generationConfig", config)
     if (request.googleSearch) {
         body.put("tools", JsonArray([jsonObjectOf([("googleSearch", JsonObject())])]))
@@ -380,6 +405,7 @@ func fromGemini(json: JsonObject): GenResponse {
         response.promptTokens = intOf(usage.get("promptTokenCount"))
         response.outputTokens = intOf(usage.get("candidatesTokenCount"))
         response.thinkingTokens = intOf(usage.get("thoughtsTokenCount"))
+        response.cachedTokens = intOf(usage.get("cachedContentTokenCount"))
     }
     response
 }

@@ -177,7 +177,9 @@ public class ChatAgent {
                 code: providerErrorCode(reply.body))
         }
         let json = JsonValue.fromStr(reply.body).asObject()
-        if (responses) { fromResponses(json) } else { json }
+        let completion = if (responses) { fromResponses(json) } else { json }
+        recordAiCost("chat", usageCost(model, completion.get("usage")))
+        completion
     }
 }
 

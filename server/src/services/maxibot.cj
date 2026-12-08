@@ -248,6 +248,15 @@ public class Maxibot {
     }
 
     func settle(turn: MaxibotTurn): Response {
+        let spentBefore = aiCostSnapshot()
+        try {
+            settleTurn(turn)
+        } finally {
+            println(aiCostSnapshot().minus(spentBefore).format("user-question"))
+        }
+    }
+
+    func settleTurn(turn: MaxibotTurn): Response {
         let reply = try {
             answer(turn)
         } catch (e: AiError) {
