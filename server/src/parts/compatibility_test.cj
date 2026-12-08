@@ -75,10 +75,21 @@ class CrossListVerificationTest {
         @Expect(calls.load(), 3)
         let contradicted = verifyCandidatesAgainstCrossLists("54584-1G000", ArrayList<AnalogCandidate>([AnalogCandidate("FEBEST", "HYAB-RIOF")]), soon(),
             [("carreta", answering(offersOf([("FEBEST", "OTHER")]), calls)), ("exist", answering(offersOf([("FEBEST", "HYAB-RIOF")]), calls))])
-        @Expect(contradicted.kept.size, 0)
-        @Expect(contradicted.dropped[0].crossListState, Some("brand_mismatch"))
-        @Expect(contradicted.dropped[0].contradictedBy, Some("carreta"))
-        @Expect(contradicted.dropped[0].listedBy.toArray(), ["exist"])
+        @Expect(contradicted.kept[0].confirmedBy.toArray(), ["exist"])
+        @Expect(contradicted.kept[0].contradictions.toArray(), ["carreta"])
+        let byExist = verifyCandidatesAgainstCrossLists("54584-1G000", ArrayList<AnalogCandidate>([AnalogCandidate("FEBEST", "HYAB-RIOF")]),
+            soon(), [("carreta", answering([], calls)), ("exist", answering(offersOf([("FEBEST", "OTHER")]), calls))])
+        @Expect(byExist.dropped[0].dropReason, Some("cross_list_brand_part_mismatch"))
+        @Expect(byExist.dropped[0].contradictedBy, Some("exist"))
+        let saleListOnly = verifyCandidatesAgainstCrossLists("54584-1G000", ArrayList<AnalogCandidate>([AnalogCandidate("FEBEST", "HYAB-RIOF")]),
+            soon(), [("carreta", answering(offersOf([("FEBEST", "OTHER")]), calls)), ("exist", answering([], calls))])
+        @Expect(saleListOnly.dropped[0].crossListState, Some("absent"))
+        @Expect(saleListOnly.dropped[0].contradictions.toArray(), ["carreta"])
+        let variant = verifyCandidatesAgainstCrossLists("48655-33030", ArrayList<AnalogCandidate>([AnalogCandidate("LEMFÖRDER", "LAC332"),
+            AnalogCandidate("MANN-FILTER", "W 610/3")]), soon(), [("exist", answering(offersOf([("LEMFORDER", "LAC-332C"), ("MANN", "W6103")]),
+            calls))])
+        @Expect(variant.kept.size, 2)
+        @Expect(variant.kept[0].variantBy.toArray(), ["exist"])
     }
 
     @TestCase
@@ -96,7 +107,7 @@ class CrossListVerificationTest {
         @Expect(pairs(rosskoDown.kept), ["CTR|carreta"])
         let mixed = verifyCandidatesAgainstCrossLists(ORIGINAL_OEM, ArrayList<AnalogCandidate>([AnalogCandidate("CTR", "CVKH88"), AnalogCandidate("NOBODY", "N-1")]),
             soon(), [("carreta", answering(offersOf([("CTR", "A-DIFFERENT-ONE")]), calls)), ("exist", answering([], calls))])
-        @Expect(mixed.dropped.toArray() |> map { candidate: AnalogCandidate => candidate.crossListState ?? "" } |> collectArray, ["brand_mismatch", "absent"])
+        @Expect(mixed.dropped.toArray() |> map { candidate: AnalogCandidate => candidate.crossListState ?? "" } |> collectArray, ["absent", "absent"])
         let allDown = verifyCandidatesAgainstCrossLists(ORIGINAL_OEM, ArrayList<AnalogCandidate>([AnalogCandidate("CTR", "CVKH88")]), soon(),
             [("carreta", failing(calls)), ("exist", failing(calls))])
         @Expect(allDown.dropped[0].dropReason, Some("analog_cross_lists_unavailable"))

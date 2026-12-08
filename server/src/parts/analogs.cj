@@ -16,8 +16,7 @@ const DEFAULT_MAX_ANALOGS = 8
 const MAX_BRANDS_PER_SEARCH = 8
 const MIN_ARTICLE_PREFIX = 5
 let DEFAULT_ANALOG_DEADLINE = Duration.minute
-let CONTRADICTION_REASONS = ["cross_list_brand_part_mismatch", "gemini_article_differs_from_vendor",
-    "invalid_brand_or_part_number"]
+let CONTRADICTION_REASONS = ["cross_list_brand_part_mismatch", "invalid_brand_or_part_number"]
 
 public class GuardVerdict {
     public GuardVerdict(public let outcome: String, public let article!: String = "", public let second!: String = "",
@@ -54,7 +53,7 @@ public class Compatibility {
     public var guard = HashMap<String, GuardVerdict>()
 
     public prop verifiedCount: Int64 {
-        get() { kept.size }
+        get() { kept.size - unverifiedCount }
     }
 
     public prop droppedCount: Int64 {
@@ -128,7 +127,7 @@ func pairsTheGuardNeeds(entries: Array<AnalogCandidate>, positionQuery: ?PartQue
     }
     let guarded = keep |> map { i: Int64 => sided[i] } |> collectArray
     if (guarded.size < entries.size) {
-        println("[GeminiAnalog] stage 3: ${entries.size - guarded.size} Rossko-only pair(s) left to the later side/identity " +
+        println("[GeminiAnalog] stage 3: ${entries.size - guarded.size} unresolved pair(s) left to the later side/identity " +
             "checks, not the guard")
     }
     guarded
@@ -161,7 +160,7 @@ public func verifyGeminiAnalogs(db: Db, originalOemCode: String, carContext: ?Ca
     let kept = ArrayList<AnalogCandidate>()
     let dropped = ArrayList<AnalogCandidate>()
     var unresolved = ArrayList<AnalogCandidate>(candidates)
-    var unresolvedReason = "brand_and_part_number_not_found"
+    let unavailablePairs = HashSet<String>()
     var crossLists = HashMap<String, Array<Offer>>()
     try {
         let crossList = crossCheck(oem, ArrayList<AnalogCandidate>(candidates), until)
@@ -181,28 +180,35 @@ public func verifyGeminiAnalogs(db: Db, originalOemCode: String, carContext: ?Ca
                 case "brand_mismatch" =>
                     let refuted = candidate.dropped("cross_list_brand_part_mismatch")
                     refuted.contradictedBy = entry.flatMap { e: AnalogCandidate => e.contradictedBy }
+                    refuted.contradictions = entry.map { e: AnalogCandidate => e.contradictions } ?? ArrayList<String>()
                     dropped.add(refuted)
                 case "invalid" => dropped.add(candidate.dropped("invalid_brand_or_part_number"))
                 case state =>
                     if (state == "unavailable") {
-                        unresolvedReason = "analog_cross_lists_unavailable"
+                        unavailablePairs.add(pairKey(candidate.brandName, candidate.partNumber))
                     }
-                    unresolved.add(candidate)
+                    let open = candidate.copy()
+                    open.contradictions = entry.map { e: AnalogCandidate => e.contradictions } ?? ArrayList<String>()
+                    unresolved.add(open)
             }
         }
     } catch (e: Exception) {
         println("[GeminiAnalog] stage 1 cross lists unavailable (${e.message}) — every candidate stays unresolved")
         unresolved = ArrayList<AnalogCandidate>(candidates)
-        unresolvedReason = "analog_cross_lists_unavailable"
+        for (candidate in candidates) {
+            unavailablePairs.add(pairKey(candidate.brandName, candidate.partNumber))
+        }
     }
-    let publisherOnly = kept.toArray() |> filter { e: AnalogCandidate =>
-        e.confirmedTier == Some("rossko") && (e.confirmedBy.isEmpty() || (e.confirmedBy.toArray() |> all { t: String => t == "rossko" }))
-    } |> collectArray
-    let guardedPublisherOnly = if (guardAllBrands) {
-        publisherOnly
+    let unavailable = { candidate: AnalogCandidate => unavailablePairs.contains(pairKey(candidate.brandName, candidate.partNumber)) }
+    let guardRank = { candidate: AnalogCandidate =>
+        (if (unavailable(candidate)) { 2 } else { 0 }) + (if (candidate.contradictions.isEmpty()) { 0 } else { 1 })
+    }
+    let guardedUnresolved = if (guardAllBrands) {
+        unresolved.toArray()
     } else {
-        pairsTheGuardNeeds(publisherOnly, positionQuery, identityReferenceName)
+        pairsTheGuardNeeds(unresolved.toArray(), positionQuery, identityReferenceName)
     }
+    sort(guardedUnresolved, by: { a: AnalogCandidate, b: AnalogCandidate => guardRank(a).compare(guardRank(b)) }, stable: true)
     let pending = unresolved
     let reverseRun = spawn {
         if (pending.isEmpty() || !flagOn("ANALOG_REVERSE_CROSSLIST")) {
@@ -212,32 +218,23 @@ public func verifyGeminiAnalogs(db: Db, originalOemCode: String, carContext: ?Ca
         }
     }
     let verdicts = if (geminiAvailable) {
-        let advisory = if (guardConfirmed) {
-            kept.toArray() |> filter { e: AnalogCandidate => !(publisherOnly |> any { p: AnalogCandidate => refEq(p, e) }) } |> collectArray
-        } else {
-            Array<AnalogCandidate>()
-        }
-        guardBrands(db, oem, carContext.getOrThrow(), vin, guardedPublisherOnly.concat(unresolved.toArray()).concat(advisory),
-            client ?? genaiClient(), until, cache, guardAllBrands)
+        let advisory = if (guardConfirmed) { kept.toArray() } else { Array<AnalogCandidate>() }
+        guardBrands(db, oem, carContext.getOrThrow(), vin, guardedUnresolved.concat(advisory), client ?? genaiClient(), until, cache,
+            guardAllBrands)
     } else {
         HashMap<String, GuardVerdict>()
     }
     let reversed = reverseRun.get()
-    for (entry in guardedPublisherOnly) {
-        if (verdicts.get(normalizeArticle(entry.brandName))?.outcome == Some("vetoed")) {
-            kept.removeIf { k: AnalogCandidate => refEq(k, entry) }
-            let vetoed = entry.dropped("gemini_article_differs_from_vendor")
-            vetoed.geminiArticle = verdicts[normalizeArticle(entry.brandName)].article
-            dropped.add(vetoed)
-        }
-    }
     let reverseByKey = HashMap<String, AnalogCandidate>()
     for (entry in reversed) {
         reverseByKey[pairKey(entry.brandName, entry.partNumber)] = entry
     }
     for (candidate in unresolved) {
         if (let Some(confirmed) <- reverseByKey.get(pairKey(candidate.brandName, candidate.partNumber))) {
-            kept.add(confirmed.confirmed(confirmed.confirmedTier ?? "cross_list_reverse"))
+            let tier = confirmed.confirmedTier ?? "cross_list_reverse"
+            let reverseConfirmed = confirmed.confirmed(tier)
+            reverseConfirmed.confirmedBy = ArrayList<String>([tier])
+            kept.add(reverseConfirmed)
             continue
         }
         match (verdicts.get(normalizeArticle(candidate.brandName))) {
@@ -246,11 +243,12 @@ public func verifyGeminiAnalogs(db: Db, originalOemCode: String, carContext: ?Ca
                 let grounded = candidate.confirmed("gemini_web_grounded")
                 grounded.geminiConfirmed = true
                 kept.add(grounded)
-            case Some(verdict) where verdict.outcome == "vetoed" =>
-                let vetoed = candidate.dropped("gemini_article_differs_from_vendor")
-                vetoed.geminiArticle = verdict.article
-                dropped.add(vetoed)
-            case _ => dropped.add(candidate.dropped(unresolvedReason))
+            case _ where unavailable(candidate) =>
+                let unchecked = candidate.copy()
+                unchecked.unverified = true
+                unchecked.verificationReason = "catalog_unavailable"
+                kept.add(unchecked)
+            case _ => dropped.add(candidate.dropped("brand_and_part_number_not_found"))
         }
     }
     let result = Compatibility()
@@ -260,6 +258,7 @@ public func verifyGeminiAnalogs(db: Db, originalOemCode: String, carContext: ?Ca
     result.clientCar = clientCar
     result.kept = kept
     result.dropped = dropped
+    result.unverifiedCount = (kept.toArray() |> filter { e: AnalogCandidate => e.unverified } |> collectArray).size
     result.contradictedCount = dropped.toArray() |> filter { e: AnalogCandidate => CONTRADICTION_REASONS.contains(e.dropReason ?? "") } |> count
     result.oemSource = oemSource
     result.crossLists = crossLists
@@ -417,7 +416,7 @@ func lookupAnalogArticles(oem: String, context: CarContext, vin: String, brandNa
     noteOutcome(response, jsonObjectOf([("articles", JsonArray(entries |> map { e: JsonObject => (e as JsonValue).getOrThrow() } |> collectArrayList)),
         ("grounded", JsonBool(grounded))]))
     brandNames |> map { brandName: String =>
-        let entry = match (entries |> filter { item: JsonObject => normalizeArticle(jsonScalar(item.get("brand"))) == normalizeArticle(brandName) } |> first) {
+        let entry = match (entries |> filter { item: JsonObject => normalizeBrand(jsonScalar(item.get("brand"))) == normalizeBrand(brandName) } |> first) {
             case Some(found) => Some(found)
             case None where brandNames.size == 1 && entries.size == 1 => Some(entries[0])
             case None => None<JsonObject>

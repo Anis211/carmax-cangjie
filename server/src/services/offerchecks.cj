@@ -25,6 +25,7 @@ public class OfferCheckResult {
     public var mergedCount = 0
     public var compatibility = Compatibility()
     public var droppedForCompatibility = 0
+    public var droppedOnEvidence = 0
     public var verifiedAnalogs = 0
     public var carContext: ?CarContext = None
 }
@@ -44,7 +45,7 @@ public class OfferChecks {
 
     public static func live(db: Db, task: ?TaskModel, client: GenAI, context: ?CarContext, vin: String, partName: String,
         oemCode: String, vinCatalogConfirmed: Bool): OfferChecks {
-        let scoreCache = context.map { car: CarContext => AnalogScoreCache(car, oemCode, db) }
+        let scoreCache = context.map { car: CarContext => AnalogScoreCache(car, oemCode, db, vin: vin) }
         OfferChecks({ oem: String, car: ?CarContext, carVin: String, candidates: ArrayList<AnalogCandidate>, nsi: String, oemSource: String,
             query: ?PartQuery, reference: String =>
             verifyGeminiAnalogs(db, oem, car, carVin, candidates, { code: String, analogs: ArrayList<AnalogCandidate>, until: MonoTime =>
@@ -80,7 +81,7 @@ public class OfferChecks {
 func identityCacheKey(nameHash: String, offer: VendorOffer): ?String {
     let brand = normalizeArticle(offer.brand)
     let article = normalizeArticle(offer.article)
-    if (brand == "" || article == "") { None } else { "analog-identity:${nameHash}:${brand}:${article}" }
+    if (brand == "" || article == "") { None } else { "analog-identity:v2:${nameHash}:${brand}:${article}" }
 }
 
 public func cachedOfferIdentity(db: Db, task: ?TaskModel, reference: String, offers: Array<VendorOffer>, failOpen: Bool, fresh: Bool):
@@ -116,7 +117,7 @@ public func cachedOfferIdentity(db: Db, task: ?TaskModel, reference: String, off
         if (verdict.applied) {
             applied = true
             if (nameHash != "") {
-                for (j in 0..unknown.size) {
+                for (j in 0..unknown.size where keptLocal.contains(j) || fresh) {
                     if (let Some(key) <- identityCacheKey(nameHash, offers[unknown[j]])) {
                         writeAiCache(db, key, jsonObjectOf([("verdict", JsonString(if (keptLocal.contains(j)) { "keep" } else { "drop" }))]))
                     }
@@ -208,6 +209,20 @@ func verifiedMatch(offer: VendorOffer, compatibility: Compatibility): ?AnalogCan
     compatibility.kept |> filter { c: AnalogCandidate => normalizeArticle(c.brandName) == brand && normalizeArticle(c.partNumber) == article } |> first
 }
 
+let DATA_GAP_REASONS = ["analog_cross_lists_unavailable", "verification_unavailable", "catalog_unavailable"]
+
+public func droppedOnEvidence(compatibility: Compatibility): Int64 {
+    if (compatibility.status != "verified") {
+        return 0
+    }
+    (compatibility.dropped.toArray() |> filter { entry: AnalogCandidate => !DATA_GAP_REASONS.contains(entry.dropReason ?? "") } |>
+        collectArray).size
+}
+
+func confirmedByJson(candidate: AnalogCandidate): JsonValue {
+    JsonArray(candidate.confirmedBy |> map { tier: String => (JsonString(tier) as JsonValue).getOrThrow() } |> collectArrayList)
+}
+
 public func filterOffersByCompatibility(offers: ArrayList<VendorOffer>, compatibility: Compatibility, originalOemCode: String):
     (ArrayList<VendorOffer>, Int64) {
     let canonical = normalizeArticle(if (compatibility.targetOem != "") { compatibility.targetOem } else { originalOemCode })
@@ -222,11 +237,20 @@ public func filterOffersByCompatibility(offers: ArrayList<VendorOffer>, compatib
             continue
         }
         let confirmed = verifiedMatch(offer, compatibility) ?? continue
-        verified++
         copy.isOriginal = false
         copy.pictures = ArrayList<String>(confirmed.images)
+        if (confirmed.unverified) {
+            copy.compatibility = jsonObjectOf([("status", JsonString("unverified")), ("tier", JsonNull()),
+                ("guid", textOrNull(confirmed.guid)), ("reason", JsonString(nonEmpty(confirmed.verificationReason, "catalog_unavailable")))])
+            retained.add(copy)
+            continue
+        }
+        verified++
         copy.compatibility = jsonObjectOf([("status", JsonString("verified")), ("tier", textOrNull(confirmed.confirmedTier)),
             ("guid", textOrNull(confirmed.guid))])
+        if (!confirmed.confirmedBy.isEmpty()) {
+            (copy.compatibility as JsonObject)?.put("confirmedBy", confirmedByJson(confirmed))
+        }
         retained.add(copy)
     }
     if (!retained.isEmpty()) {
@@ -245,7 +269,8 @@ func textOrNull(value: ?String): JsonValue {
 public func storedCompatibilityJson(compatibility: Compatibility, originalOemCode: String): JsonObject {
     let verified = compatibility.kept.toArray() |> filter { c: AnalogCandidate => normalizeArticle(c.brandName) != "" && normalizeArticle(c.partNumber) != "" } |>
         map { c: AnalogCandidate => (jsonObjectOf([("brandName", JsonString(c.brandName)), ("partNumber", JsonString(c.partNumber)),
-            ("guid", textOrNull(c.guid)), ("confirmedTier", textOrNull(c.confirmedTier)),
+            ("guid", textOrNull(c.guid)), ("confirmedTier", textOrNull(c.confirmedTier)), ("confirmedBy", confirmedByJson(c)),
+            ("unverified", JsonBool(c.unverified)), ("verificationReason", JsonString(c.verificationReason)),
             ("images", JsonArray(c.images |> map { i: String => (JsonString(i) as JsonValue).getOrThrow() } |> collectArrayList))]) as JsonValue).getOrThrow() } |>
         collectArrayList
     let isVerified = compatibility.status == "verified"
@@ -281,6 +306,9 @@ public func extractStoredCompatibility(offers: Iterable<VendorOffer>): ?Compatib
             let candidate = AnalogCandidate(jsonText(entry, "brandName"), jsonText(entry, "partNumber"),
                 guid: nonBlankText(jsonText(entry, "guid")))
             candidate.confirmedTier = nonBlankText(jsonText(entry, "confirmedTier"))
+            candidate.confirmedBy = ArrayList<String>(jsonStrings(entry.get("confirmedBy")))
+            candidate.unverified = jsonTruthy(entry.get("unverified"))
+            candidate.verificationReason = jsonText(entry, "verificationReason")
             if (let Some(list) <- (entry.get("images").flatMap { v: JsonValue => v as JsonArray })) {
                 for (i in 0..list.size()) {
                     candidate.images.add(jsonScalar(list[i]))
@@ -368,8 +396,9 @@ func applyModelChecks(checks: OfferChecks, reference: String, failOpen: Bool, of
     }
     let identityKept = identity.kept
     let compatKept = if (compat.applied && compat.droppedCount > 0) { Some(compat.offers.toArray()) } else { None<Array<VendorOffer>> }
+    let identityAllows = { o: VendorOffer => (identityKept |> any { k: VendorOffer => refEq(k, o) }) || isIndependentlyConfirmedOffer(o) }
     offers |> filter { o: VendorOffer =>
-        o.isOriginal || ((identityKept |> any { k: VendorOffer => refEq(k, o) }) &&
+        o.isOriginal || (identityAllows(o) &&
             (compatKept.map { kept: Array<VendorOffer> => kept |> any { k: VendorOffer => refEq(k, o) } } ?? true))
     } |> collectArray
 }
@@ -442,6 +471,7 @@ public func checkVendorOffers(checks: OfferChecks, merged: MergedOffers, resolut
     let (retained, verified) = filterOffersByCompatibility(mergedOffers, compatibility, oem)
     result.verifiedAnalogs = verified
     result.droppedForCompatibility = max(0, mergedOffers.size - retained.size)
+    result.droppedOnEvidence = droppedOnEvidence(compatibility)
     let directed = directionFilter(query, retained)
     let failOpen = verifySource == "client_query"
     var analogs = ArrayList<VendorOffer>(applyModelChecks(checks, verifyReference, failOpen, directed.toArray()))

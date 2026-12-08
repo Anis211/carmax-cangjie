@@ -39,9 +39,10 @@ func verifiedPads(): Compatibility {
     compatibility.status = "verified"
     compatibility.targetOem = PADS_OEM
     compatibility.targetNsi = "NSIN1"
-    for ((brand, article) in [("TRW", "GDB3425"), ("BOSCH", "B-1"), ("FEBI", "F-1"), ("LPR", "L-9")]) {
+    for ((brand, article) in [("TRW", "GDB3425"), ("BOSCH", "B-1"), ("FEBI", "F-1")]) {
         compatibility.kept.add(AnalogCandidate(brand, article).confirmed("carreta"))
     }
+    compatibility.kept.add(AnalogCandidate("LPR", "L-9").confirmed("rossko"))
     compatibility.crossLists["carreta"] = [Offer("ATE", "A-7", None, "Колодки"), Offer("TRW", "GDB3425", None, "Колодки")]
     compatibility
 }
@@ -101,6 +102,27 @@ class OfferChecksTest {
     }
 
     @TestCase
+    func keepsWhatASecondCatalogListsOverTheIdentityModel(): Unit {
+        let fake = FakeOfferChecks()
+        fake.compatibility.kept.removeIf { c: AnalogCandidate => c.brandName == "LPR" }
+        fake.compatibility.kept.add(AnalogCandidate("LPR", "L-9").confirmed("exist"))
+        let result = checkVendorOffers(fake.checks(), padsOffers(), catalogResolution(), "колодки передние", "", None)
+        @Expect(articles(result.offers).contains("L-9"), true)
+        let outage = FakeOfferChecks()
+        let unchecked = AnalogCandidate("BOSCH", "B-1")
+        unchecked.unverified = true
+        unchecked.verificationReason = "catalog_unavailable"
+        outage.compatibility.kept.removeIf { c: AnalogCandidate => c.brandName == "BOSCH" }
+        outage.compatibility.kept.add(unchecked)
+        outage.compatibility.dropped.add(AnalogCandidate("ATE", "A-0").dropped("analog_cross_lists_unavailable"))
+        let (retained, verified) = filterOffersByCompatibility(mergeForClient(padsOffers().analogs), outage.compatibility, PADS_OEM)
+        @Expect(verified, 3)
+        @Expect(retained.toArray() |> filter { o: VendorOffer => jsonText(o.compatibility.asObject(), "status") == "unverified" } |>
+            map { o: VendorOffer => o.article } |> collectArray, ["B-1"])
+        @Expect(droppedOnEvidence(outage.compatibility), 0)
+    }
+
+    @TestCase
     func retriesAnIdentityCheckThatRejectedEverything(): Unit {
         let fake = FakeOfferChecks()
         fake.rejectAllFirst = true
@@ -146,8 +168,11 @@ class OfferChecksTest {
         let offers = [offerOf("rossko", "TRW", "GDB3425", "Колодки"), offerOf("rossko", "LPR", "L-9", "Пружина")]
         let first = cachedOfferIdentity(db, task, "Колодки тормозные", offers, false, false)
         @Expect((first.kept.size, first.applied, calls.size) == (1, true, 1), true)
+        let refreshed = cachedOfferIdentity(db, taskWith(db, ["{\"keepIndexes\": []}"], ArrayList<String>()), "Колодки тормозные",
+            [offers[1]], false, true)
+        @Expect(refreshed.kept.size, 0)
         let second = cachedOfferIdentity(db, None, "колодки   ТОРМОЗНЫЕ", offers, false, false)
-        @Expect((second.kept.size, second.cachedCount, calls.size) == (1, 2, 1), true)
+        @Expect((second.kept.size, second.cachedCount) == (1, 2), true)
         let failOpen = cachedOfferIdentity(db, taskWith(db, ["{\"keepIndexes\": []}"], ArrayList<String>()), "свечи", offers, true, true)
         @Expect((failOpen.kept.size, failOpen.applied) == (2, false), true)
         db.close()

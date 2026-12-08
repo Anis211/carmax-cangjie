@@ -310,7 +310,11 @@ public class PartSearch {
         saveSearchResult(db, chatRowId, original, analogs, view.offers.size, firstEnd)
         let batch = view.offers[..firstEnd]
         if (batch.isEmpty()) {
-            reply.text = if (result.droppedForCompatibility > 0) {
+            reply.text = if (result.droppedOnEvidence == 0 && result.droppedForCompatibility > 0) {
+                "Нашёл, какая именно деталь нужна на вашу машину — «${partName}».\n\nАналоги в наличии есть, но проверить их " +
+                    "совместимость с вашей машиной сейчас не удалось: каталоги не ответили. Непроверенное не предлагаю — могу " +
+                    "заказать оригинал под ваш автомобиль или повторить проверку чуть позже."
+            } else if (result.droppedForCompatibility > 0) {
                 "Нашёл, какая именно деталь нужна на вашу машину — «${partName}».\n\nНо подходящих предложений сейчас нет: те " +
                     "аналоги, что есть в наличии, по нашей проверке не подходят именно к вашей модели и году, и я не предлагаю их " +
                     "вам. Могу заказать оригинал под ваш автомобиль."

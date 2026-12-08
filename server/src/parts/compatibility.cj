@@ -13,10 +13,11 @@ import carmax_server.vendors.*
 public const MAX_ANALOG_CANDIDATES = 4000
 public const MAX_TIER3_FETCHES = 200
 public const PRODUCTCARD_FETCH_CONCURRENCY = 4
-public const MAX_REVERSE_LOOKUPS = 4
+public const MAX_REVERSE_LOOKUPS = 8
 public const MIN_VEHICLE_YEAR = 1950
 public const MAX_VEHICLE_YEAR = 2100
-let REVERSE_MIN_BUDGET = Duration.second * 30
+let REVERSE_MIN_BUDGET = Duration.second * 20
+const MAX_REVERSE_CONCURRENCY = 4
 let CANDIDATE_BUCKETS = ["crosses", "includedInAggregates", "allCrosses"]
 let CARTYPES_FAILURE_PRECEDENCE = ["malformed_date", "abbreviated_evidence", "year_out_of_range", "model_not_found",
     "make_not_found"]
@@ -49,6 +50,10 @@ public class AnalogCandidate {
     public var sourceVendor = ""
     public var geminiArticle = ""
     public var geminiConfirmed = false
+    public var variantBy = ArrayList<String>()
+    public var contradictions = ArrayList<String>()
+    public var unverified = false
+    public var verificationReason = ""
 
     public init() {}
 
@@ -81,6 +86,10 @@ public class AnalogCandidate {
         other.sourceVendor = sourceVendor
         other.geminiArticle = geminiArticle
         other.geminiConfirmed = geminiConfirmed
+        other.variantBy = ArrayList<String>(variantBy)
+        other.contradictions = ArrayList<String>(contradictions)
+        other.unverified = unverified
+        other.verificationReason = verificationReason
         other
     }
 
@@ -350,19 +359,25 @@ public func matchCarTypesDetailed(carTypes: ArrayList<JsonObject>, clientCar: Cl
 }
 
 public func confirmAgainst(offers: Array<Offer>, brand: String, partNumber: String): String {
-    let wantedBrand = normalizeArticle(brand)
+    let wantedBrand = normalizeBrand(brand)
     let wantedPart = normalizeArticle(partNumber)
     if (wantedBrand == "" || wantedPart == "") {
         return "brand_absent"
     }
-    let sameBrand = offers |> filter { offer: Offer => normalizeArticle(offer.brand) == wantedBrand } |> collectArray
-    if (sameBrand.isEmpty()) {
+    let brandOffers = offers |> filter { offer: Offer => normalizeBrand(offer.brand) == wantedBrand } |> collectArray
+    if (brandOffers.isEmpty()) {
         "brand_absent"
-    } else if (sameBrand |> any { offer: Offer => normalizeArticle(offer.partNumber) == wantedPart }) {
+    } else if (brandOffers |> any { offer: Offer => normalizeArticle(offer.partNumber) == wantedPart }) {
         "confirmed"
+    } else if (brandOffers |> any { offer: Offer => isArticleVariant(offer.partNumber, partNumber) }) {
+        "confirmed_variant"
     } else {
         "brand_mismatch"
     }
+}
+
+public func isConfirmedState(state: String): Bool {
+    state == "confirmed" || state == "confirmed_variant"
 }
 
 public func searchRosskoCrossOffers(db: Db, nsiPartId: String, deadline: MonoTime): Array<Offer> {
@@ -426,24 +441,36 @@ public func verifyCandidatesAgainstCrossLists(originalOemCode: String, analogs: 
     let unresolvedReason = if (available.isEmpty()) { "analog_cross_lists_unavailable" } else { "brand_and_part_number_not_found" }
     for (analog in pending) {
         let listedBy = ArrayList<String>()
-        var contradictedBy: ?String = None
+        let variantBy = ArrayList<String>()
+        let contradictions = ArrayList<String>()
         for ((tier, offers) in available) {
             match (confirmAgainst(offers, analog.brandName, analog.partNumber)) {
                 case "confirmed" => listedBy.add(tier)
-                case "brand_mismatch" where contradictedBy.isNone() => contradictedBy = tier
+                case "confirmed_variant" =>
+                    listedBy.add(tier)
+                    variantBy.add(tier)
+                case "brand_mismatch" => contradictions.add(tier)
                 case _ => ()
             }
         }
-        if (contradictedBy.isSome()) {
-            let refuted = analog.dropped(unresolvedReason)
-            refuted.crossListState = "brand_mismatch"
-            refuted.contradictedBy = contradictedBy
-            refuted.listedBy = listedBy
-            dropped.add(refuted)
-        } else if (!listedBy.isEmpty()) {
+        let strongContradiction = contradictions.contains("exist") || contradictions.size >= 2
+        if (!listedBy.isEmpty()) {
             let confirmed = analog.confirmed(listedBy[0])
             confirmed.confirmedBy = listedBy
+            confirmed.variantBy = variantBy
+            confirmed.contradictions = contradictions
             kept.add(confirmed)
+        } else if (strongContradiction) {
+            let refuted = analog.dropped("cross_list_brand_part_mismatch")
+            refuted.crossListState = "brand_mismatch"
+            refuted.contradictedBy = contradictions[0]
+            refuted.contradictions = contradictions
+            dropped.add(refuted)
+        } else if (!contradictions.isEmpty()) {
+            let unresolved = analog.dropped(unresolvedReason)
+            unresolved.crossListState = "absent"
+            unresolved.contradictions = contradictions
+            dropped.add(unresolved)
         } else {
             let unresolved = analog.dropped(unresolvedReason)
             unresolved.crossListState = if (available.isEmpty()) { "unavailable" } else { "absent" }
@@ -459,7 +486,7 @@ public func verifyCandidatesAgainstCrossLists(originalOemCode: String, analogs: 
 
 public func reverseConfirmAgainstCrossLists(originalOemCode: String, analogs: ArrayList<AnalogCandidate>,
     deadline: MonoTime, searches: Array<(String, CrossSearch)>, maxLookups!: Int64 = MAX_REVERSE_LOOKUPS,
-    concurrency!: Int64 = MAX_REVERSE_LOOKUPS): (ArrayList<AnalogCandidate>, ArrayList<AnalogCandidate>, Int64) {
+    concurrency!: Int64 = MAX_REVERSE_CONCURRENCY): (ArrayList<AnalogCandidate>, ArrayList<AnalogCandidate>, Int64) {
     let oem = normalizeArticle(originalOemCode)
     if (analogs.isEmpty() || oem == "" || remaining(deadline) < REVERSE_MIN_BUDGET) {
         return (ArrayList<AnalogCandidate>(), analogs, 0)
@@ -477,10 +504,13 @@ public func reverseConfirmAgainstCrossLists(originalOemCode: String, analogs: Ar
         }
         groups[key].add(analog)
     }
+    let disputed = { article: String => groups[article] |> any { analog: AnalogCandidate => !analog.contradictions.isEmpty() } }
+    let ordered = (articleOrder |> filter { article: String => !disputed(article) } |> collectArray).concat(
+        articleOrder |> filter { article: String => disputed(article) } |> collectArray)
     let seenBrands = HashSet<String>()
     let firstPerBrand = ArrayList<String>()
     let rest = ArrayList<String>()
-    for (article in articleOrder) {
+    for (article in ordered) {
         let brand = normalizeArticle(groups[article][0].brandName)
         if (brand != "" && seenBrands.add(brand)) { firstPerBrand.add(article) } else { rest.add(article) }
     }
@@ -615,7 +645,7 @@ public func verifyAnalogs(originalOemCode: String, analogs: ArrayList<AnalogCand
             match (offers) {
                 case None => dropped.add(analog.dropped("${tier}_unavailable", inTier: tier))
                 case Some(list) => match (confirmAgainst(list, analog.brandName, analog.partNumber)) {
-                    case "confirmed" => kept.add(analog.confirmed(tier))
+                    case state where isConfirmedState(state) => kept.add(analog.confirmed(tier))
                     case "brand_mismatch" => dropped.add(analog.dropped("${tier}_brand_part_mismatch", inTier: tier))
                     case _ => next.add(analog)
                 }

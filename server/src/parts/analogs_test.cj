@@ -166,26 +166,26 @@ class AnalogGuardTest {
     }
 
     @TestCase
-    func vetoesOnlyOnARepeatedDifferentArticle(): Unit {
+    func letsGeminiConfirmButNeverRemove(): Unit {
         let twice = BrandAnswers().say("CTR", "SOMETHING-ELSE-9").say("FEBEST", "0182-UZJ100").say("CTR", "SOMETHING-ELSE-9")
         let vetoed = guarded(db, twice)
         @Expect(tiers(vetoed), ["FEBEST|gemini_web_grounded"])
-        @Expect(vetoed.dropped[0].dropReason, Some("gemini_article_differs_from_vendor"))
-        @Expect(vetoed.dropped[0].geminiArticle, "SOMETHING-ELSE-9")
-        let wavering = BrandAnswers().say("CTR", "SOMETHING-ELSE-9").say("CTR", "ANOTHER-THING-3")
-        let kept = guarded(db, wavering, crossCheck: catalogs(rosskoOnly: true), candidates: ArrayList<AnalogCandidate>([pair("CTR", "CKKK-45")]))
-        @Expect(wavering.prompts.size, 2)
-        @Expect(tiers(kept), ["CTR|rossko"])
+        @Expect(vetoed.guard["CTR"].outcome, "vetoed")
+        @Expect(vetoed.dropped[0].dropReason, Some("brand_and_part_number_not_found"))
         let consistent = BrandAnswers().say("CTR", "SOMETHING-ELSE-9").say("CTR", "SOMETHING-ELSE-9")
-        let rosskoVetoed = guarded(db, consistent, crossCheck: catalogs(rosskoOnly: true), candidates: ArrayList<AnalogCandidate>([pair("CTR", "CKKK-45")]))
-        @Expect(rosskoVetoed.kept.size, 0)
-        @Expect(rosskoVetoed.dropped[0].dropReason, Some("gemini_article_differs_from_vendor"))
-        let suffix = BrandAnswers().say("BM", "FA4791").say("BM", "FA4791")
-        let variant = guarded(db, suffix, crossCheck: catalogs(rosskoOnly: true), candidates: ArrayList<AnalogCandidate>([pair("BM", "FA 4791-C")]))
+        let rosskoListed = guarded(db, consistent, crossCheck: catalogs(rosskoOnly: true),
+            candidates: ArrayList<AnalogCandidate>([pair("CTR", "CKKK-45")]))
+        @Expect(tiers(rosskoListed), ["CTR|rossko"])
+        @Expect(consistent.prompts.size, 0)
+        let suffix = BrandAnswers().say("BM", "FA4791")
+        let variant = guarded(db, suffix, candidates: ArrayList<AnalogCandidate>([pair("BM", "FA 4791-C")]))
         @Expect(suffix.prompts.size, 1)
         @Expect(variant.guard["BM"].outcome, "agrees_variant")
-        @Expect(tiers(variant), ["BM|rossko"])
-        @Expect(guarded(db, BrandAnswers().say("BM", "FA4791"), candidates: ArrayList<AnalogCandidate>([pair("BM", "FA 4791-C")])).kept.size, 0)
+        @Expect(variant.kept.size, 0)
+        let down: CrossCheck = { _: String, _: ArrayList<AnalogCandidate>, _: MonoTime => throw VendorError("carreta down", true) }
+        let outage = guarded(db, BrandAnswers().say("CTR", "").say("FEBEST", ""), crossCheck: down)
+        @Expect("${outage.kept.size}|${outage.verifiedCount}|${outage.unverifiedCount}", "2|0|2")
+        @Expect(outage.kept[0].verificationReason, "catalog_unavailable")
     }
 
     @TestCase

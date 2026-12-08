@@ -390,14 +390,15 @@ func scoreAnalogBatch(context: CarContext, partName: String, originalOemCode: St
 }
 
 func applyAnalogScores(offers: Array<VendorOffer>, scores: HashMap<Int64, (Int64, String)>, source: String, mode: String): AnalogScores {
-    let threshold = minAnalogCompatPercent()
+    let dropBelow = min(minAnalogCompatPercent(), CONFIDENT_REJECT_PERCENT)
     let result = AnalogScores()
     result.scores = scores
     result.scoredCount = scores.size
     result.source = source
     for (i in 0..offers.size) {
         match (scores.get(i)) {
-            case Some((percent, _)) where percent < threshold && mode != "advisory" => result.droppedCount++
+            case Some((percent, _)) where percent < dropBelow && mode != "advisory" && !isCatalogConfirmedOffer(offers[i]) =>
+                result.droppedCount++
             case _ => result.offers.add(offers[i])
         }
     }
@@ -414,11 +415,15 @@ func applyAnalogScores(offers: Array<VendorOffer>, scores: HashMap<Int64, (Int64
 
 public class AnalogScoreCache {
     let prefix: ?String
+    let db: Db
 
-    public AnalogScoreCache(context: CarContext, oemCode: String, let db: Db) {
+    public init(context: CarContext, oemCode: String, db: Db, vin!: String = "") {
+        this.db = db
         let oem = normalizeArticle(oemCode)
-        let vehicle = context.cacheKey()
-        prefix = if (vehicle.replace("|", "") != "" && oem != "") { "analog-compat:${vehicle}:${oem}" } else { None<String> }
+        let validVin = normalizeVin(vin)
+        let vehicle = validVin ?? context.cacheKey()
+        let oneCar = validVin.isSome() || (context.make.trimAscii() != "" && context.model.trimAscii() != "" && context.year.isSome())
+        prefix = if (oneCar && oem != "") { "analog-compat:v2:${vehicle}:${oem}" } else { None<String> }
     }
 
     func keyFor(offer: VendorOffer): ?String {
@@ -453,7 +458,7 @@ public class AnalogScoreCache {
     }
 
     public func write(entries: Array<(VendorOffer, (Int64, String))>): Unit {
-        for ((offer, (percent, reason)) in entries) {
+        for ((offer, (percent, reason)) in entries where percent >= CONFIDENT_REJECT_PERCENT) {
             if (let Some(key) <- keyFor(offer)) {
                 writeAiCache(db, key, jsonObjectOf([("percent", JsonInt(percent)), ("reason", JsonString(reason))]),
                     ttlVariable: "ANALOG_VERDICT_CACHE_TTL_SECONDS")

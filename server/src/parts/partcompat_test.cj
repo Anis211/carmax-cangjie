@@ -8,6 +8,8 @@ import std.unittest.*
 import std.unittest.testmacro.*
 import carmax_server.ai.*
 import carmax_server.storage.*
+import carmax_server.util.*
+import stdx.encoding.json.*
 
 let RIO_III = CarContext("vin_decoder", "KIA", "RIO III", 2015, "G4FC 1.6", ["Двигатель: G4FC 1.6", "КПП: AT"])
 const PADS = "колодки передние"
@@ -189,8 +191,16 @@ class PartCompatibilityTest {
         removeVariable("GEMINI_COMPAT_MODE")
         setVariable("GEMINI_ANALOG_COMPAT_MIN_PERCENT", "90")
         let strict = scoreAnalogsCompatibility(RIO_III, PADS, "58101-1GA00", threeAnalogs(),
-            FakeGenAI().answer("{\"results\": [{\"index\": 0, \"percent\": 95}, {\"index\": 1, \"percent\": 85}]}"))
+            FakeGenAI().answer("{\"results\": [{\"index\": 0, \"percent\": 95}, {\"index\": 1, \"percent\": 30}]}"))
         @Expect(brands(strict.offers), ["CTR", "SAT"])
+        let unsure = scoreAnalogsCompatibility(RIO_III, PADS, "58101-1GA00", threeAnalogs(),
+            FakeGenAI().answer("{\"results\": [{\"index\": 1, \"percent\": 55}]}"))
+        @Expect(unsure.offers.size, 3)
+        let listed = threeAnalogs()
+        listed[1].compatibility = jsonObjectOf([("status", JsonString("verified")), ("tier", JsonString("carreta"))])
+        let catalogBacked = scoreAnalogsCompatibility(RIO_III, PADS, "58101-1GA00", listed,
+            FakeGenAI().answer("{\"results\": [{\"index\": 1, \"percent\": 5}]}"))
+        @Expect(catalogBacked.offers.size, 3)
         removeVariable("GEMINI_ANALOG_COMPAT_MIN_PERCENT")
         let many = ArrayList<VendorOffer>()
         for (i in 0..21) {
@@ -244,10 +254,11 @@ class PartCompatibilityTest {
         db.exec("truncate ai_cache")
         let cache = AnalogScoreCache(RIO_III, "18855-10061", db)
         let offers = plugs()
-        cache.write([(offers[1], (35, "другой двигатель"))])
-        let read = cache.read(offers[0..2])
+        cache.write([(offers[1], (45, "другой двигатель")), (offers[2], (20, "не подходит"))])
+        let read = cache.read(offers)
         @Expect(read.contains(0), false)
-        @Expect(read.get(1).map { s: (Int64, String) => s == (35, "другой двигатель") }, Some(true))
+        @Expect(read.get(1).map { s: (Int64, String) => s == (45, "другой двигатель") }, Some(true))
+        @Expect(read.contains(2), false)
         @Expect(AnalogScoreCache(CarContext("vin_decoder", "KIA", "CEED", 2015, "G4FC 1.6", []), "18855-10061", db).read([offers[1]]).isEmpty(), true)
         AnalogScoreCache(CarContext("", "", "", None, "", []), "", db).write([(offers[0], (90, ""))])
         AnalogScoreCache(RIO_III, "", db).write([(offers[0], (90, ""))])
@@ -266,7 +277,7 @@ class PartCompatibilityTest {
         @Expect(prompt.contains("LZKR6B-10E"), false)
         @Expect(brands(result.offers), ["NGK", "BOSCH"])
         @Expect(result.source, "gemini+cache")
-        @Expect(cache.read([offers[1]]).get(0)?[0], Some(20))
+        @Expect(cache.read([offers[1]]).isEmpty(), true)
     }
 
     @TestCase
@@ -274,13 +285,13 @@ class PartCompatibilityTest {
         db.exec("truncate ai_cache")
         let cache = AnalogScoreCache(RIO_III, "18855-10061", db)
         let offers = plugs()
-        cache.write([(offers[0], (95, "")), (offers[1], (20, "")), (offers[2], (90, ""))])
+        cache.write([(offers[0], (95, "")), (offers[1], (45, "")), (offers[2], (90, ""))])
         let client = FakeGenAI()
         let first = scoreAnalogsCompatibility(RIO_III, "Свеча", "18855-10061", offers, client, scoreCache: cache)
         let second = scoreAnalogsCompatibility(RIO_III, "Свеча", "18855-10061", offers, client, scoreCache: cache)
         @Expect(client.requests.size, 0)
         @Expect(brands(first.offers), brands(second.offers))
-        @Expect(brands(first.offers), ["NGK", "BOSCH"])
+        @Expect(brands(first.offers), ["NGK", "DENSO", "BOSCH"])
         @Expect(first.source, "cache")
     }
 
@@ -289,9 +300,9 @@ class PartCompatibilityTest {
         db.exec("truncate ai_cache")
         let cache = AnalogScoreCache(RIO_III, "18855-10061", db)
         let offers = plugs()
-        cache.write([(offers[1], (20, ""))])
+        cache.write([(offers[1], (45, ""))])
         let result = scoreAnalogsCompatibility(RIO_III, "Свеча", "18855-10061", offers, FakeGenAI().fail(), scoreCache: cache)
-        @Expect((result.source, result.droppedCount) == ("cache", 1), true)
-        @Expect(brands(result.offers), ["NGK", "BOSCH"])
+        @Expect((result.source, result.droppedCount) == ("cache", 0), true)
+        @Expect(brands(result.offers), ["NGK", "DENSO", "BOSCH"])
     }
 }
