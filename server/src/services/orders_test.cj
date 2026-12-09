@@ -100,6 +100,43 @@ class OrdersTest {
     }
 
     @TestCase
+    func placesOneOrderPerSubmission(): Unit {
+        let db = freshOrderDb()
+        let chat = Int64.parse(jsonScalar(db.json("insert into chats (source, external_id) values ('website', '1000000555') " +
+            "returning to_jsonb(id::text)::text", [])))
+        let line = OrderLine()
+        line.partName = "Колодки"
+        line.brand = "TRW"
+        line.article = "GDB3425"
+        line.orderQuantity = 1
+        line.partPrice = 10000.0
+        let other = OrderLine()
+        other.partName = "Фильтр"
+        other.brand = "MANN"
+        other.article = "W 610/3"
+        other.orderQuantity = 2
+        other.partPrice = 3000.0
+        @Expect(partsFingerprint([line, other]), partsFingerprint([other, line]))
+        let key = turnSubmissionKey("chat", "1000000555", "turn-abc-123", [line, other])
+        let first = placePartOrder(db, 1, chat, [line, other], "", submissionKey: key)
+        let retry = placePartOrder(db, 1, chat, [line, other], "", submissionKey: key)
+        @Expect("${first.created}|${retry.created}|${retry.orderId == first.orderId}", "true|false|true")
+        @Expect(db.json("select to_jsonb(count(*))::text from part_order_items where part_order_id = $1::int",
+            [first.orderId.toString()]).asInt().getValue(), 2)
+        let unkeyed = placePartOrder(db, 1, chat, [line], "")
+        @Expect(unkeyed.orderId != first.orderId, true)
+        @Expect(db.json("select to_jsonb(origin)::text from part_orders where id = $1::int", [first.orderId.toString()]).asString()
+            .getValue(), "maxibot")
+        for (good in ["turn-abc-123", "A1b2C3d4_-"]) {
+            @Expect(isValidClientTurnId(good), true)
+        }
+        for (bad in ["short", "has space here", "x" * 65]) {
+            @Expect(isValidClientTurnId(bad), false)
+        }
+        db.close()
+    }
+
+    @TestCase
     func holdsAGuestOrderUntilThePhoneIsConfirmed(): Unit {
         let db = freshOrderDb()
         let auth = Auth(db, "", None)

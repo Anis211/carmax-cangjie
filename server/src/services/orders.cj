@@ -3,6 +3,7 @@ package carmax_server.services
 import std.collection.*
 import std.convert.*
 import std.random.*
+import std.sort.*
 import stdx.encoding.json.*
 import carmax_server.http.*
 import carmax_server.parts.*
@@ -15,6 +16,11 @@ public const VERIFY_CODE_TOOL = "verify_contact_code"
 const STRICT_NAME_MATCH = 0.95
 const FALLBACK_NAME_MATCH = 0.9
 const PART_ID_FLOOR = 100_000
+const MIN_CLIENT_TURN_ID = 8
+const MAX_CLIENT_TURN_ID = 64
+const PARTS_FINGERPRINT_CHARS = 20
+const MAX_KEY_SOURCE = 12
+const MAX_KEY_CHAT = 24
 const PART_ID_SPAN: UInt32 = 900_000
 let partIds = Random()
 
@@ -168,18 +174,51 @@ public func findEnrichedParts(requested: Array<OrderLine>, searches: Array<Saved
 
 public class PlacedOrder {
     public PlacedOrder(public let orderId: Int64, public let repairDiscountPercent: Float64,
-        public let summary: RepairDiscountSummary) {}
+        public let summary: RepairDiscountSummary, public let created!: Bool = true) {}
 }
 
-public func placePartOrder(db: Db, userId: Int64, chatRowId: Int64, lines: Array<OrderLine>, vin: String): PlacedOrder {
+public func isValidClientTurnId(value: String): Bool {
+    value.size >= MIN_CLIENT_TURN_ID && value.size <= MAX_CLIENT_TURN_ID &&
+        (value.toRuneArray() |> all { rune: Rune => rune.isAsciiLetter() || rune.isAsciiNumber() || rune == r'_' || rune == r'-' })
+}
+
+public func cartSubmissionKey(cartId: Int64): String {
+    "cart:${cartId}"
+}
+
+public func partsFingerprint(lines: Array<OrderLine>): String {
+    let rows = lines |> map { line: OrderLine =>
+        "${normalizeArticle(line.article)}|${line.brand.trimAscii().toAsciiUpper()}|${max(1, line.orderQuantity)}|${line.partPrice}"
+    } |> collectArray
+    sort(rows)
+    sha256(String.join(rows, delimiter: "\n"))[..PARTS_FINGERPRINT_CHARS]
+}
+
+public func turnSubmissionKey(source: String, chatId: String, turnId: String, lines: Array<OrderLine>): String {
+    "turn:${clipText(source, MAX_KEY_SOURCE)}:${clipText(chatId, MAX_KEY_CHAT)}:${clipText(turnId, MAX_CLIENT_TURN_ID)}:" +
+        partsFingerprint(lines)
+}
+
+func clipText(value: String, limit: Int64): String {
+    if (value.size > limit) { value[..limit] } else { value }
+}
+
+public func placePartOrder(db: Db, userId: Int64, chatRowId: Int64, lines: Array<OrderLine>, vin: String,
+    submissionKey!: ?String = None, origin!: String = "maxibot"): PlacedOrder {
     let percent = readChatRepairDiscount(db, chatRowId)
     let clientPercent = clientDiscountFromItems(lines |> map { line: OrderLine => (line.partPrice, line.listPartPrice) } |>
         collectArray)
-    let orderId = db.transaction<Int64> {
-        let id = Int64.parse(jsonScalar(db.json("insert into part_orders (user_id, order_id, purchase_date, " +
-            "repair_discount_percent, client_discount_percent) values ($1::int, 'pending-' || md5(random()::text || " +
-            "clock_timestamp()::text), now(), $2::numeric, $3::numeric) returning id::text", [userId.toString(), percent.toString(),
-            clientPercent.toString()])))
+    let (orderId, created) = db.transaction<(Int64, Bool)> {
+        let inserted = db.json("insert into part_orders (user_id, order_id, purchase_date, repair_discount_percent, " +
+            "client_discount_percent, submission_key, origin) values ($1::int, 'pending-' || md5(random()::text || " +
+            "clock_timestamp()::text), now(), $2::numeric, $3::numeric, $4, $5) on conflict (submission_key) do nothing " +
+            "returning to_jsonb(id::text)::text", [userId.toString(), percent.toString(), clientPercent.toString(), submissionKey,
+            origin])
+        let id = match (inserted) {
+            case value: JsonString => Int64.parse(value.getValue())
+            case _ => return (Int64.parse(jsonScalar(db.json("select to_jsonb(id::text)::text from part_orders where " +
+                "submission_key = $1", [submissionKey]))), false)
+        }
         db.query("update part_orders set order_id = id::text where id = $1::int", [id.toString()])
         for (line in lines) {
             db.query("insert into part_order_items (part_order_id, part_id, name, brand, article, quantity, price, vendor_price, " +
@@ -196,10 +235,10 @@ public func placePartOrder(db: Db, userId: Int64, chatRowId: Int64, lines: Array
         db.query("delete from part_cart_items where chat_id = $1::int", [chatRowId.toString()])
         db.query("delete from part_carts where chat_id = $1::int", [chatRowId.toString()])
         db.query("delete from part_search_queues where chat_id = $1::int", [chatRowId.toString()])
-        id
+        (id, true)
     }
     PlacedOrder(orderId, percent, summarizeRepairDiscount(lines |> map { line: OrderLine => PriceLine(line.partPrice,
-        line.orderQuantity) } |> collectArray, percent: percent))
+        line.orderQuantity) } |> collectArray, percent: percent), created: created)
 }
 
 public func savePendingOrder(db: Db, chatRowId: Int64, lines: Array<OrderLine>): Unit {

@@ -6,6 +6,8 @@ import std.env.*
 import std.regex.*
 import std.sync.*
 import std.time.*
+import stdx.crypto.crypto.*
+import stdx.encoding.hex.*
 import stdx.encoding.json.*
 import stdx.net.http.*
 import carmax_server.ai.*
@@ -37,8 +39,9 @@ public const CHAT_MESSAGES_PATH = "/api/chat/messages"
 public const IMAGE_RESOLVER_PATH = "/api/ai/image-resolver"
 let PROGRESS_KEEPALIVE = Duration.second * 15
 let ALLOWED_KEYS = ["userMessages", "userImages", "source", "chatId", "functionArgs", "debugTrace", "debugTerminalTrace",
-    "conversationChannel", "vehicleSelection"]
+    "conversationChannel", "vehicleSelection", "clientTurnId"]
 let SELECTION_KINDS = ["car", "reference", "session", "none"]
+const SUBMISSION_ID_BYTES: Int32 = 16
 let SELECTION_KEYS = ["kind", "carId", "referenceGarageId"]
 let VEHICLE_OPTION_LETTERS = "abcdefghijklmnopqrstuvwxyz_"
 const MIN_VEHICLE_OPTION = 2
@@ -93,6 +96,8 @@ public class MaxibotTurn {
     public var selection: ?JsonObject = None
     public var vehicle: ?VehicleGate = None
     public var prepared: ?PreparedSearch = None
+    public var clientTurnId = ""
+    public let submissionId = toHexString(SecureRandom().nextBytes(SUBMISSION_ID_BYTES))
 
     public MaxibotTurn(chatId: String, texts: Array<String>, images: Array<String>, userId!: ?Int64 = None,
         args!: JsonObject = JsonObject(), baseUrl!: String = "", ip!: String = "") {
@@ -168,6 +173,7 @@ public class Maxibot {
             args: (body.get("functionArgs") ?? JsonObject()) as JsonObject ?? JsonObject(), baseUrl: request.baseUrl,
             ip: request.ip)
         turn.selection = body.get("vehicleSelection").flatMap { value: JsonValue => value as JsonObject }
+        turn.clientTurnId = jsonText(body, "clientTurnId")
         turn
     }
 
@@ -764,7 +770,7 @@ public class Maxibot {
                     autoContinue = outcome.autoContinue ?? autoContinue
                     morePartsPending = morePartsPending || outcome.morePartsPending
                     if (let Some(lines) <- outcome.orderLines) {
-                        let ordered = orderParts(turn, lines, stored, loyalty, tags)
+                        let ordered = orderParts(turn, lines, stored, loyalty, tags, cartId: outcome.cartId)
                         let placed = MaxibotReply(phraseToolResult(client, messages, routed, call, ordered))
                         placed.orderStatus = jsonText(ordered, "status")
                         placed
@@ -1460,7 +1466,7 @@ public class Maxibot {
     }
 
     func orderParts(turn: MaxibotTurn, lines: Array<OrderLine>, stored: ArrayList<JsonObject>, loyalty: Float64,
-        tags: ArrayList<String>): JsonObject {
+        tags: ArrayList<String>, cartId!: ?Int64 = None): JsonObject {
         if (lines.isEmpty()) {
             return cartResult("error", "No parts were given. Ask the customer which option they want.")
         }
@@ -1478,8 +1484,13 @@ public class Maxibot {
                 return cartResult("parts_unavailable", "These parts could no longer be matched to the search results. Ask the " +
                     "customer to search for them again.")
             }
-            let placed = placePartOrder(db, userId, chatRow, enriched, orderVin(stored))
-            announceOrder(placed.orderId)
+            let turnId = if (isValidClientTurnId(turn.clientTurnId)) { turn.clientTurnId } else { turn.submissionId }
+            let key = cartId.map { id: Int64 => cartSubmissionKey(id) } ?? turnSubmissionKey("chat", turn.chatId, turnId, enriched)
+            let placed = placePartOrder(db, userId, chatRow, enriched, orderVin(stored), submissionKey: key,
+                origin: if (cartId.isSome()) { "cart" } else { "maxibot" })
+            if (placed.created) {
+                announceOrder(placed.orderId)
+            }
             orderSuccessResult(placed.orderId, enriched.size, placed.summary, false)
         } catch (e: PgError) {
             println("[Order] persistence failed: ${e.message}")
@@ -1534,8 +1545,11 @@ public class Maxibot {
                 "These parts could no longer be matched to the search results. Ask the customer to search for them again."
             })
         }
-        let placed = placePartOrder(db, orderAccountFor(db, order.phone, turn.chatId), row, enriched, orderVin(stored))
-        announceOrder(placed.orderId)
+        let placed = placePartOrder(db, orderAccountFor(db, order.phone, turn.chatId), row, enriched, orderVin(stored),
+            submissionKey: "hold:${order.id}")
+        if (placed.created) {
+            announceOrder(placed.orderId)
+        }
         tags.add("[SYSTEM_META: order_id=\"${placed.orderId}\"]")
         orderSuccessResult(placed.orderId, enriched.size, placed.summary, true)
     }
@@ -1641,6 +1655,7 @@ public class Maxibot {
                         outcome.result = cartResult("empty", "There is nothing saved to order. Ask which parts the customer wants.")
                     } else if (jsonTruthy(arguments.get("confirmed")) && cart.getOrThrow().confirmable()) {
                         setCartStatus(db, chatRow, "confirmed")
+                        outcome.cartId = cart.getOrThrow().id
                         outcome.orderLines = cart.getOrThrow().items |> map { item: CartItem => orderLineOf(item) } |> collectArray
                     } else if (let Some(pending) <- requestCartConfirmation(db, chatRow)) {
                         notices.add("🧾 Ваш заказ:\n\n${formatCartSummary(pending, discount)}")
@@ -1758,6 +1773,7 @@ class CartToolOutcome {
     var autoContinue: ?(String, String) = None
     var morePartsPending = false
     var orderLines: ?Array<OrderLine> = None
+    var cartId: ?Int64 = None
 }
 
 func shownArticles(messages: ArrayList<JsonObject>, rendered: Array<String>): HashSet<String> {
@@ -1834,6 +1850,11 @@ func validIngress(body: JsonObject): Bool {
     let images = stringsWithin(body.get("userImages"), MAX_TURN_IMAGES, MAX_IMAGE_LENGTH) ?? return false
     if (messages == 0 && images == 0) {
         return false
+    }
+    match (body.get("clientTurnId")) {
+        case Some(id: JsonString) where isValidClientTurnId(id.getValue()) => ()
+        case Some(_) => return false
+        case None => ()
     }
     match (body.get("vehicleSelection")) {
         case Some(selection: JsonObject) =>

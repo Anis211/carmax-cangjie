@@ -1,4 +1,5 @@
 import { promptAction } from '@kit.ArkUI';
+import { util } from '@kit.ArkTS';
 import { api, ApiError, postStream, STREAM_LOST, StreamResult } from '../../core/ApiClient';
 import {
   Car, ChatEntry, ChatHistory, MaxibotAnswer, MaxibotPrompt, OfferArticle, OfferChoice, OfferChoices, OfferNavRef, Overview, PromptOption,
@@ -379,7 +380,8 @@ export struct Maxibot {
   async ask(texts: string[], args: Record<string, Object> | null, images: string[]): Promise<MaxibotAnswer> {
     const body: Record<string, Object> = {
       'userMessages': texts, 'userImages': images, 'source': 'chat', 'conversationChannel': 'web',
-      'chatId': this.chatId, 'vehicleSelection': this.vehicleSelection()
+      'chatId': this.chatId, 'vehicleSelection': this.vehicleSelection(),
+      'clientTurnId': util.generateRandomUUID(true)
     };
     if (args !== null) {
       body['functionArgs'] = args;
