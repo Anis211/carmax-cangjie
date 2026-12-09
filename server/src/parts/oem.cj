@@ -28,8 +28,10 @@ public class CarContext {
     public CarContext(public let source: String, public let make: String, public let model: String,
         public let year: ?Int64, public let engine: String, public let specs: Array<String>) {}
 
+    public var description = ""
+
     public prop descriptor: String {
-        get() { buildCarDescriptor(make, model, year, engine, specs) }
+        get() { if (description != "") { description } else { buildCarDescriptor(make, model, year, engine, specs) } }
     }
 
     public func cacheKey(): String {
@@ -307,7 +309,7 @@ public func recoverOemViaGemini(db: Db, context: CarContext, vin: String, partNa
     request.deadline = deadline
     request.meta.put("stage", JsonString("oem_fallback"))
     request.meta.put("part", JsonString(partName))
-    println("[GeminiOEM] query: ${context.descriptor} VIN номер: ${maskIdentifier(vin)} найди OEM номер ${partName}")
+    println("[GeminiOEM] query: ${buildOemQuery(context.descriptor, maskIdentifier(vin), partName)}")
     let response = try { client.generate(request) } catch (e: Exception) {
         finish(if (MonoTime.now() >= deadline || e.message == "deadline_exceeded") { "deadline_exceeded" } else { "call_failed" })
         return (None, diagnostics)
@@ -468,8 +470,13 @@ func groundingJson(response: GenResponse, domains: ArrayList<String>): JsonObjec
     grounding
 }
 
+public func buildOemQuery(descriptor: String, vin: String, partName: String): String {
+    let identifier = if (vin.trimAscii() == "") { "не указан" } else { vin.trimAscii() }
+    "Найди мне OEM номер ${partName.trimAscii()} на машину ${descriptor.trimAscii()} VIN номер ${identifier}"
+}
+
 func buildOemPrompt(descriptor: String, vin: String, partName: String, extraInfo: String): String {
-    let query = "${descriptor} VIN номер: ${if (vin == "") { "не указан" } else { vin }} найди OEM номер ${partName}"
+    let query = buildOemQuery(descriptor, vin, partName)
     """
 You are an expert automotive OEM parts researcher.
 You MUST use Google Search before answering. Do NOT determine the OEM number

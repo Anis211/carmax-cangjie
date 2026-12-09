@@ -137,7 +137,7 @@ class OemFallbackTest {
         let request = client.requests[0]
         @Expect(request.googleSearch, true)
         @Expect(request.temperature, Some(0.1))
-        @Expect(match (request.parts[0]) { case Text(prompt) => prompt.contains("KIA RIO 2015 VIN номер: Z94CB41AAER000000 найди OEM номер колодки передние"); case _ => false }, true)
+        @Expect(match (request.parts[0]) { case Text(prompt) => prompt.contains("Найди мне OEM номер колодки передние на машину KIA RIO 2015 VIN номер Z94CB41AAER000000"); case _ => false }, true)
         let (ungrounded, _) = recovered(db, FakeGenAI().answer("{\"oem\": \"58101-1GA00\", \"confidence\": \"high\"}", grounded: false))
         @Expect(ungrounded?.grounded, Some(false))
     }

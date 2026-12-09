@@ -66,7 +66,14 @@ public class OemSources {
                 false
             }
         }, { vinCar: ?JsonObject =>
-            resolveSearchCarContext(vinCar, savedCars, vin, messages, agent, catalogMatchModel())
+            if (vinCar.isNone() && normalizeVin(vin).isSome()) {
+                buildVinCarProfile(vin, savedCars, findReferenceVehicleByVin(db, vin), { =>
+                    describeSearchCar([], messages, agent, catalogMatchModel()) }, { code: String, known: CarFacts =>
+                    if (geminiConfigured()) { decodeVinWithSearch(code, known, client, db: db) } else { None<CarFacts> } }) ??
+                    throw CarDetailsNeeded()
+            } else {
+                resolveSearchCarContext(vinCar, savedCars, vin, messages, agent, catalogMatchModel())
+            }
         })
     }
 }
