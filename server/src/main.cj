@@ -2,6 +2,7 @@ package carmax_server
 
 import std.env.*
 import std.collection.*
+import std.convert.*
 import std.fs.*
 import std.io.*
 import stdx.encoding.json.*
@@ -25,8 +26,10 @@ main(args: Array<String>): Unit {
     let events = Events()
     let account = Account(db, auth, events)
     let maxibot = Maxibot(db, auth, events: events)
-    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, events, account, maxibot), auth, events,
-        account, maxibot))
+    let media = AdminMedia(db, auth, events)
+    startStoryProcessor(db, events)
+    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, events, account, maxibot, media),
+        auth, events, account, maxibot, media))
         .build()
     println("carmax-server listening on 0.0.0.0:${PORT}")
     server.serve()
@@ -40,7 +43,7 @@ func prepare(db: Db): Unit {
     }
 }
 
-func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxibot): Router {
+func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxibot, media: AdminMedia): Router {
     let router = Router()
     auth.register(router)
     account.register(router)
@@ -58,6 +61,7 @@ func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxib
     AdminBoard(db, auth, events).register(router)
     AdminWorkers(db, auth, events).register(router)
     AdminStock(db, auth).register(router)
+    media.register(router)
     router.get("/api/health", { _ =>
         let data = JsonObject()
         data.put("service", JsonString("carmax-server"))
@@ -69,7 +73,7 @@ func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxib
 class Api <: HttpRequestDistributor {
     let handler: HttpRequestHandler
 
-    init(db: Db, router: Router, auth: Auth, events: Events, account: Account, maxibot: Maxibot) {
+    init(db: Db, router: Router, auth: Auth, events: Events, account: Account, maxibot: Maxibot, media: AdminMedia) {
         handler = FuncHandler({ ctx =>
             let request = ctx.request
             let path = request.url.path
@@ -106,6 +110,12 @@ class Api <: HttpRequestDistributor {
                 }
                 return
             }
+            if (request.method == "PUT") {
+                let upload = Request("PUT", path, "", HashMap<String, String>(), request.url.rawQuery ?? "", authorization, ip)
+                respond(ctx, receiveUpload(media, upload, request.body, request.headers.getFirst("content-length").flatMap {
+                    value: String => Int64.tryParse(value) }, request.headers.getFirst("content-type") ?? ""))
+                return
+            }
             let forwarded = HashMap<String, String>()
             for (name in ["range", "if-none-match"]) {
                 if (let Some(value) <- request.headers.getFirst(name)) {
@@ -122,6 +132,17 @@ class Api <: HttpRequestDistributor {
 
     public func distribute(_: String): HttpRequestHandler {
         handler
+    }
+}
+
+func receiveUpload(media: AdminMedia, request: Request, body: InputStream, length: ?Int64, contentType: String): Response {
+    try {
+        media.upload(request, body, length, contentType) ?? fail(404, "not found")
+    } catch (e: ApiError) {
+        fail(e.status, e.message, data: e.data)
+    } catch (e: Exception) {
+        eprintln("PUT ${request.path} failed: ${e}")
+        fail(500, "internal error")
     }
 }
 
