@@ -1,7 +1,6 @@
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { MOCK_TRANSCRIPT, mockRequest } from './MockApi';
-import { CartLine } from './Models';
 
 export const DEFAULT_SERVER_URL = 'http://10.0.2.2:8080';
 const TIMEOUT_MS = 8000;
@@ -46,7 +45,6 @@ export function setupStorage(): void {
   PersistentStorage.persistProp('token', '');
   PersistentStorage.persistProp('colorMode', -1);
   PersistentStorage.persistProp('guestChatId', '');
-  AppStorage.setOrCreate('cart', [] as CartLine[]);
 }
 
 async function send(method: string, path: string, body: Record<string, Object>): Promise<string> {

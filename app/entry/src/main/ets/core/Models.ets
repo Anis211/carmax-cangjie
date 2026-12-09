@@ -1,4 +1,3 @@
-export const MAX_QUANTITY = 99;
 
 export interface Car {
   id: number;
@@ -264,39 +263,63 @@ export interface EventPage {
   unread_notifications: number;
 }
 
-export interface CatalogVehicle {
-  vin: string;
-  make: string;
-  model: string;
-  year: number | null;
+export interface CatalogAttribute {
+  key: string;
+  name: string;
+  value: string;
 }
 
-export interface CatalogGroup {
+export interface CatalogCar {
+  brand: string;
+  name: string;
+  attributes: CatalogAttribute[];
+}
+
+export interface CatalogNode {
   id: string;
   name: string;
-  is_link: boolean;
-  parent_id: string | null;
+  parentId: string;
+  isLink: boolean;
 }
 
-export interface CatalogResult {
-  vehicle: CatalogVehicle;
-  groups: CatalogGroup[];
+export interface VehicleCatalog {
+  car: CatalogCar;
+  categories: CatalogNode[];
+  groups: CatalogNode[];
+}
+
+export interface TreeNode {
+  id: string;
+  sourceId: string;
+  name: string;
+  parentId: string;
+  isLink: boolean;
 }
 
 export interface CatalogUnit {
   id: string;
   name: string;
-  image_url: string | null;
+  imageUrl: string | null;
 }
 
 export interface UnitsResult {
   units: CatalogUnit[];
 }
 
+export interface ImagePosition {
+  x1: number;
+  x2: number;
+  y1: number;
+  y2: number;
+  code: string;
+}
+
 export interface UnitPart {
   name: string;
-  article: string;
-  code: string;
+  oemCode: string;
+  nsiPartId: string;
+  codeOnImage: string;
+  imagePositions: ImagePosition[];
 }
 
 export interface UnitPartsResult {
@@ -306,43 +329,124 @@ export interface UnitPartsResult {
 
 export interface CatalogPlace {
   vin: string;
-  group: CatalogGroup | null;
+  label: string;
+  node: TreeNode | null;
   unit: CatalogUnit | null;
 }
 
 export interface PartQuery {
-  article: string;
+  guid: string;
   name: string;
+  vin: string;
+  label: string;
 }
 
-export interface PartOffer {
-  quote_id: string;
-  brand: string;
-  article: string;
-  name: string;
+export interface OfferStock {
+  key: string;
+  city: string;
+  delivery: string;
+  deliveryAt: string;
+  inventory: number | null;
+  multiplicity: number;
   price: number;
-  list_price: number | null;
-  discount_percent: number;
-  delivery_label: string | null;
-  in_stock: boolean;
-  is_original: boolean;
-  cached: boolean;
+  listPrice: number | null;
 }
 
-export interface OffersResult {
-  article: string;
-  offers: PartOffer[];
-  from_snapshot: boolean;
+export interface CatalogOffer {
+  key: string;
+  guid: string;
+  brand: string;
+  name: string;
+  isOriginal: boolean;
+  inPreferredCity: boolean;
+  stocks: OfferStock[];
 }
 
-export interface CartLine {
-  offer: PartOffer;
+export interface OfferProduct {
+  guid: string;
+  brand: string;
+  name: string;
+  category: string;
+  isOriginal: boolean;
+}
+
+export interface PartOffersResult {
+  product: OfferProduct;
+  originals: CatalogOffer[];
+  analogs: CatalogOffer[];
+  locationMatched: boolean;
+  discountPercent: number;
+}
+
+export interface CartAvailability {
+  kind: string;
+  inventory: number | null;
+}
+
+export interface CartVehicle {
+  key: string;
+  kind: string;
+  label: string | null;
+}
+
+export interface CartItemView {
+  id: number;
+  name: string;
+  brand: string;
+  imageUrl: string | null;
+  vehicle: CartVehicle;
+  city: string;
+  delivery: string | null;
+  availability: CartAvailability;
+  multiplicity: number;
+  unitPrice: number;
+  listPrice: number | null;
   quantity: number;
+  lineTotal: number;
 }
 
-export interface PlacedOrder {
-  order_id: string;
+export interface CartGroup {
+  key: string;
+  kind: string;
+  label: string | null;
+  items: CartItemView[];
+}
+
+export interface CustomerCart {
+  items: CartItemView[];
+  groups: CartGroup[];
+  itemCount: number;
+  lineCount: number;
   total: number;
+  deliveryNotice: string;
+}
+
+export interface CartReply {
+  ok: boolean;
+  applied: boolean;
+  cart: CustomerCart;
+}
+
+export interface CheckoutOption {
+  id: string;
+  label: string;
+}
+
+export interface CheckoutPrompt {
+  kind: string;
+  nonce: string;
+  checkoutId: number;
+  text: string;
+  options: CheckoutOption[];
+}
+
+export interface CheckoutReply {
+  status: string;
+  message?: string;
+  checkoutId?: number;
+  prompt?: CheckoutPrompt;
+  orderId?: number;
+  openCart?: boolean;
 }
 
 export interface VinCar {
