@@ -261,23 +261,23 @@ public class CartPlanner {
                         [("yes", "Подобрать предложенные детали"), ("no", "Эти детали не нужны"),
                         ("done", "Эти детали не нужны, и больше ничего не нужно — оформлять заказ")]) }
                     if (answer == Some("yes")) {
-                        queue = startPartQueue(db, chatRow, names)
-                        plan.notices.add("Подбираю по очереди:\n" + String.join((0..names.size) |> map { i: Int64 =>
-                            "${i + 1}) ${names[i]}" } |> collectArray, delimiter: "\n"))
+                        queue = appendToPartQueue(db, chatRow, names)
+                        plan.prepareQueue = queue.isSome()
+                        plan.notices.add("Подбираю комплектующие:\n${numbered(names)}")
                         consumed = true
                     } else if (answer == Some("no") || answer == Some("done")) {
                         plan.queue = queue
                         plan.cart = cart
-                        return finishList(plan, cart, answer == Some("done"))
+                        return finishList(plan, cart)
                     }
                 }
             }
             if (row.isSome()) {
                 if (readKitAckTag(turn.lastAssistant) && !consumed && (cart.map { c: Cart => c.itemCount } ?? 0) > 0) {
-                    if (let Some(answer) <- readKitAckAnswer(text)) {
+                    if (readKitAckAnswer(text).isSome()) {
                         plan.queue = queue
                         plan.cart = cart
-                        return finishList(plan, cart, answer == "done")
+                        return finishList(plan, cart)
                     }
                 }
             }
@@ -482,11 +482,8 @@ public class CartPlanner {
         let itemCount = cart.map { c: Cart => c.itemCount } ?? 0
         if (queue.isSome() && pending.isNone()) {
             completeQueueIfExhausted(db, chatRow)
-            if (itemCount > 0 && !justPicked) {
-                return checkout(plan, false)
-            }
         }
-        if (justPicked && itemCount > 0) {
+        if (((queue.isSome() && pending.isNone()) || justPicked) && itemCount > 0) {
             let companions = kitCheck(chatRow, companionsForCart(db, turn.vin, chatRow, cart.getOrThrow(), queue))
             if (!companions.isEmpty()) {
                 let message = buildCompanionsMessage(companions, readRepairDiscountPrompt(db, chatRow).status == "accepted")
@@ -496,7 +493,7 @@ public class CartPlanner {
                 plan.notices.add(message.text)
                 return plan
             }
-            return askForMoreParts(plan, itemCount)
+            return showFinalShoppingList(plan, itemCount)
         }
         if (itemCount > 0 && turn.lastAssistant.contains(MORE_PARTS_TAG)) {
             if (isCheckoutIntent(text) || isNegative(text) || isDoneAddingParts(text)) {
@@ -635,10 +632,12 @@ func askForMoreParts(plan: CartPlan, itemCount: Int64): CartPlan {
     plan
 }
 
-func finishList(plan: CartPlan, cart: ?Cart, done: Bool): CartPlan {
+func showFinalShoppingList(plan: CartPlan, itemCount: Int64): CartPlan {
+    plan.notices.add("🛒 Все позиции выбраны (${itemCount} поз.) — итоговый список:")
+    checkout(plan, false)
+}
+
+func finishList(plan: CartPlan, cart: ?Cart): CartPlan {
     let itemCount = cart.map { c: Cart => c.itemCount } ?? 0
-    if (done && itemCount > 0) {
-        return checkout(plan, false)
-    }
-    askForMoreParts(plan, itemCount)
+    if (itemCount > 0) { showFinalShoppingList(plan, itemCount) } else { askForMoreParts(plan, itemCount) }
 }
