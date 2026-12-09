@@ -48,6 +48,7 @@ func routes(db: Db, auth: Auth, account: Account, maxibot: Maxibot): Router {
     Platform(db, auth).register(router)
     Search(db, auth).register(router)
     CatalogService(db, auth, account).register(router)
+    CartService(db, auth, account).register(router)
     maxibot.register(router)
     ProductDetails(db).register(router)
     MaxiChat(db, auth).register(router)

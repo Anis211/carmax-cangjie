@@ -18,7 +18,7 @@ import carmax_server.storage.*
 import carmax_server.util.*
 
 public const USER_QUESTION_PATH = "/api/chat/user-question"
-const ACCOUNT_CHAT_ID_OFFSET = 1_000_000_000
+public const ACCOUNT_CHAT_ID_OFFSET = 1_000_000_000
 const MAX_TURN_MESSAGES = 50
 const MAX_MESSAGE_LENGTH = 8_000
 const MAX_TURN_IMAGES = 4

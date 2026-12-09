@@ -37,6 +37,7 @@ public class OrderLine {
     public var source = ""
     public var deliveryLabel = ""
     public var arrivalDate = ""
+    public var vin = ""
 }
 
 public func orderLineOf(item: CartItem): OrderLine {
@@ -203,39 +204,48 @@ func clipText(value: String, limit: Int64): String {
     if (value.size > limit) { value[..limit] } else { value }
 }
 
+public func insertPartOrder(db: Db, userId: Int64, lines: Array<OrderLine>, vin: String, percent: Float64, submissionKey: ?String,
+    origin: String): (Int64, Bool) {
+    let clientPercent = clientDiscountFromItems(lines |> map { line: OrderLine => (line.partPrice, line.listPartPrice) } |>
+        collectArray)
+    let inserted = db.json("insert into part_orders (user_id, order_id, purchase_date, repair_discount_percent, " +
+        "client_discount_percent, submission_key, origin) values ($1::int, 'pending-' || md5(random()::text || " +
+        "clock_timestamp()::text), now(), $2::numeric, $3::numeric, $4, $5) on conflict (submission_key) do nothing " +
+        "returning to_jsonb(id::text)::text", [userId.toString(), percent.toString(), clientPercent.toString(), submissionKey,
+        origin])
+    let id = match (inserted) {
+        case value: JsonString => Int64.parse(value.getValue())
+        case _ => return (Int64.parse(jsonScalar(db.json("select to_jsonb(id::text)::text from part_orders where " +
+            "submission_key = $1", [submissionKey]))), false)
+    }
+    db.query("update part_orders set order_id = id::text where id = $1::int", [id.toString()])
+    for (line in lines) {
+        db.query("insert into part_order_items (part_order_id, part_id, name, brand, article, quantity, price, vendor_price, " +
+            "list_price, reference_price, source, arrival_date, oem_number, delivery_label, vin) values ($1::int, $2, $3, $4, " +
+            "$5, $6::int, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, nullif($12, '')::timestamptz, " +
+            "nullif($13, ''), nullif($14, ''), nullif($15, ''))", [id.toString(),
+            (Int64(partIds.nextUInt32(PART_ID_SPAN)) + PART_ID_FLOOR).toString(), line.partName, line.brand, line.article,
+            line.orderQuantity.toString(), line.partPrice.toString(), line.vendorPartPrice.toString(),
+            line.listPartPrice.map { p: Float64 => p.toString() }, referencePriceFor(line.partPrice, percent: percent).map {
+            p: Float64 => p.toString() }, if (line.source == "") { "unknown" } else { line.source },
+            if (timestamp(line.arrivalDate) == Int64.Max) { "" } else { line.arrivalDate }, line.oemNumber, line.deliveryLabel,
+            if (line.vin == "") { vin } else { line.vin }])
+    }
+    (id, true)
+}
+
 public func placePartOrder(db: Db, userId: Int64, chatRowId: Int64, lines: Array<OrderLine>, vin: String,
     submissionKey!: ?String = None, origin!: String = "maxibot"): PlacedOrder {
     let percent = readChatRepairDiscount(db, chatRowId)
-    let clientPercent = clientDiscountFromItems(lines |> map { line: OrderLine => (line.partPrice, line.listPartPrice) } |>
-        collectArray)
     let (orderId, created) = db.transaction<(Int64, Bool)> {
-        let inserted = db.json("insert into part_orders (user_id, order_id, purchase_date, repair_discount_percent, " +
-            "client_discount_percent, submission_key, origin) values ($1::int, 'pending-' || md5(random()::text || " +
-            "clock_timestamp()::text), now(), $2::numeric, $3::numeric, $4, $5) on conflict (submission_key) do nothing " +
-            "returning to_jsonb(id::text)::text", [userId.toString(), percent.toString(), clientPercent.toString(), submissionKey,
-            origin])
-        let id = match (inserted) {
-            case value: JsonString => Int64.parse(value.getValue())
-            case _ => return (Int64.parse(jsonScalar(db.json("select to_jsonb(id::text)::text from part_orders where " +
-                "submission_key = $1", [submissionKey]))), false)
+        let placed = insertPartOrder(db, userId, lines, vin, percent, submissionKey, origin)
+        if (placed[1]) {
+            db.query("delete from pending_orders where chat_id = $1::int", [chatRowId.toString()])
+            db.query("delete from part_cart_items where chat_id = $1::int", [chatRowId.toString()])
+            db.query("delete from part_carts where chat_id = $1::int", [chatRowId.toString()])
+            db.query("delete from part_search_queues where chat_id = $1::int", [chatRowId.toString()])
         }
-        db.query("update part_orders set order_id = id::text where id = $1::int", [id.toString()])
-        for (line in lines) {
-            db.query("insert into part_order_items (part_order_id, part_id, name, brand, article, quantity, price, vendor_price, " +
-                "list_price, reference_price, source, arrival_date, oem_number, delivery_label, vin) values ($1::int, $2, $3, $4, " +
-                "$5, $6::int, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, nullif($12, '')::timestamptz, " +
-                "nullif($13, ''), nullif($14, ''), nullif($15, ''))", [id.toString(),
-                (Int64(partIds.nextUInt32(PART_ID_SPAN)) + PART_ID_FLOOR).toString(), line.partName, line.brand, line.article,
-                line.orderQuantity.toString(), line.partPrice.toString(), line.vendorPartPrice.toString(),
-                line.listPartPrice.map { p: Float64 => p.toString() }, referencePriceFor(line.partPrice, percent: percent).map {
-                p: Float64 => p.toString() }, if (line.source == "") { "unknown" } else { line.source },
-                if (timestamp(line.arrivalDate) == Int64.Max) { "" } else { line.arrivalDate }, line.oemNumber, line.deliveryLabel, vin])
-        }
-        db.query("delete from pending_orders where chat_id = $1::int", [chatRowId.toString()])
-        db.query("delete from part_cart_items where chat_id = $1::int", [chatRowId.toString()])
-        db.query("delete from part_carts where chat_id = $1::int", [chatRowId.toString()])
-        db.query("delete from part_search_queues where chat_id = $1::int", [chatRowId.toString()])
-        (id, true)
+        placed
     }
     PlacedOrder(orderId, percent, summarizeRepairDiscount(lines |> map { line: OrderLine => PriceLine(line.partPrice,
         line.orderQuantity) } |> collectArray, percent: percent), created: created)
