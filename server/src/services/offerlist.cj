@@ -161,6 +161,7 @@ func clientStock(stock: Stock, loyaltyPercent: Float64): Stock {
     priced.currency = stock.currency
     priced.availability = stock.availability
     priced.inventory = stock.inventory
+    priced.multiplicity = stock.multiplicity
     priced.deliveryStart = stock.deliveryStart
     priced.deliveryEnd = stock.deliveryEnd
     let cost = numeric(stock.partPrice)

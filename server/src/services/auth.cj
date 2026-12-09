@@ -28,7 +28,7 @@ const QUOTA_RETENTION = "1 day"
 public const PHONE = "phone"
 public const EMAIL = "email"
 const WEBSITE = "website"
-let ACCOUNT_OWNED = [("cars", "user_id"), ("reservations", "client_id"), ("part_quotes", "user_id"),
+let ACCOUNT_OWNED = [("cars", "user_id"), ("reservations", "client_id"),
     ("part_orders", "user_id"), ("live_sessions", "user_id"), ("notifications", "user_id"), ("auth_sessions", "user_id")]
 
 const NAME_REQUIRED = "Please enter your name."

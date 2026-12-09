@@ -1,9 +1,9 @@
 package carmax_server.services
 
 import std.collection.*
+import std.sort.*
+import std.sync.*
 import std.time.*
-import stdx.crypto.crypto.*
-import stdx.encoding.hex.*
 import stdx.encoding.json.*
 import carmax_server.http.*
 import carmax_server.models.*
@@ -12,158 +12,281 @@ import carmax_server.storage.*
 import carmax_server.util.*
 import carmax_server.vendors.*
 
-const CATALOG_LOOKUPS_PER_MINUTE = 30
-const OFFER_SEARCHES_PER_MINUTE = 8
-const CUSTOMER_OFFER_LIMIT = 10
 const DEFAULT_CATALOG_CACHE_SECONDS = 30 * 60
-const QUOTE_ID_BYTES: Int32 = 16
-const MAX_CATALOG_ID = 128
+const MAX_CATALOG_ID = 64
 const SESSION_FINGERPRINT_LENGTH = 16
-let QUOTE_LIFETIME = "2 hours"
+const MAX_CHIP_BATCH = 12
+const CHIP_BRANDS = 3
+const CHIP_CONCURRENCY = 3
+const CHIP_CACHE_SECONDS = 10 * 60
+const MIN_NODE_NAME = 2
+public const ACCOUNT_CATALOG_PATH = "/api/account/catalog"
+let CATALOG_ERROR_STATUS = HashMap<String, UInt16>([("vin_not_resolved", 422), ("vin_not_found", 422), ("invalid_guid", 400),
+    ("unit_handle_expired", 409), ("contract_violation", 502), ("deadline_exceeded", 504), ("timeout", 504)])
 
 public class CatalogService {
-    let catalogLookups = FixedWindowLimiter(CATALOG_LOOKUPS_PER_MINUTE, Duration.minute)
-    let offerSearches = FixedWindowLimiter(OFFER_SEARCHES_PER_MINUTE, Duration.minute)
-    let random = SecureRandom()
+    let limiters = HashMap<String, FixedWindowLimiter>([("vehicle", FixedWindowLimiter(10, Duration.minute)),
+        ("group", FixedWindowLimiter(30, Duration.minute)), ("unit", FixedWindowLimiter(60, Duration.minute)),
+        ("chips", FixedWindowLimiter(30, Duration.minute)), ("offers", FixedWindowLimiter(30, Duration.minute))])
 
     public CatalogService(let db: Db, let auth: Auth, let account: Account) {}
 
     public func register(router: Router): Unit {
-        router.post("/api/catalog/vehicle", vehicle)
-        router.post("/api/catalog/units", units)
-        router.post("/api/catalog/parts", parts)
-        router.post("/api/catalog/offers", offers)
+        router.post("${ACCOUNT_CATALOG_PATH}/vehicle", { request: Request => route("vehicle", request, vehicle) })
+        router.post("${ACCOUNT_CATALOG_PATH}/group", { request: Request => route("group", request, group) })
+        router.post("${ACCOUNT_CATALOG_PATH}/unit", { request: Request => route("unit", request, unit) })
+        router.post("${ACCOUNT_CATALOG_PATH}/chips", { request: Request => route("chips", request, chips) })
+        router.post("${ACCOUNT_CATALOG_PATH}/offers", { request: Request => route("offers", request, offers) })
     }
 
-    func vehicle(request: Request): Response {
+    func route(name: String, request: Request, run: (User, JsonObject) -> Response): Response {
         let user = auth.requireUser(request)
-        let vin = requestVin(request.json())
-        throttle(catalogLookups, "catalog:${user.id}")
-        vendorCall { =>
-            let stored = vehicleCatalog(db, vin)
-            ok(jsonOf([("vehicle", publicVehicle(vin, stored)), ("groups", stored.get("groups") ?? JsonArray())]))
+        throttle(limiters[name], "account:${user.id}")
+        try {
+            run(user, request.json())
+        } catch (e: VendorError) {
+            println("[AccountCatalog] ${name} failed code=${e.code}")
+            fail(CATALOG_ERROR_STATUS.get(e.code) ?? 502, "Catalog request failed", data: jsonOf([("code", JsonString(e.code))]))
         }
     }
 
-    func units(request: Request): Response {
-        let user = auth.requireUser(request)
-        let body = request.json()
+    func vehicle(_: User, body: JsonObject): Response {
         let vin = requestVin(body)
-        let groupId = catalogId(body, "group_id")
-        throttle(catalogLookups, "catalog:${user.id}")
-        vendorCall { =>
-            let car = vehicleOf(vehicleCatalog(db, vin))
-            let details = rosskoDetails(db, jsonText(car, "ssd"), jsonText(car, "vehicleId"), jsonText(car, "catalogId"), groupId)
-            let found = match (details.get("parsed")) {
-                case Some(parsed: JsonObject) => jsonObjects(parsed.get("units"))
-                case _ => ArrayList<JsonObject>()
-            }
-            let remembered = readAiCache(db, unitsKey(db, vin)) ?? JsonObject()
-            let listed = JsonArray()
-            for (unit in found) {
-                let id = jsonScalar(unit.get("id"))
-                if (id == "") {
-                    continue
-                }
-                remembered.put(id, jsonOf([("ssd", JsonString(jsonText(unit, "ssd"))), ("name", JsonString(jsonText(unit, "name"))),
-                    ("imageUrl", JsonString(jsonText(unit, "imageUrl")))]))
-                listed.add(jsonOf([("id", JsonString(id)), ("name", JsonString(jsonText(unit, "name"))),
-                    ("image_url", imageOf(jsonText(unit, "imageUrl")))]))
-            }
-            writeCatalogCache(db, unitsKey(db, vin), remembered)
-            ok(jsonOf([("units", listed)]))
-        }
+        let stored = vehicleCatalog(db, vin)
+        let car = catalogVinCar(stored) ?? JsonObject()
+        let attributes = JsonArray(jsonObjects(car.get("attributes")) |> filter { attribute: JsonObject =>
+            jsonText(attribute, "name") != "" && jsonScalar(attribute.get("value")) != "" } |> map { attribute: JsonObject =>
+            (jsonObjectOf([("key", JsonString(jsonText(attribute, "key"))), ("name", JsonString(jsonText(attribute, "name"))),
+                ("value", JsonString(jsonScalar(attribute.get("value"))))]) as JsonValue).getOrThrow() } |> collectArrayList)
+        ok(jsonOf([("car", jsonObjectOf([("brand", JsonString(jsonText(car, "brand"))), ("name", JsonString(jsonText(car, "name"))),
+            ("attributes", attributes)])), ("categories", stored.get("categories") ?? JsonArray()),
+            ("groups", stored.get("groups") ?? JsonArray())]))
     }
 
-    func parts(request: Request): Response {
-        let user = auth.requireUser(request)
-        let body = request.json()
+    func group(_: User, body: JsonObject): Response {
         let vin = requestVin(body)
-        let unitId = catalogId(body, "unit_id")
-        throttle(catalogLookups, "catalog:${user.id}")
-        vendorCall { =>
-            let car = vehicleOf(vehicleCatalog(db, vin))
-            let unit = match (readAiCache(db, unitsKey(db, vin)).flatMap { known: JsonObject => known.get(unitId) }) {
-                case Some(found: JsonObject) => found
-                case _ => return fail(404, "unit_not_found")
-            }
-            let unitSsd = if (jsonText(unit, "ssd") == "") { jsonText(car, "ssd") } else { jsonText(unit, "ssd") }
-            let info = match (rosskoUnit(db, unitSsd, jsonText(car, "catalogId"), unitId).get("parsed")) {
-                case Some(parsed: JsonObject) => parsed
-                case _ => JsonObject()
-            }
-            let listed = JsonArray()
-            for (part in jsonObjects(info.get("parts"))) {
-                let article = jsonText(part, "oemCode").trimAscii()
-                if (article != "") {
-                    listed.add(jsonOf([("name", (JsonString(jsonText(part, "name")) as JsonValue).getOrThrow()), ("article", JsonString(article)),
-                        ("code", JsonString(jsonText(part, "codeOnImage")))]))
-                }
-            }
-            let image = match (info.get("unit")) {
-                case Some(meta: JsonObject) => jsonText(meta, "imageUrl")
-                case _ => jsonText(unit, "imageUrl")
-            }
-            ok(jsonOf([("unit", jsonOf([("id", JsonString(unitId)), ("name", JsonString(jsonText(unit, "name"))),
-                ("image_url", imageOf(image))])), ("parts", listed)]))
+        let groupId = catalogId(body, "groupId")
+        let parentGroupId = optionalCatalogId(body, "parentGroupId")
+        let car = vehicleOf(vehicleCatalog(db, vin))
+        let details = rosskoDetails(db, jsonText(car, "ssd"), jsonText(car, "vehicleId"), jsonText(car, "catalogId"), groupId,
+            parentGroupId: parentGroupId)
+        let found = match (details.get("parsed")) {
+            case Some(parsed: JsonObject) => jsonObjects(parsed.get("units"))
+            case _ => ArrayList<JsonObject>()
         }
-    }
-
-    func offers(request: Request): Response {
-        let user = auth.requireUser(request)
-        let body = request.json()
-        let article = text(body, "article").trimAscii()
-        if (!looksLikeArticle(article)) {
-            throw ApiError(400, "That article is not a part-number shape.")
-        }
-        let name = clip(text(body, "name"), MAX_PART_NAME) ?? ""
-        throttle(offerSearches, "offers:${user.id}")
-        let merged = fetchVendorOffers(db, normalizeArticle(article), name, offerCache: true)
-        let percent = Float64(account.loyaltyOf(user)[1].tier.percent)
-        let ranked = rankSessionAnalogOffers(merged.analogs, limit: CUSTOMER_OFFER_LIMIT) |>
-            filter { offer: RankedOffer => isPriceable(offer.vendorPrice) } |> collectArray
-        let quotes = JsonArray()
+        let remembered = readAiCache(db, unitsKey(db, vin)) ?? JsonObject()
         let listed = JsonArray()
-        for (offer in ranked) {
-            let price = discountedPrice(offer.price, percent)
-            let listPrice: JsonValue = if (price == offer.price) { JsonNull() } else { JsonFloat(offer.price) }
-            let label: JsonValue = match (offer.deliveryStart.flatMap { start: String => describeAvailability(start) }) {
-                case Some(text) => JsonString(text)
-                case None => JsonNull()
+        for (found in found) {
+            let id = jsonScalar(found.get("id"))
+            if (id == "") {
+                continue
             }
-            let id = toHexString(random.nextBytes(QUOTE_ID_BYTES))
-            quotes.add(jsonOf([("id", JsonString(id)), ("source", JsonString(offer.source)), ("brand", JsonString(offer.brand)),
-                ("article", JsonString(offer.article)), ("name", JsonString(offer.name)), ("vendor_price", JsonFloat(offer.vendorPrice)),
-                ("price", JsonFloat(price)), ("list_price", listPrice), ("delivery_label", label)]))
-            listed.add(jsonOf([("quote_id", JsonString(id)), ("brand", JsonString(offer.brand)), ("article", JsonString(offer.article)),
-                ("name", JsonString(offer.name)), ("price", JsonFloat(price)), ("list_price", listPrice),
-                ("discount_percent", JsonFloat(if (listPrice is JsonNull) { 0.0 } else { percent })),
-                ("delivery_label", label), ("in_stock", JsonBool(offer.availability > 0.0)), ("is_original", JsonBool(offer.isOriginal)),
-                ("cached", JsonBool(offer.cached))]))
+            remembered.put(id, jsonOf([("ssd", JsonString(jsonText(found, "ssd"))), ("name", JsonString(jsonText(found, "name"))),
+                ("imageUrl", JsonString(jsonText(found, "imageUrl")))]))
+            listed.add(jsonOf([("id", JsonString(id)), ("name", JsonString(jsonText(found, "name"))),
+                ("imageUrl", imageOf(jsonText(found, "imageUrl")))]))
         }
-        db.query("delete from part_quotes where expires_at < now()", [])
-        if (quotes.size() > 0) {
-            db.query("insert into part_quotes (id, user_id, source, brand, article, name, vendor_price, price, list_price, " +
-                "delivery_label, expires_at) select q.id, $1, q.source, q.brand, q.article, q.name, q.vendor_price, q.price, " +
-                "q.list_price, q.delivery_label, now() + interval '${QUOTE_LIFETIME}' from jsonb_to_recordset($2::jsonb) as q(id text, " +
-                "source text, brand text, article text, name text, vendor_price numeric, price numeric, list_price numeric, " +
-                "delivery_label text)", [user.id.toString(), quotes.toString()])
-        }
-        ok(jsonOf([("article", JsonString(article)), ("offers", listed),
-            ("from_snapshot", JsonBool(ranked |> any { offer: RankedOffer => offer.cached }))]))
+        writeCatalogCache(db, unitsKey(db, vin), remembered)
+        ok(jsonOf([("units", listed)]))
     }
+
+    func unit(_: User, body: JsonObject): Response {
+        let vin = requestVin(body)
+        let unitId = catalogId(body, "unitId")
+        let car = vehicleOf(vehicleCatalog(db, vin))
+        let handle = match (readAiCache(db, unitsKey(db, vin)).flatMap { known: JsonObject => known.get(unitId) }) {
+            case Some(found: JsonObject) => found
+            case _ => throw VendorError("unit_handle_expired", false)
+        }
+        let unitSsd = if (jsonText(handle, "ssd") == "") { jsonText(car, "ssd") } else { jsonText(handle, "ssd") }
+        let info = match (rosskoUnit(db, unitSsd, jsonText(car, "catalogId"), unitId).get("parsed")) {
+            case Some(parsed: JsonObject) => parsed
+            case _ => JsonObject()
+        }
+        let parts = JsonArray()
+        for (part in jsonObjects(info.get("parts")) where jsonText(part, "oemCode") != "" || jsonScalar(part.get("nsiPartId")) != "") {
+            let positions = JsonArray(jsonObjects(part.get("imagePositions")) |> map { position: JsonObject =>
+                (jsonOf([("x1", position.get("x1") ?? JsonNull()), ("x2", position.get("x2") ?? JsonNull()),
+                    ("y1", position.get("y1") ?? JsonNull()), ("y2", position.get("y2") ?? JsonNull()),
+                    ("code", JsonString(jsonScalar(position.get("code"))))]) as JsonValue).getOrThrow() } |> collectArrayList)
+            parts.add(jsonOf([("name", JsonString(jsonText(part, "name"))), ("oemCode", JsonString(jsonText(part, "oemCode"))),
+                ("nsiPartId", JsonString(jsonScalar(part.get("nsiPartId")))), ("codeOnImage", JsonString(jsonScalar(part.get("codeOnImage")))),
+                ("imagePositions", positions)]))
+        }
+        let image = match (info.get("unit")) {
+            case Some(meta: JsonObject) where jsonText(meta, "imageUrl") != "" => jsonText(meta, "imageUrl")
+            case _ => jsonText(handle, "imageUrl")
+        }
+        ok(jsonOf([("unit", jsonOf([("id", JsonString(unitId)), ("name", JsonString(jsonText(handle, "name"))),
+            ("imageUrl", imageOf(image))])), ("parts", parts)]))
+    }
+
+    func chips(_: User, body: JsonObject): Response {
+        let raw = match (body.get("guids")) {
+            case Some(list: JsonArray) where list.size() > 0 && list.size() <= MAX_CHIP_BATCH => list.getItems()
+            case _ => throw ApiError(400, "Invalid batch", data: jsonOf([("code", JsonString("invalid_batch"))]))
+        }
+        let guids = ArrayList<String>()
+        for (value in raw) {
+            let guid = jsonScalar(Some(value)).trimAscii()
+            if (validCatalogGuid(guid) && !guids.contains(guid)) {
+                guids.add(guid)
+            }
+        }
+        if (guids.isEmpty()) {
+            throw ApiError(400, "Invalid batch", data: jsonOf([("code", JsonString("invalid_batch"))]))
+        }
+        let result = JsonObject()
+        let lock = Mutex()
+        let cursor = AtomicInt64(0)
+        let workers = (0..min(CHIP_CONCURRENCY, guids.size)) |> map { _: Int64 => spawn {
+            while (true) {
+                let index = cursor.fetchAdd(1)
+                if (index >= guids.size) {
+                    break
+                }
+                let summary = partChips(guids[index])
+                synchronized(lock) {
+                    result.put(guids[index], summary)
+                }
+            }
+        } } |> collectArray
+        for (worker in workers) {
+            worker.get()
+        }
+        ok(jsonOf([("chips", result)]))
+    }
+
+    func partChips(guid: String): JsonValue {
+        let key = "rossko-chips:${guid}"
+        let summary = match (readAiCache(db, key)) {
+            case Some(hit) => hit
+            case None =>
+                let fresh = try { chipSummary(offersFromCard(rosskoProductCard(db, guid)) |> filter { offer: VendorOffer =>
+                    !offer.isOriginal || offer.guid != guid } |> collectArray) } catch (e: Exception) {
+                    println("[AccountCatalog] chips skipped (${e.message})")
+                    return JsonNull()
+                }
+                writeAiCache(db, key, fresh, defaultSeconds: CHIP_CACHE_SECONDS)
+                fresh
+        }
+        retailChipSummary(summary)
+    }
+
+    func offers(user: User, body: JsonObject): Response {
+        let guid = jsonText(body, "guid").trimAscii()
+        if (!validCatalogGuid(guid)) {
+            throw ApiError(400, "Invalid part", data: jsonOf([("code", JsonString("invalid_guid"))]))
+        }
+        let loaded = loadProductOffers(db, guid)
+        let discount = Float64(account.loyaltyOf(user)[1].tier.percent)
+        let (rows, locationMatched) = customerOffers(loaded.offers, discount)
+        let withoutArticle = { row: OfferRow =>
+            let shown = JsonObject()
+            for ((name, value) in row.json.getFields() where name != "article") {
+                shown.put(name, value)
+            }
+            (shown as JsonValue).getOrThrow()
+        }
+        let product = loaded.product
+        ok(jsonOf([("product", jsonObjectOf([("guid", JsonString(jsonText(product, "guid"))), ("brand", JsonString(jsonText(product, "brand"))),
+            ("name", JsonString(jsonText(product, "name"))), ("category", JsonString(jsonText(product, "category"))),
+            ("isOriginal", JsonBool(jsonTruthy(product.get("isOriginal"))))])),
+            ("originals", JsonArray(rows |> filter { row: OfferRow => row.offer.isOriginal } |> map(withoutArticle) |> collectArrayList)),
+            ("analogs", JsonArray(rows |> filter { row: OfferRow => !row.offer.isOriginal } |> map(withoutArticle) |> collectArrayList)),
+            ("locationMatched", JsonBool(locationMatched)), ("discountPercent", JsonFloat(discount))]))
+    }
+}
+
+public func validCatalogGuid(guid: String): Bool {
+    guid.size >= 1 && guid.size <= MAX_CATALOG_ID &&
+        (guid.toRuneArray() |> all { r: Rune => r.isAsciiLetter() || r.isAsciiNumber() || r == r'_' || r == r'-' })
+}
+
+func validCatalogId(value: String): Bool {
+    value.size >= 1 && value.size <= MAX_CATALOG_ID &&
+        (value.toRuneArray() |> all { r: Rune => r.isAsciiLetter() || r.isAsciiNumber() || r == r'_' || r == r'-' || r == r'.' })
+}
+
+public func chipSummary(analogs: Array<VendorOffer>): JsonObject {
+    let best = HashMap<String, (Float64, String, String)>()
+    for (offer in analogs where offer.brand != "") {
+        for (stock in offer.stocks) {
+            let price = numeric(stock.partPrice)
+            if (price.isNaN() || price <= 0.0) {
+                continue
+            }
+            if (best.get(offer.brand).map { known: (Float64, String, String) => price < known[0] } ?? true) {
+                best[offer.brand] = (price, offer.guid, offer.article)
+            }
+        }
+    }
+    let ranked = best.toArray()
+    sort(ranked, by: { a: (String, (Float64, String, String)), b: (String, (Float64, String, String)) => a[1][0].compare(b[1][0]) },
+        stable: true)
+    jsonObjectOf([("brands", JsonArray(ranked[..min(CHIP_BRANDS, ranked.size)] |> map { entry: (String, (Float64, String, String)) =>
+        (jsonObjectOf([("brand", JsonString(entry[0])), ("minPrice", JsonFloat(entry[1][0])), ("guid", JsonString(entry[1][1])),
+            ("article", JsonString(entry[1][2]))]) as JsonValue).getOrThrow() } |> collectArrayList)), ("total", JsonInt(analogs.size))])
+}
+
+public func retailChipSummary(summary: JsonObject): JsonValue {
+    let brands = JsonArray()
+    for (entry in jsonObjects(summary.get("brands"))) {
+        let cost = numeric(entry.get("minPrice") ?? JsonNull())
+        if (jsonText(entry, "brand") == "" || !isPriceable(cost)) {
+            continue
+        }
+        let guid = jsonText(entry, "guid")
+        brands.add(jsonObjectOf([("brand", JsonString(jsonText(entry, "brand"))), ("minPrice", JsonFloat(applyRetailMargin(cost))),
+            ("guid", JsonString(if (validCatalogGuid(guid)) { guid } else { "" })), ("article", JsonString(clipRunes(jsonText(entry, "article"),
+            MAX_CATALOG_ID)))]))
+    }
+    jsonObjectOf([("brands", brands), ("total", summary.get("total") ?? JsonInt(brands.size()))])
+}
+
+public func flatCatalogNodes(raw: ?JsonValue, parentId!: String = ""): JsonArray {
+    let flat = JsonArray()
+    for (node in jsonObjects(raw)) {
+        let id = if (jsonScalar(node.get("id")).trimAscii() != "") { jsonScalar(node.get("id")).trimAscii() } else {
+            jsonScalar(node.get("quickGroupId")).trimAscii()
+        }
+        let name = jsonText(node, "name").trimAscii()
+        if (id == "" || name.toRuneArray().size < MIN_NODE_NAME) {
+            continue
+        }
+        let ownParent = if (jsonScalar(node.get("parentId")).trimAscii() != "") { jsonScalar(node.get("parentId")).trimAscii() } else {
+            parentId
+        }
+        let children = match (firstSome(node.get("children")) { => node.get("childs") }) {
+            case Some(list: JsonArray) where list.size() > 0 => Some(list)
+            case _ => None<JsonArray>
+        }
+        let isLink = match (node.get("isLink")) {
+            case Some(flag: JsonBool) => flag.getValue()
+            case _ => true
+        }
+        flat.add(jsonOf([("id", JsonString(id)), ("name", JsonString(name)), ("parentId", JsonString(ownParent)),
+            ("isLink", JsonBool(children.isNone() && isLink))]))
+        if (let Some(list) <- children) {
+            for (child in flatCatalogNodes(list, parentId: id).getItems()) {
+                flat.add(child)
+            }
+        }
+    }
+    flat
 }
 
 public func vehicleCatalog(db: Db, vin: String): JsonObject {
     if (let Some(hit) <- readAiCache(db, catalogKey(db, vin))) {
         return hit
     }
-    let fresh = rosskoCatalog(db, vin, includeCategories: false)
+    let fresh = rosskoCatalog(db, vin)
     let car = vehicleOf(fresh)
     if (jsonText(car, "ssd") == "" || jsonText(car, "vehicleId") == "" || jsonText(car, "catalogId") == "") {
         throw VendorError("catalog_unavailable", false)
     }
-    let stored = jsonOf([("vehicle", car), ("vinCar", vinCarOf(fresh) ?? JsonNull()), ("groups", compressGroups(fresh.get("groups")))])
+    let stored = jsonOf([("vehicle", car), ("vinCar", vinCarOf(fresh) ?? JsonNull()), ("groups", flatCatalogNodes(fresh.get("groups"))),
+        ("categories", flatCatalogNodes(fresh.get("categories")))])
     writeCatalogCache(db, catalogKey(db, vin), stored)
     stored
 }
@@ -210,20 +333,6 @@ func writeCatalogCache(db: Db, key: String, value: JsonObject): Unit {
     writeAiCache(db, key, value, ttlVariable: "ROSSKO_CATALOG_CACHE_TTL_SECONDS", defaultSeconds: DEFAULT_CATALOG_CACHE_SECONDS)
 }
 
-func vendorCall(body: () -> Response): Response {
-    try {
-        body()
-    } catch (e: VendorError) {
-        println("[Catalog] vendor call failed error_class=${e.code}")
-        if (e.code == "vin_not_found" || e.code == "unknown_vin") {
-            fail(404, "vin_not_found")
-        } else {
-            fail(502, "Catalog is unavailable right now", data: jsonOf([("error_class", JsonString(e.code)),
-                ("retryable", JsonBool(e.retryable))]))
-        }
-    }
-}
-
 func vehicleOf(stored: JsonObject): JsonObject {
     match (stored.get("vehicle")) {
         case Some(car: JsonObject) => car
@@ -243,10 +352,14 @@ func requestVin(body: JsonObject): String {
 
 func catalogId(body: JsonObject, key: String): String {
     let value = jsonScalar(body.get(key)).trimAscii()
-    if (value == "" || value.size > MAX_CATALOG_ID) {
-        throw ApiError(400, "invalid_request")
+    if (!validCatalogId(value)) {
+        throw ApiError(400, "Invalid request", data: jsonOf([("code", JsonString("invalid_${key}"))]))
     }
     value
+}
+
+func optionalCatalogId(body: JsonObject, key: String): String {
+    if (jsonScalar(body.get(key)).trimAscii() == "") { "" } else { catalogId(body, key) }
 }
 
 func imageOf(url: String): JsonValue {
@@ -254,15 +367,3 @@ func imageOf(url: String): JsonValue {
     if (source == "") { JsonNull() } else { JsonString(source) }
 }
 
-func publicVehicle(vin: String, stored: JsonObject): JsonObject {
-    let car = vehicleOf(stored)
-    jsonOf([("vin", JsonString(vin)), ("make", JsonString(jsonText(car, "make"))), ("model", JsonString(jsonText(car, "model"))),
-        ("year", car.get("year") ?? JsonNull())])
-}
-
-public func compressGroups(raw: ?JsonValue): JsonArray {
-    JsonArray(catalogGroups(raw) |> map { group: CatalogGroup =>
-        (jsonOf([("id", JsonString(group.id)), ("name", JsonString(group.name)), ("is_link", JsonBool(group.isLink)),
-            ("parent_id", if (group.parentId == "") { JsonNull() } else { JsonString(group.parentId) })]) as JsonValue).getOrThrow()
-    } |> collectArrayList)
-}

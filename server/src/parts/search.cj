@@ -1,6 +1,8 @@
 package carmax_server.parts
 
 import std.collection.*
+import std.convert.*
+import std.math.*
 import std.random.*
 import std.sync.*
 import std.time.*
@@ -243,6 +245,9 @@ public func vendorOfferJson(offer: VendorOffer): JsonObject {
         row.put("partPrice", stock.partPrice)
         row.put("availability", stock.availability)
         row.put("inventory", stock.inventory)
+        if (stock.multiplicity > 1) {
+            row.put("multiplicity", JsonInt(stock.multiplicity))
+        }
         row.put("vendorPartPrice", stock.vendorPartPrice.map { p: Float64 => (JsonFloat(p) as JsonValue).getOrThrow() } ?? JsonNull())
         row.put("listPartPrice", stock.listPartPrice.map { p: Float64 => (JsonFloat(p) as JsonValue).getOrThrow() } ?? JsonNull())
         (row as JsonValue).getOrThrow()
@@ -292,6 +297,7 @@ public func vendorOfferFromJson(item: JsonObject): VendorOffer {
         stock.partPrice = row.get("partPrice") ?? JsonNull()
         stock.availability = row.get("availability") ?? JsonNull()
         stock.inventory = row.get("inventory") ?? JsonNull()
+        stock.multiplicity = max(1, Int64.tryParse(jsonScalar(row.get("multiplicity"))) ?? 1)
         stock.vendorPartPrice = priceOrNone(row.get("vendorPartPrice"))
         stock.listPartPrice = priceOrNone(row.get("listPartPrice"))
         offer.stocks.add(stock)

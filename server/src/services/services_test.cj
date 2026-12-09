@@ -5,6 +5,7 @@ import std.unittest.*
 import std.unittest.testmacro.*
 import stdx.encoding.base64.*
 import stdx.encoding.json.*
+import carmax_server.parts.*
 import carmax_server.http.*
 import carmax_server.util.*
 
@@ -200,22 +201,40 @@ class ServicesTest {
 @Test
 class CatalogShapeTest {
     @TestCase
-    func keepsOnlyNamedGroupsWithALinkFlag(): Unit {
-        let raw = JsonValue.fromStr("[{\"id\": 10, \"name\": \"Тормоза\", \"isLink\": false}, {\"id\": \"11\", \"name\": \" Колодки \", \"isLink\": true, \"parentId\": \"10\"}, " +
-            "{\"id\": \"12\", \"name\": \"x\", \"isLink\": true}, {\"id\": \"13\", \"name\": \"Без флага\"}, {\"name\": \"Без id\", \"isLink\": true}, 7]")
-        let groups = compressGroups(raw)
-        @Expect(groups.size(), 2)
-        @Expect(groups[0].toString(), "{\"id\":\"10\",\"name\":\"Тормоза\",\"is_link\":false,\"parent_id\":null}")
-        @Expect(groups[1].toString(), "{\"id\":\"11\",\"name\":\"Колодки\",\"is_link\":true,\"parent_id\":\"10\"}")
-        @Expect(compressGroups(None).size(), 0)
+    func flattensCatalogNodesWithTheirParents(): Unit {
+        let raw = JsonValue.fromStr("[{\"id\": 10, \"name\": \"Тормоза\", \"children\": [{\"id\": \"11\", \"name\": \" Колодки \"}]}, " +
+            "{\"quickGroupId\": \"12\", \"name\": \"Фильтры\", \"isLink\": false}, {\"id\": \"13\", \"name\": \"x\"}, {\"name\": \"Без id\"}]")
+        let nodes = flatCatalogNodes(raw)
+        @Expect(nodes.size(), 3)
+        @Expect(nodes[0].toString(), "{\"id\":\"10\",\"name\":\"Тормоза\",\"parentId\":\"\",\"isLink\":false}")
+        @Expect(nodes[1].toString(), "{\"id\":\"11\",\"name\":\"Колодки\",\"parentId\":\"10\",\"isLink\":true}")
+        @Expect(nodes[2].toString(), "{\"id\":\"12\",\"name\":\"Фильтры\",\"parentId\":\"\",\"isLink\":false}")
+        @Expect(flatCatalogNodes(None).size(), 0)
     }
 
     @TestCase
-    func acceptsOnlyServerMintedQuoteIds(): Unit {
-        @Expect(isQuoteId("0123456789abcdef0123456789abcdef"), true)
-        for (bad in ["", "0123456789ABCDEF0123456789ABCDEF", "0123456789abcdef", "0123456789abcdef0123456789abcdeg", "1' or '1'='1"]) {
-            @Expect(isQuoteId(bad), false)
+    func summarisesTheCheapestBrandsAtRetailPrices(): Unit {
+        let offer = { brand: String, guid: String, cost: Int64 =>
+            let made = VendorOffer()
+            made.brand = brand
+            made.guid = guid
+            made.article = "A-${cost}"
+            let stock = Stock()
+            stock.partPrice = JsonInt(cost)
+            made.stocks.add(stock)
+            made
         }
+        let summary = chipSummary([offer("TRW", "g1", 9000), offer("ATE", "g2", 7000), offer("TRW", "g3", 8000),
+            offer("BOSCH", "g4", 12000), offer("FEBI", "g5", 15000)])
+        let brands = jsonObjects(summary.get("brands"))
+        @Expect(brands.size, 3)
+        @Expect(brands |> map { b: JsonObject => "${jsonText(b, "brand")}:${jsonText(b, "guid")}" } |> collectArray,
+            ["ATE:g2", "TRW:g3", "BOSCH:g4"])
+        @Expect(jsonScalar(summary.get("total")), "5")
+        let retail = retailChipSummary(summary).asObject()
+        @Expect(numeric(jsonObjects(retail.get("brands"))[0].get("minPrice").getOrThrow()), applyRetailMargin(7000.0))
+        @Expect(validCatalogGuid("NSIN0001234"), true)
+        @Expect(validCatalogGuid("bad guid"), false)
     }
 
     @TestCase

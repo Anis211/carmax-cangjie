@@ -26,6 +26,7 @@ public class Stock {
     public var deliveryEnd = ""
     public var vendorPartPrice: ?Float64 = None
     public var listPartPrice: ?Float64 = None
+    public var multiplicity = 1
 
     public func key(): String {
         "${place.trimAscii().toLower()}|${city.trimAscii().toLower()}|${location.trimAscii().toLower()}|${partPrice.toString()}|${deliveryStart}|${deliveryEnd}"
