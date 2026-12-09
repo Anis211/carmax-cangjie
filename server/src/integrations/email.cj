@@ -40,6 +40,14 @@ public func emailProvider(): String {
     }
 }
 
+public func sendNotificationEmail(email: String, subject: String, body: String): Unit {
+    let mail = Mail(email, subject, body, "<!doctype html>\n<html><body><p>${body.replace("&", "&amp;").replace("<", "&lt;")}</p></body></html>")
+    match (emailProvider()) {
+        case "smtp" => sendSmtp(mail)
+        case _ => println("notification for ${email}\n    email: ${subject}")
+    }
+}
+
 public func sendVerificationEmail(email: String, code: String): Unit {
     let text = "Your verification code is:\n\n${code}\n\nThis code expires in 5 minutes.\n" +
         "If you did not request it, you can ignore this email."

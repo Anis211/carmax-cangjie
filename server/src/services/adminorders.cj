@@ -828,6 +828,37 @@ public func createProcurementPurchase(db: Db, request: PurchaseRequest,
         ("warehouse", JsonString(line.deliveryLabel)), ("status", JsonString("pending"))]))])
 }
 
+public func updatePartOrderState(db: Db, orderId: Int64, body: JsonObject): (Int64, ?String) {
+    let fields = body.getFields()
+    if (fields.size == 0 || (fields.keys() |> any { key: String => key != "status" && key != "paymentMethod" })) {
+        throw workspaceError(400, "invalid_state", "Body must contain only status and/or paymentMethod")
+    }
+    let status = body.get("status").map { value: JsonValue => jsonScalar(Some(value)) }
+    if (let Some(next) <- status) {
+        if (!PROCUREMENT_STATUSES.contains(next)) {
+            throw workspaceError(400, "invalid_state", "Unsupported part order status")
+        }
+    }
+    let method: ??String = match (body.get("paymentMethod")) {
+        case Some(_: JsonNull) => Some(None)
+        case Some(value) =>
+            let text = jsonScalar(Some(value))
+            if (!LINE_PAYMENT_METHODS.contains(text)) {
+                throw workspaceError(400, "invalid_state", "Unsupported payment method")
+            }
+            Some(Some(text))
+        case None => None
+    }
+    let updated = db.query("update part_order_items set status = coalesce($2, status), payment_method = case when $3::boolean " +
+        "then $4 else payment_method end, paid = case when $3::boolean then $4 is not null else paid end " +
+        "where part_order_id = $1::int returning id::text", [orderId.toString(), status, method.isSome().toString(),
+        method ?? None])
+    if (updated.isEmpty()) {
+        throw workspaceError(404, "not_found", "Order not found")
+    }
+    (updated.size, status)
+}
+
 public class AdminOrders {
     let articleLimiter = FixedWindowLimiter(20, Duration.minute)
     let offersLimiter = FixedWindowLimiter(60, Duration.minute)
@@ -845,6 +876,34 @@ public class AdminOrders {
         router.post("/api/admin/workspace/procurement/article", article)
         router.post("/api/admin/workspace/procurement/offers", offers)
         router.get("/api/admin/workspace/procurement/:id", procurementDetail)
+        router.get("/api/admin/part-orders/:key", partOrder)
+        router.patch("/api/admin/part-orders/:key", partOrderState)
+    }
+
+    func partOrderId(request: Request): Int64 {
+        let key = request.param("key")
+        let prefix = "part_order:"
+        if (!key.startsWith(prefix)) {
+            throw workspaceError(400, "invalid_order", "Invalid order key")
+        }
+        positiveId(key[prefix.size..]) ?? throw workspaceError(400, "invalid_order", "Invalid order key")
+    }
+
+    func partOrder(request: Request): Response {
+        auth.requireAdmin(request)
+        ok(jsonOf([("order", orderGroup(db, partOrderId(request)) ?? throw workspaceError(404, "not_found", "Order not found"))]))
+    }
+
+    func partOrderState(request: Request): Response {
+        auth.requireAdmin(request)
+        let id = partOrderId(request)
+        let body = request.json()
+        let (itemCount, status) = updatePartOrderState(db, id, body)
+        events.publish("order.updated", id)
+        if (let Some(next) <- status) {
+            notifyPartOrderStatus(db, events, id, next)
+        }
+        ok(jsonOf([("ok", JsonBool(true)), ("orderId", JsonInt(id)), ("itemCount", JsonInt(itemCount))]))
     }
 
     func orders(request: Request): Response {

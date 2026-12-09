@@ -21,6 +21,7 @@ const CHIP_CONCURRENCY = 3
 const CHIP_CACHE_SECONDS = 10 * 60
 const MIN_NODE_NAME = 2
 public const ACCOUNT_CATALOG_PATH = "/api/account/catalog"
+public const ADMIN_CATALOG_PATH = "/api/admin/catalog"
 let CATALOG_ERROR_STATUS = HashMap<String, UInt16>([("vin_not_resolved", 422), ("vin_not_found", 422), ("invalid_guid", 400),
     ("unit_handle_expired", 409), ("contract_violation", 502), ("deadline_exceeded", 504), ("timeout", 504)])
 
@@ -37,11 +38,16 @@ public class CatalogService {
         router.post("${ACCOUNT_CATALOG_PATH}/unit", { request: Request => route("unit", request, unit) })
         router.post("${ACCOUNT_CATALOG_PATH}/chips", { request: Request => route("chips", request, chips) })
         router.post("${ACCOUNT_CATALOG_PATH}/offers", { request: Request => route("offers", request, offers) })
+        router.post("${ADMIN_CATALOG_PATH}/vehicle", { request: Request => route("vehicle", request, vehicle, admin: true) })
+        router.post("${ADMIN_CATALOG_PATH}/group", { request: Request => route("group", request, group, admin: true) })
+        router.post("${ADMIN_CATALOG_PATH}/unit", { request: Request => route("unit", request, unit, admin: true) })
+        router.post("${ADMIN_CATALOG_PATH}/chips", { request: Request => route("chips", request, wholesaleChips, admin: true) })
+        router.post("${ADMIN_CATALOG_PATH}/part", { request: Request => route("offers", request, part, admin: true) })
     }
 
-    func route(name: String, request: Request, run: (User, JsonObject) -> Response): Response {
-        let user = auth.requireUser(request)
-        throttle(limiters[name], "account:${user.id}")
+    func route(name: String, request: Request, run: (User, JsonObject) -> Response, admin!: Bool = false): Response {
+        let user = if (admin) { auth.requireAdmin(request).user } else { auth.requireUser(request) }
+        throttle(limiters[name], "${if (admin) { "admin" } else { "account" }}:${user.id}")
         try {
             run(user, request.json())
         } catch (e: VendorError) {
@@ -121,7 +127,23 @@ public class CatalogService {
             ("imageUrl", imageOf(image))])), ("parts", parts)]))
     }
 
-    func chips(_: User, body: JsonObject): Response {
+    func chips(user: User, body: JsonObject): Response {
+        chipsFor(body, retail: true)
+    }
+
+    func wholesaleChips(_: User, body: JsonObject): Response {
+        chipsFor(body, retail: false)
+    }
+
+    func part(_: User, body: JsonObject): Response {
+        let guid = jsonText(body, "guid").trimAscii()
+        if (!validCatalogGuid(guid)) {
+            throw ApiError(400, "Invalid part", data: jsonOf([("code", JsonString("invalid_guid"))]))
+        }
+        ok(procurementOffers(db, guid, None))
+    }
+
+    func chipsFor(body: JsonObject, retail!: Bool): Response {
         let raw = match (body.get("guids")) {
             case Some(list: JsonArray) where list.size() > 0 && list.size() <= MAX_CHIP_BATCH => list.getItems()
             case _ => throw ApiError(400, "Invalid batch", data: jsonOf([("code", JsonString("invalid_batch"))]))
@@ -145,7 +167,7 @@ public class CatalogService {
                 if (index >= guids.size) {
                     break
                 }
-                let summary = partChips(guids[index])
+                let summary = partChips(guids[index], retail)
                 synchronized(lock) {
                     result.put(guids[index], summary)
                 }
@@ -157,7 +179,7 @@ public class CatalogService {
         ok(jsonOf([("chips", result)]))
     }
 
-    func partChips(guid: String): JsonValue {
+    func partChips(guid: String, retail: Bool): JsonValue {
         let key = "rossko-chips:${guid}"
         let summary = match (readAiCache(db, key)) {
             case Some(hit) => hit
@@ -170,7 +192,7 @@ public class CatalogService {
                 writeAiCache(db, key, fresh, defaultSeconds: CHIP_CACHE_SECONDS)
                 fresh
         }
-        retailChipSummary(summary)
+        if (retail) { retailChipSummary(summary) } else { summary }
     }
 
     func offers(user: User, body: JsonObject): Response {

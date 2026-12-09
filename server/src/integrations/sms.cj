@@ -52,6 +52,13 @@ public func sendVerificationSms(phone: String, code: String): Unit {
     }
 }
 
+public func sendNotificationSms(phone: String, body: String): Unit {
+    match (smsProvider()) {
+        case "twilio" => twilio(phone, body)
+        case _ => println("notification for ${phone}\n    sms: ${body}")
+    }
+}
+
 func twilio(to: String, body: String): Unit {
     if (!twilioReady()) {
         throw IllegalStateException("Twilio is not configured")
