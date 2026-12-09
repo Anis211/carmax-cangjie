@@ -54,6 +54,7 @@ func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxib
     ProductDetails(db).register(router)
     MaxiChat(db, auth).register(router)
     AdminCustomers(db, auth, events).register(router)
+    AdminOrders(db, auth, events).register(router)
     router.get("/api/health", { _ =>
         let data = JsonObject()
         data.put("service", JsonString("carmax-server"))
