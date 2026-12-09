@@ -38,6 +38,21 @@ class RepairDiscountTest {
     }
 
     @TestCase
+    func asksAgainAfterASlip(): Unit {
+        for (slip in ["la", "?", "ок?", ""]) {
+            @Expect(looksLikeBotchedReply(slip), true)
+        }
+        for (message in ["чо там по запчастям моим", "а доставка у вас есть?"]) {
+            @Expect(looksLikeBotchedReply(message), false)
+        }
+        @Expect(readYesNoReply("lf"), Some("accepted"))
+        @Expect(readYesNoReply("ytn"), Some("declined"))
+        for (nudge in ["чо там по запчастям моим", "чё там", "шо там"]) {
+            @Expect(isQueueNudge(nudge), true)
+        }
+    }
+
+    @TestCase
     func opensOnceParksTheQueryAndAnswersOnce(): Unit {
         let db = freshDb()
         let chat = newChatRow(db)

@@ -510,6 +510,12 @@ public class Maxibot {
         let chatRow = chatRowIdOf(turn.chatId)
         let settled = chatRow.flatMap { row: Int64 => settleRepairDiscountReply(db, row, lastText) }
         let resumedQuery = settled.flatMap { answer: (String, ?String) => answer[1] }
+        let repairOpen = if (settled.isNone()) {
+            chatRow.map { row: Int64 => readRepairDiscountPrompt(db, row) }.flatMap { prompt: RepairDiscountPrompt =>
+                if (prompt.status == "asked") { prompt.parkedQuery ?? "" } else { None<String> } }
+        } else {
+            None<String>
+        }
         let statusIntent = detectCustomerStatusIntent(lastText)
         let gatedVin = turn.vehicle.flatMap { gate: VehicleGate => gate.carriedVin }
         let carried = gatedVin ?? (if (wantsDifferentCar(lastText)) { "" } else { readActiveCarVin(stored) ?? "" })
@@ -649,8 +655,10 @@ public class Maxibot {
         let backendTool = plan.forcedTool.flatMap { name: String =>
             if (name == "checkout_cart" || name == "review_cart" || name == ASK_MORE_PARTS_TOOL) { name } else { None }
         }
+        let botchedRepairReply = repairOpen.isSome() && plan.sideTurn && looksLikeBotchedReply(lastText)
         var routed = match (statusIntent) {
             case Some(categories) => preResolvedStatusCall(categories)
+            case None where botchedRepairReply => jsonOf([("role", JsonString("assistant")), ("content", JsonString(""))])
             case None where backendTool.isSome() => preResolvedCall(backendTool.getOrThrow(), plan.forcedArgs)
             case None where suppliedExpansion => preResolvedSearchCall(jsonText(turn.args, "partName1").trimAscii())
             case None where turn.prepared.isSome() => preResolvedSearchCall(jsonText(turn.args, "partName1"))
@@ -809,6 +817,8 @@ public class Maxibot {
             footers.add(buildListProposalReminder(items))
         } else if (let Some(part) <- plan.partUnavailableOpen && !searchedThisTurn) {
             footers.add(buildPartUnavailableReminder(part.name))
+        } else if (let Some(parked) <- repairOpen && plan.sideTurn && !searchedThisTurn) {
+            footers.add(repairDiscountQuestion(parked))
         } else if (plan.sideTurn && !searchedThisTurn) {
             if (let Some(status) <- sideTurnStatus(turn, plan, stored, messages, lastText, client)) {
                 let (line, hop) = describeListWhileAnswering(status)

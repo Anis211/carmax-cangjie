@@ -15,8 +15,10 @@ public const PROMPT_REPAIR_DISCOUNT = "repair_discount"
 public const REPAIR_DISCOUNT_YES = "repair_yes"
 public const REPAIR_DISCOUNT_NO = "repair_no"
 const NONCE_BYTES: Int32 = 8
-let YES_REPLY = Regex("^(?:да|ага|угу|конечно|давайте|давай|хорошо|окей|ок|yes|yep|yeah|sure|okay|ok)(?!${LETTER}|\\d)")
-let NO_REPLY = Regex("^(?:нет|неа|не\\s+надо|не\\s+нужно|не\\s+буду|no|nope)(?!${LETTER}|\\d)")
+let YES_REPLY = Regex("^(?:да|ага|угу|конечно|давайте|давай|хорошо|окей|ок|lf|yes|yep|yeah|sure|okay|ok)(?!${LETTER}|\\d)")
+let NO_REPLY = Regex("^(?:нет|неа|не\\s+надо|не\\s+нужно|не\\s+буду|ytn|no|nope)(?!${LETTER}|\\d)")
+const MAX_BOTCHED_REPLY_CHARS = 12
+const MAX_BOTCHED_REPLY_WORDS = 2
 let REPLY_LEAD = Regex("^(?:\\s|,|\\.|!)+")
 
 public class RepairDiscountPrompt {
@@ -79,6 +81,12 @@ public func readYesNoReply(text: String): ?String {
     } else {
         None
     }
+}
+
+public func looksLikeBotchedReply(text: String): Bool {
+    let value = text.trimAscii()
+    value == "" || (value.toRuneArray().size <= MAX_BOTCHED_REPLY_CHARS &&
+        value.split(" ", removeEmpty: true).size <= MAX_BOTCHED_REPLY_WORDS)
 }
 
 public func parseRepairDiscountAnswer(optionId: String): ?String {
