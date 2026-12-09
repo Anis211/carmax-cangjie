@@ -433,10 +433,7 @@ export struct Account {
     if (this.tab === 'home') {
       HomeTab({
         overview: this.overview!, card: this.card, name: this.userName,
-        selectTab: (id: string): void => this.selectTab(id), addVehicle: (): void => this.vehicleDialog.open(),
-        focus: (carId: number | null): void => {
-          this.focus(carId);
-        }
+        selectTab: (id: string): void => this.selectTab(id)
       })
     } else if (this.tab === 'garage') {
       GarageTab({

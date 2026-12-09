@@ -1,29 +1,22 @@
-import { LengthMetrics } from '@kit.ArkUI';
 import {
-  Car, DiscountCardResult, LiveSession, LoyaltyTier, Overview, OverviewPriority, pinnedCar, PartOrder, RepairWork, Visit
+  DiscountCardResult, LiveSession, LoyaltyTier, Overview, OverviewPriority, PartOrder, Visit
 } from '../../core/Models';
 import { carTitle, formatDate, formatMoney } from '../../core/Format';
 import {
-  BODY_SIZE, CAPTION_SIZE, GAP, HEADING_SIZE, KICKER_SIZE, PANEL_RADIUS, PAGE_PADDING, TITLE_SIZE
+  BODY_SIZE, CAPTION_SIZE, GAP, HEADING_SIZE, KICKER_SIZE, TITLE_SIZE
 } from '../../core/Theme';
 import { AppButton } from '../../components/AppButton';
 import { Card } from '../../components/Card';
 import { StatusPill } from '../../components/StatusPill';
 import { HomeShowcase } from '../../components/HomeShowcase';
+import { HomeBenefits } from '../../components/HomeBenefits';
 
 const MASCOT_SIZE = 72;
-const STAT_MIN_WIDTH = 150;
 const CAROUSEL_HEIGHT = 230;
 const DONE_VISITS = ['completed', 'cancelled'];
 const CHANNEL_LABELS: Record<string, string> = {
   'telegram': 'Telegram', 'whatsapp': 'WhatsApp', 'instagram': 'Instagram'
 };
-
-interface Stat {
-  id: string;
-  label: string;
-  value: number;
-}
 
 @Component
 export struct HomeTab {
@@ -32,10 +25,6 @@ export struct HomeTab {
   @Prop card: DiscountCardResult | null = null;
   @Prop name: string = '';
   selectTab: (id: string) => void = () => {
-  };
-  addVehicle: () => void = () => {
-  };
-  focus: (carId: number | null) => void = () => {
   };
 
   activeVisits(visits: Visit[] = this.overview.visits): Visit[] {
@@ -59,29 +48,6 @@ export struct HomeTab {
   linkedChannels(): string[] {
     return this.overview.channels.filter((channel: string) => channel !== 'website')
       .map((channel: string) => CHANNEL_LABELS[channel] ?? channel);
-  }
-
-  stats(): Stat[] {
-    let completedWorks = 0;
-    this.overview.visits.forEach((visit: Visit) => {
-      completedWorks += visit.works.filter((work: RepairWork) => work.status === 'completed').length;
-    });
-    return [
-      { id: 'garage', label: 'Автомобили', value: this.overview.garage.length },
-      { id: 'orders', label: 'Активные заказы', value: this.activeOrders().length },
-      { id: 'visits', label: 'Активные записи', value: this.activeVisits().length },
-      { id: 'works', label: 'Выполненные работы', value: completedWorks },
-      { id: 'sessions', label: 'Ремонт онлайн',
-        value: this.overview.sessions.filter((session: LiveSession) => session.status === 'active').length }
-    ];
-  }
-
-  openStat(id: string): void {
-    if (id === 'works' && this.overview.garage.length === 1) {
-      this.nav.pushPath({ name: 'CarPage', param: this.overview.garage[0].id });
-    } else {
-      this.selectTab(id === 'works' ? 'garage' : id);
-    }
   }
 
   @Builder
@@ -139,83 +105,6 @@ export struct HomeTab {
     }
   }
 
-  scopeHint(): string {
-    const car = pinnedCar(this.overview);
-    if (this.overview.garage.length === 1) {
-      return car === null ? 'Закрепите автомобиль, чтобы все разделы показывали данные только по нему.' :
-        'Все разделы показывают данные только по этому автомобилю.';
-    }
-    return car === null ? 'Автомобиль не выбран. Сначала показаны самые новые события по всему гаражу.' :
-      `Показаны данные для ${car.make} ${car.model}.`;
-  }
-
-  @Builder
-  pinButton(car: Car, pinned: boolean) {
-    Button({ type: ButtonType.Capsule }) {
-      Text(pinned ? 'Показать все' : 'Закрепить').fontSize(CAPTION_SIZE)
-        .fontColor(pinned ? $r('app.color.accent_text') : $r('app.color.copy'))
-    }
-    .padding({ left: 12, right: 12 })
-    .backgroundColor(pinned ? $r('app.color.accent_wash') : $r('app.color.panel'))
-    .border({ width: 1, color: $r('app.color.line') })
-    .accessibilityText(pinned ? 'Показать все автомобили' :
-      `Выбрать ${car.make} ${car.model}`)
-    .onClick(() => this.focus(pinned ? null : car.id))
-  }
-
-  @Builder
-  garagePanel() {
-    Card() {
-      Text('Ваш гараж').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
-      if (this.overview.garage.length === 0) {
-        Text('Какой у вас автомобиль?').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.copy'))
-        Text('Сохраните автомобиль один раз — дальше запчасти, заказы и история ремонта подбираются по нему.')
-          .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
-        AppButton({ label: 'Добавить в гараж', action: this.addVehicle })
-      } else {
-        Text(this.scopeHint()).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
-      }
-      ForEach(this.overview.garage, (car: Car) => {
-        Row({ space: GAP }) {
-          Column({ space: 2 }) {
-            Text(`${car.make} ${car.model}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.copy'))
-            Text(`${car.year} · VIN ${car.vin}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
-            Text('История ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-          .onClick(() => this.nav.pushPath({ name: 'CarPage', param: car.id }))
-          this.pinButton(car, car.id === this.overview.pinned_car_id)
-        }
-        .width('100%')
-      }, (car: Car) => `${car.id}`)
-    }
-  }
-
-  @Builder
-  statCards() {
-    Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(GAP), cross: LengthMetrics.vp(GAP) } }) {
-      ForEach(this.stats(), (stat: Stat) => {
-        Column({ space: 4 }) {
-          Text(stat.label).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
-          Text(`${stat.value}`).fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-            .contentTransition(new NumericTextTransition())
-        }
-        .alignItems(HorizontalAlign.Start)
-        .constraintSize({ minWidth: STAT_MIN_WIDTH })
-        .flexGrow(1)
-        .padding(PAGE_PADDING)
-        .borderRadius(PANEL_RADIUS)
-        .backgroundColor($r('app.color.panel'))
-        .border({ width: 1, color: $r('app.color.line') })
-        .accessibilityText(`${stat.label}: ${stat.value}`)
-        .onClick(() => this.openStat(stat.id))
-      }, (stat: Stat) => stat.id)
-    }
-  }
-
   @Builder
   discountCard(result: DiscountCardResult) {
     Card() {
@@ -269,8 +158,7 @@ export struct HomeTab {
             'отображаются здесь.').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
         }
       }
-      this.garagePanel()
-      this.statCards()
+      HomeBenefits({ tiers: this.card?.tiers ?? [], askMaxibot: () => this.nav.pushPath({ name: 'Maxibot' }) })
       if (this.card !== null) {
         this.discountCard(this.card)
       }

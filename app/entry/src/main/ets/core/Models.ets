@@ -228,6 +228,8 @@ export interface LoyaltyTier {
   key: string;
   name: string;
   percent: number;
+  purchases: number;
+  spend: number | null;
 }
 
 export interface LoyaltyCard {
