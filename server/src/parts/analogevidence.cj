@@ -67,10 +67,6 @@ public func isArticleVariant(left: String, right: String): Bool {
     suffix.size <= MAX_VARIANT_SUFFIX && (suffix.toRuneArray() |> all { rune: Rune => rune.isAsciiUpperCase() })
 }
 
-public func isCatalogTier(tier: String): Bool {
-    CATALOG_TIERS.contains(tier)
-}
-
 func offerTiers(offer: VendorOffer): Array<String> {
     let compatibility = offer.compatibility as JsonObject ?? return []
     if (jsonText(compatibility, "status") != "verified") {

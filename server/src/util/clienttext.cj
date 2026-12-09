@@ -669,30 +669,3 @@ public func sanitizeClientText(text: String, allowArticles!: Bool = false, shown
     tidyRedactedText(if (allowArticles) { withoutSuppliers } else { stripArticleNumbers(withoutSuppliers, keep: shownArticles) })
 }
 
-public func hasLeakedIdentifiers(text: String): Bool {
-    let scan = Scan(text)
-    for (i in 0..scan.size) {
-        if (supplierRun(scan, i, false).isSome()) {
-            return true
-        }
-    }
-    let tokens = ArrayList<String>()
-    let current = StringBuilder()
-    for (r in text.toRuneArray()) {
-        if (isTokenBreak(r)) {
-            tokens.add(current.toString())
-            current.reset()
-        } else {
-            current.append(r)
-        }
-    }
-    tokens.add(current.toString())
-    tokens |> any { token: String =>
-        let runes = token.toRuneArray()
-        var end = runes.size
-        while (end > 0 && ".,;:!?".contains(runes[end - 1].toString())) {
-            end--
-        }
-        isArticleToken(String(runes[0..end]))
-    }
-}

@@ -87,10 +87,6 @@ public func preparedChatIdFor(itemId: Int64): ?String {
     "${PREPARED_CHAT_PREFIX}${itemId.toString().padStart(PREPARED_CHAT_DIGITS, padding: "0")}"
 }
 
-public func isPreparedChatId(chatId: String): Bool {
-    chatId.size == PREPARED_CHAT_DIGITS + 1 && chatId.startsWith(PREPARED_CHAT_PREFIX)
-}
-
 func prepareConcurrency(): Int64 {
     match (Int64.tryParse(getVariable("MAXI_PREPARE_CONCURRENCY") ?? "")) {
         case Some(value) => min(max(value, 1), MAX_PREPARE_CONCURRENCY)

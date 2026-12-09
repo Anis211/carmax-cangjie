@@ -48,7 +48,6 @@ class ClarifyTest {
         let items = [ExtractedPart("масляный фильтр", "", "high", "", []),
             uncertainPart("втулка стабилизатора", "Нужна втулка стойки стабилизатора или втулка стабилизатора?",
                 ["втулка стойки стабилизатора", "втулка стабилизатора"])]
-        @Expect(firstUncertainIndex(items), 1)
         let state = readPartClarifyState("q\n${partClarifyTag(items, 1)}").getOrThrow()
         @Expect(state.items, ["масляный фильтр", "втулка стабилизатора"])
         @Expect(state.index, 1)

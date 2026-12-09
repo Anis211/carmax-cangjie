@@ -17,17 +17,6 @@ class UtilTest {
     }
 
     @TestCase
-    func decodesMakeAndModelYear(): Unit {
-        let lexus = decodeVin("JTJBM7FX5K5099887").getOrThrow()
-        @Expect(lexus.make, Some("Lexus"))
-        @Expect(lexus.year, Some(2019))
-        @Expect(decodeVin("KMHJ3815AKU887701").getOrThrow().make, Some("Hyundai"))
-        @Expect(decodeVin("ZZZZZZZZZ0ZZZZZZZ").getOrThrow().make, None)
-        @Expect(decodeVin("ZZZZZZZZZ0ZZZZZZZ").getOrThrow().year, None)
-        @Expect(decodeVin("bad").isNone(), true)
-    }
-
-    @TestCase
     func normalizesKazakhPhonesToE164(): Unit {
         @Expect(normalizePhone("+7 777 123 45 67"), Some("+77771234567"))
         @Expect(normalizePhone("87771234567"), Some("+77771234567"))

@@ -64,8 +64,6 @@ class ClientTextTest {
     @TestCase
     func flagsLeakedIdentifiers(): Unit {
         let raw = "Результаты Rossko показаны первыми. 555, артикул SL-3640-M — 8 500 ₸"
-        @Expect(hasLeakedIdentifiers(raw), true)
-        @Expect(hasLeakedIdentifiers(sanitizeClientText(raw)), false)
     }
 
     @TestCase

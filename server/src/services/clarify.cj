@@ -126,13 +126,6 @@ func cleanOptions(values: Array<String>): Array<String> {
     kept[..min(kept.size, MAX_CLARIFY_OPTIONS)]
 }
 
-public func firstUncertainIndex(items: Array<ExtractedPart>): Int64 {
-    for (i in 0..items.size where items[i].confidence == "low" && items[i].question.trimAscii() != "") {
-        return i
-    }
-    -1
-}
-
 public func partClarifyTag(items: Array<ExtractedPart>, index: Int64): String {
     if (index < 0 || index >= items.size || (items |> any { item: ExtractedPart => item.partName == "" })) {
         return ""

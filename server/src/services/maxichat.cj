@@ -314,10 +314,6 @@ public func runMaxiTurn(message: String, vehicle: MaxiVehicle, previousInteracti
         maxiMetadata(vehicle, interactionSources(interaction), model))
 }
 
-func messageJson(row: JsonObject): JsonObject {
-    row
-}
-
 public class MaxiChat {
     public MaxiChat(let db: Db, let auth: Auth, let engine!: MaxiEngine = { message: String, vehicle: MaxiVehicle,
         previous: ?String => runMaxiTurn(message, vehicle, previous) }, let configured!: () -> Bool = maxiConfigured,
