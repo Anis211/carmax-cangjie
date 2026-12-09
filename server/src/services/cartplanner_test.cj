@@ -125,8 +125,31 @@ class CartPlannerTest {
         let planner = CartPlanner(db, None, { id: String => plannerRow(db, id) })
         let side = planner.plan(plannerTurn(row, "а доставка есть?", "Готово"))
         @Expect("${side.sideTurn}|${side.forcedTool.isNone()}", "true|true")
-        @Expect(describeListWhileAnswering(side.queue.getOrThrow()),
+        @Expect(side.queue.map { queue: PartQueue => queue.total }, Some(2))
+        let status = ListStatus()
+        status.total = 2
+        status.position = 1
+        status.query = "колодки"
+        @Expect(describeListWhileAnswering(status)[0],
             "📋 Список ждёт: позиция 1 из 2 — «колодки». Напишите «дальше», чтобы продолжить подбор.")
+        status.headReady = true
+        status.canHop = true
+        let (hopLine, hops) = describeListWhileAnswering(status)
+        @Expect("${hopLine}|${hops}", "✅ Варианты готовы: позиция 1 из 2 — «колодки». Показываю.|true")
+        status.canHop = false
+        status.headShownElsewhere = true
+        @Expect(describeListWhileAnswering(status)[0].startsWith("🔎 Продолжаю подбор по списку — покажу"), true)
+        status.headShownElsewhere = false
+        status.headReady = false
+        status.searching = true
+        status.readyCount = 1
+        @Expect(describeListWhileAnswering(status)[0].contains("готово 1 из 2"), true)
+        @Expect(preparedChatIdFor(42), Some("9000000000000000042"))
+        @Expect(preparedChatIdFor(0).isNone(), true)
+        @Expect(claimPreparedRelease("test:1"), true)
+        @Expect(claimPreparedRelease("test:1"), false)
+        releasePreparedClaim("test:1")
+        @Expect(preparedReleaseClaimed("test:1"), false)
         let nudge = planner.plan(plannerTurn(row, "дальше", "Готово"))
         @Expect(nudge.forcedTool, Some(SCRAPE_TOOL))
         let tags = ArrayList<String>(["[SYSTEM_META: search_vin=\"X\"]"])

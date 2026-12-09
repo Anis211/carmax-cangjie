@@ -80,18 +80,6 @@ func queueHasQuery(queue: ?PartQueue, name: String): Bool {
     queue.map { q: PartQueue => q.items |> any { item: QueueItem => sameQuery(item.query, name) } } ?? false
 }
 
-public func describeListWhileAnswering(queue: PartQueue): String {
-    let head = queue.current() ?? return ""
-    let place = if (queue.total >= 2) { "позиция ${head.position + 1} из ${queue.total} — «${head.query}»" } else {
-        "«${head.query}»"
-    }
-    if (head.status == "searched") {
-        "📋 Список: ${place} ждёт вашего выбора — ответьте номером варианта."
-    } else {
-        "📋 Список ждёт: ${place}. Напишите «дальше», чтобы продолжить подбор."
-    }
-}
-
 func keepState(plan: CartPlan, queue: ?PartQueue, cart: ?Cart): CartPlan {
     plan.queue = queue
     plan.cart = cart

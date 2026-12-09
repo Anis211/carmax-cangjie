@@ -92,6 +92,7 @@ public class MaxibotTurn {
     public var photoPart = ""
     public var selection: ?JsonObject = None
     public var vehicle: ?VehicleGate = None
+    public var prepared: ?PreparedSearch = None
 
     public MaxibotTurn(chatId: String, texts: Array<String>, images: Array<String>, userId!: ?Int64 = None,
         args!: JsonObject = JsonObject(), baseUrl!: String = "", ip!: String = "") {
@@ -477,8 +478,12 @@ public class Maxibot {
 
     public func answer(turn: MaxibotTurn): MaxibotReply {
         let client = agent() ?? throw AiError(500, "AI clients failed to initialize")
-        client.turnDeadline = MonoTime.now() + turnBudget()
+        let turnEnd = MonoTime.now() + turnBudget()
+        client.turnDeadline = turnEnd
         turn.progress("understanding_request")
+        if (let Some(envelope) <- turn.prepared && envelope.vin != "") {
+            turn.vehicle = preparedGate(envelope)
+        }
         if (let Some(gated) <- gateVehicle(turn)) {
             return gated
         }
@@ -512,7 +517,7 @@ public class Maxibot {
         let loyalty = loyaltyPercentOf(db, turn.userId)
         var plan = CartPlan()
         plan.chatRowId = chatRow
-        if (settled.isNone() && statusIntent.isNone() && !forceSearch) {
+        if (settled.isNone() && statusIntent.isNone() && !forceSearch && turn.prepared.isNone()) {
             let plannerText = if (photo.parts.size >= 2) {
                 numberedPartList(photo.parts.toArray() |> map { part: (String, String) => part[0] } |> collectArray)
             } else {
@@ -542,6 +547,27 @@ public class Maxibot {
             if (let Some(row) <- chatRow) {
                 resumeQueueHead(plan, row, query)
             }
+        }
+        let listing = if (turn.prepared.isNone() && (plan.forcedTool == Some(SCRAPE_TOOL) || resumedQuery.isSome())) {
+            releasePrepared(turn, plan, stored, messages, lastText, client, turnEnd)
+        } else {
+            ListRelease()
+        }
+        if (let Some(ready) <- listing.answer) {
+            return answerFromPrepared(turn, plan, listing, ready, userText)
+        }
+        if (let Some((query, total, readyCount)) <- listing.stillRunning) {
+            let waiting = MaxibotReply("🔎 Ещё подбираю варианты по списку: готово ${readyCount} из ${total}. Покажу, как только будут " +
+                "готовы.")
+            let row = plan.chatRowId ?? 0
+            if (claimPreparedRelease("wait:${row}:${query}")) {
+                waiting.autoContinue = jsonOf([("reason", JsonString("queue_resume")), ("query", JsonString(query))])
+            }
+            let carriedTags = ArrayList<String>()
+            carryPendingTags(carriedTags, lastAssistant)
+            saveTurn(turn.chatId, userText, withTags(waiting.text, carriedTags.toArray()))
+            releaseListClaim(listing)
+            return waiting
         }
         let notices = ArrayList<String>(plan.notices)
         let tags = ArrayList<String>()
@@ -627,6 +653,7 @@ public class Maxibot {
             case Some(categories) => preResolvedStatusCall(categories)
             case None where backendTool.isSome() => preResolvedCall(backendTool.getOrThrow(), plan.forcedArgs)
             case None where suppliedExpansion => preResolvedSearchCall(jsonText(turn.args, "partName1").trimAscii())
+            case None where turn.prepared.isSome() => preResolvedSearchCall(jsonText(turn.args, "partName1"))
             case None where bareName.isSome() => preResolvedSearchCall(bareName.getOrThrow())
             case None => routeWithModel(client, messages, forced ?? jevCustomerTool(lastText, turn.imageCount > 0))
         }
@@ -686,6 +713,9 @@ public class Maxibot {
                     if (searched.searchAttempted) {
                         if (let Some(item) <- plan.activeQueueItem) {
                             autoContinue = advanceQueue(plan, item, searched, notices) ?? autoContinue
+                            if (searched.searchedArticle.isSome()) {
+                                prepareRestOfList(turn, plan, item, searched.activeVin ?? "", stored, messages, lastText, client)
+                            }
                         }
                     }
                     let searchedReply = MaxibotReply(match (searched.toolResult) {
@@ -765,8 +795,14 @@ public class Maxibot {
             footers.add(buildListProposalReminder(items))
         } else if (let Some(part) <- plan.partUnavailableOpen && !searchedThisTurn) {
             footers.add(buildPartUnavailableReminder(part.name))
-        } else if (let Some(queue) <- plan.queue && plan.sideTurn && !searchedThisTurn) {
-            footers.add(describeListWhileAnswering(queue))
+        } else if (plan.sideTurn && !searchedThisTurn) {
+            if (let Some(status) <- sideTurnStatus(turn, plan, stored, messages, lastText, client)) {
+                let (line, hop) = describeListWhileAnswering(status)
+                footers.add(line)
+                if (hop) {
+                    autoContinue = ("queue_resume", status.query)
+                }
+            }
         }
         let ours = ArrayList<String>(notices)
         ours.add(all: footers)
@@ -786,6 +822,7 @@ public class Maxibot {
             carryPendingTags(tags, lastAssistant)
         }
         saveTurn(turn.chatId, userText, withTags(reply.text, tags.toArray()))
+        releaseListClaim(listing)
         if (let Some((reason, query)) <- autoContinue) {
             reply.autoContinue = jsonOf([("reason", JsonString(reason)), ("query", JsonString(query))])
         }
@@ -871,6 +908,199 @@ public class Maxibot {
             return fail(422, "Could not identify a part from the images")
         }
         ok(jsonOf([("partName", JsonString(found.partName))]))
+    }
+
+    func runPrepared(hidden: MaxibotTurn): MaxibotReply {
+        answer(hidden)
+    }
+
+    func listEnvelope(turn: MaxibotTurn, chatRow: Int64, stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>,
+        lastText: String, client: ChatAgent): ?PreparedSearch {
+        let envelope = PreparedSearch()
+        envelope.userId = turn.userId
+        envelope.repairDiscountPercent = readChatRepairDiscount(db, chatRow)
+        let own = turn.vehicle.flatMap { gate: VehicleGate => gate.selection }.flatMap { chosen: VehicleOverride => chosen.vin } ??
+            readActiveCarVin(stored) ?? ""
+        if (own != "") {
+            envelope.vin = own
+            return envelope
+        }
+        if (let Some(decision) <- turn.vehicle.flatMap { gate: VehicleGate => gate.decision } && decision.vin != "") {
+            envelope.vin = decision.vin
+            envelope.vinKind = if (decision.kind == "reference") { "reference" } else { "customer" }
+            return envelope
+        }
+        let described = describedCarFor(carFromConversation(stored, lastText), { =>
+            describeSearchCar([], messages, client, catalogMatchModel()) }) ?? return None
+        if (described.engine == "") {
+            described.engine = engineAnswerFromHistory(stored, lastText) ?? ""
+        }
+        let engineAsked = described.engineUnknown || askedEngineVolumeLast(stored)
+        if (let Some((_, vin)) <- findReferenceForDescribedCar(db, described, engineAsked: engineAsked)) {
+            envelope.vin = vin
+            envelope.vinKind = "reference"
+            return envelope
+        }
+        if (!describedCarComplete(described, engineAsked: engineAsked)) {
+            return None
+        }
+        envelope.car = described.context()
+        envelope
+    }
+
+    func repairSettled(chatRow: Int64): Bool {
+        let status = readRepairDiscountPrompt(db, chatRow).status
+        status == "accepted" || status == "declined"
+    }
+
+    func unpreparedItems(queue: PartQueue): Array<QueueItem> {
+        queue.items |> filter { item: QueueItem =>
+            item.status == "pending" && preparedSearchInFlight(item.id).isNone() && readPreparedSearch(db, item.id).isNone()
+        } |> collectArray
+    }
+
+    func releasePrepared(turn: MaxibotTurn, plan: CartPlan, stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>,
+        lastText: String, client: ChatAgent, turnEnd: MonoTime): ListRelease {
+        let release = ListRelease()
+        let head = plan.activeQueueItem ?? return release
+        let chatRow = plan.chatRowId ?? return release
+        let queue = plan.queue ?? return release
+        if (claimPreparedRelease(head.id.toString())) {
+            release.claimed = head.id
+        }
+        try {
+            let envelope = listEnvelope(turn, chatRow, stored, messages, lastText, client) ?? return release
+            if (!repairSettled(chatRow)) {
+                return release
+            }
+            release.vinKind = envelope.vinKind
+            release.listStart = plan.prepareQueue || (queue.items |> all { item: QueueItem => item.status == "pending" })
+            let waitUntil = turnEnd - PREPARED_WAIT_MARGIN
+            let toPrepare = unpreparedItems(queue)
+            if (!toPrepare.isEmpty()) {
+                turn.progress("vendor_lookup")
+            }
+            prepareQueueSearches(toPrepare, envelope, { hidden: MaxibotTurn => runPrepared(hidden) },
+                waitUntil: if (release.listStart) { waitUntil } else { MonoTime.now() })
+            waitForPrepared(head.id, waitUntil)
+            match (readPreparedSearch(db, head.id)) {
+                case Some(ready) where preparedSearchInFlight(head.id).isNone() =>
+                    release.answer = ready
+                    release.vin = if (envelope.vinKind == "reference") { "" } else { envelope.vin }
+                    turn.progress("offers_assembly")
+                case _ where preparedSearchInFlight(head.id).isSome() =>
+                    let readyCount = (queue.items |> filter { item: QueueItem =>
+                        item.status != "pending" || readPreparedSearch(db, item.id).isSome() } |> collectArray).size
+                    release.stillRunning = (head.query, queue.total, readyCount)
+                case _ => ()
+            }
+        } catch (e: Exception) {
+            println("[UserQuestion] prepared search release failed (${e.message})")
+            release.answer = None
+        }
+        release
+    }
+
+    func answerFromPrepared(turn: MaxibotTurn, plan: CartPlan, listing: ListRelease, ready: PreparedAnswer, userText: String):
+        MaxibotReply {
+        let head = plan.activeQueueItem.getOrThrow()
+        let chatRow = plan.chatRowId.getOrThrow()
+        let total = plan.queue.map { queue: PartQueue => queue.total } ?? 1
+        let notices = ArrayList<String>()
+        if (listing.listStart && total >= 2) {
+            notices.add("✅ Подобрал и проверил варианты по всем позициям (${total}). Показываю по очереди — выберите вариант для каждой.")
+        }
+        notices.add(all: plan.notices)
+        notices.add(stripSystemMetaTags(ready.text))
+        if (listing.listStart && listing.vinKind == "reference") {
+            notices.add(REFERENCE_SEARCH_NOTE)
+        }
+        var autoContinue: ?JsonObject = None
+        match (adoptPreparedSearch(db, ready, chatRow)) {
+            case Some(article) => setQueueItemStatus(db, head.id, "searched", searchedArticle: article)
+            case None =>
+                setQueueItemStatus(db, head.id, "skipped")
+                let next = getPartQueue(db, chatRow).flatMap { queue: PartQueue => queue.current() }
+                if (let Some(pending) <- next) {
+                    autoContinue = jsonOf([("reason", JsonString("queue_advance_after_miss")), ("query", JsonString(pending.query))])
+                }
+        }
+        let reply = MaxibotReply(sanitizeClientText(String.join(notices.toArray() |> map { part: String => part.trimAscii() } |>
+            filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"), shownArticles: shownArticles(
+            ArrayList<JsonObject>(), notices.toArray())))
+        reply.rendered = true
+        reply.autoContinue = autoContinue
+        if (let Some(tag) <- readOfferNavTag(ready.text)) {
+            if (let Some(view) <- loadOfferNav(db, tag.id).flatMap { snapshot: OfferNavSnapshot =>
+                renderOfferNavLevel(snapshot, tag.level) }) {
+                reply.offerNav = view.descriptor(tag.id)
+            }
+        }
+        let tags = ArrayList<String>()
+        carryPendingTags(tags, ready.text)
+        tags.add(activeCarTag(listing.vin))
+        saveTurn(turn.chatId, userText, withTags(reply.text, tags.toArray()))
+        deletePreparedChats(db, [head.id])
+        releaseListClaim(listing)
+        reply
+    }
+
+    func releaseListClaim(listing: ListRelease): Unit {
+        if (let Some(itemId) <- listing.claimed) {
+            releasePreparedClaim(itemId.toString())
+        }
+    }
+
+    func prepareRestOfList(turn: MaxibotTurn, plan: CartPlan, searched: QueueItem, searchedVin: String,
+        stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>, lastText: String, client: ChatAgent): Unit {
+        let chatRow = plan.chatRowId ?? return
+        let queue = getPartQueue(db, chatRow) ?? return
+        let remaining = unpreparedItems(queue) |> filter { item: QueueItem => item.id != searched.id } |> collectArray
+        if (remaining.isEmpty() || !repairSettled(chatRow)) {
+            return
+        }
+        let envelope = if (searchedVin != "") {
+            let own = PreparedSearch()
+            own.userId = turn.userId
+            own.vin = searchedVin
+            own.repairDiscountPercent = readChatRepairDiscount(db, chatRow)
+            Some(own)
+        } else {
+            listEnvelope(turn, chatRow, stored, messages, lastText, client)
+        }
+        if (let Some(found) <- envelope) {
+            prepareQueueSearches(remaining, found, { hidden: MaxibotTurn => runPrepared(hidden) })
+        }
+    }
+
+    func sideTurnStatus(turn: MaxibotTurn, plan: CartPlan, stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>,
+        lastText: String, client: ChatAgent): ?ListStatus {
+        let chatRow = plan.chatRowId ?? return None
+        let queue = plan.queue ?? return None
+        let head = queue.current() ?? return None
+        let status = ListStatus()
+        try {
+            let pending = queue.items |> filter { item: QueueItem => item.status == "pending" } |> collectArray
+            let ready = (pending |> filter { item: QueueItem => preparedReady(db, item) } |> collectArray).size
+            let canPrepare = repairSettled(chatRow) && !pending.isEmpty()
+            let envelope = if (canPrepare) { listEnvelope(turn, chatRow, stored, messages, lastText, client) } else { None<PreparedSearch> }
+            if (let Some(found) <- envelope) {
+                prepareQueueSearches(unpreparedItems(queue), found, { hidden: MaxibotTurn => runPrepared(hidden) })
+            }
+            status.total = queue.total
+            status.position = head.position + 1
+            status.query = head.query
+            status.awaitingPick = head.status == "searched"
+            status.headReady = head.status == "pending" && preparedReady(db, head)
+            status.headShownElsewhere = preparedReleaseClaimed(head.id.toString())
+            status.readyCount = ready + (queue.items |> filter { item: QueueItem => item.status != "pending" } |> collectArray).size
+            status.searching = pending.size > ready && envelope.isSome()
+            status.canHop = status.headReady && !status.headShownElsewhere && claimPreparedRelease("hop:${chatRow}:${head.query}")
+        } catch (e: Exception) {
+            println("[UserQuestion] side-turn list status failed (${e.message})")
+            return None
+        }
+        status
     }
 
     func resumeQueueHead(plan: CartPlan, chatRow: Int64, query: String): Unit {
@@ -1646,6 +1876,27 @@ func jsonStrings(value: ?JsonValue): Array<String> {
             collectArray
         case _ => []
     }
+}
+
+
+class ListRelease {
+    var answer: ?PreparedAnswer = None
+    var stillRunning: ?(String, Int64, Int64) = None
+    var claimed: ?Int64 = None
+    var listStart = false
+    var vinKind = "customer"
+    var vin = ""
+}
+
+func preparedGate(envelope: PreparedSearch): VehicleGate {
+    let decision = VehicleDecision()
+    decision.vin = envelope.vin
+    decision.kind = if (envelope.vinKind == "reference") { "reference" } else { "user_vin" }
+    decision.persistVin = envelope.vinKind != "reference"
+    let gate = VehicleGate()
+    gate.override.mode = "decision"
+    gate.override.decision = decision
+    gate
 }
 
 func metaTagKey(tag: String): String {

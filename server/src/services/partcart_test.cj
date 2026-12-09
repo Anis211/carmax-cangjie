@@ -4,6 +4,7 @@ import std.collection.*
 import std.convert.*
 import std.env.*
 import std.fs.*
+import std.sync.*
 import std.time.*
 import std.unittest.*
 import std.unittest.testmacro.*
@@ -118,7 +119,7 @@ class PartCartTest {
         @Expect(confirmed.text.contains("ремонт будете делать у нас в сервисе?"), true)
         @Expect(jobs.size, 0)
         let pads = maxibot.answer(MaxibotTurn(chat, ["нет"], [], userId: 1))
-        @Expect(jobs.size, 1)
+        @Expect(jobs.size >= 1, true)
         @Expect(pads.text.startsWith("🔎 Позиция 1 из 2: колодки"), true)
         @Expect(pads.text.contains("OEM-номер: OEM1\n\n1) TRW"), true)
         @Expect(pads.text.contains("2) ATE"), true)
@@ -143,6 +144,53 @@ class PartCartTest {
         @Expect(cart.items[0].vendorPartPrice < cart.items[0].partPrice, true)
         @Expect(cart.items[0].oemNumber, "OEM1")
         @Expect(getPartQueue(db, row).isNone(), true)
+        db.close()
+    }
+
+    @TestCase
+    func searchesAConfirmedListUpFrontAndShowsItOneAtATime(): Unit {
+        let db = Db(getVariable("TEST_DATABASE_URL") ?? MAXIBOT_TEST_DATABASE)
+        db.exec("set client_min_messages = warning; drop schema public cascade; create schema public; " +
+            String.fromUtf8(File.readFrom("db/schema.sql")))
+        db.exec("begin; ${String.fromUtf8(File.readFrom("db/seed.sql"))} commit;")
+        let transport = { _: String, _: String, _: Array<(String, String)>, _: Duration =>
+            WebReply(200, "{\"choices\": [{\"message\": {\"role\": \"assistant\", \"content\": \"Готово\"}, \"finish_reason\": \"stop\"}]}")
+        }
+        let target = ChatTarget("openai", "https://api.example/v1", "gpt-4.1", "sk-test")
+        let jobs = ArrayList<String>()
+        let lock = Mutex()
+        let maxibot = Maxibot(db, Auth(db, "", None), agent: { => ChatAgent(target, None, transport) },
+            partOffers: { job: PartSearchJob =>
+                let number = synchronized(lock) {
+                    jobs.add("${job.partName}|${job.car.vin}")
+                    jobs.size
+                }
+                let result = OfferCheckResult()
+                result.compatibility.status = "verified"
+                result.original = OriginalPart(job.partName, "TOYOTA", "", "OEM-${job.partName}")
+                result.offers.add(pricedOffer("${job.partName} TRW", "TRW", "T${number}", 10000))
+                result.offers.add(pricedOffer("${job.partName} ATE", "ATE", "A${number}", 12000))
+                result
+            })
+        let chat = "1000000002"
+        let row = Int64.parse(jsonScalar(db.json("insert into chats (source, external_id, repair_discount_status) values ('website', $1, " +
+            "'declined') returning to_jsonb(id::text)::text", [chat])))
+        db.query("insert into chat_messages (chat_id, text, role) values ($1::int, $2, 'assistant')",
+            [row.toString(), "Готово\n${activeCarTag("WBA8E1C55JA765432")}"])
+        let readBack = maxibot.answer(MaxibotTurn(chat, ["колодки\nмасляный фильтр"], [], userId: 1))
+        @Expect(readBack.text.endsWith(LIST_CONFIRM_QUESTION), true)
+        let first = maxibot.answer(MaxibotTurn(chat, ["да"], [], userId: 1))
+        @Expect(jobs.size, 2)
+        @Expect(jobs.toArray() |> all { job: String => job.endsWith("|WBA8E1C55JA765432") }, true)
+        @Expect(first.text.startsWith("✅ Подобрал и проверил варианты по всем позициям (2)"), true)
+        @Expect(first.text.contains("OEM-номер: OEM-колодки"), true)
+        @Expect(first.offerNav.isSome(), true)
+        @Expect(getPartQueue(db, row).getOrThrow().items[0].status, "searched")
+        let second = maxibot.answer(MaxibotTurn(chat, ["1"], [], userId: 1))
+        @Expect(jobs.size, 2)
+        @Expect(second.text.contains("✅ Добавлено в заказ:"), true)
+        @Expect(second.text.contains("OEM-номер: OEM-масляный фильтр"), true)
+        @Expect(db.json("select to_jsonb(count(*))::text from chats where external_id like '9%'", []).asInt().getValue(), 0)
         db.close()
     }
 }

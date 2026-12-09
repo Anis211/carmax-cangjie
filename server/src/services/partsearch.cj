@@ -176,7 +176,9 @@ public class PartSearch {
             return reply
         }
         let discount = readRepairDiscountPrompt(db, chatRowId)
-        if (discount.status == "asked") {
+        if (turn.prepared.isSome()) {
+            ()
+        } else if (discount.status == "asked") {
             answerRepairDiscountPrompt(db, chatRowId, "declined", nonce: discount.nonce)
         } else if (discount.status == "unasked") {
             if (let Some(nonce) <- openRepairDiscountPrompt(db, chatRowId, resolved.gatedName)) {
@@ -192,6 +194,9 @@ public class PartSearch {
         if (direct) {
             car.vin = resolved.vin
             car.kind = "article"
+        } else if (let Some(described) <- turn.prepared.flatMap { envelope: PreparedSearch => envelope.car }) {
+            car.kind = "described"
+            car.described = described
         } else if (let Some(decision) <- gateDecision) {
             car.vin = decision.vin
             car.kind = decision.kind
@@ -304,7 +309,8 @@ public class PartSearch {
         let original = result.original
         reply.vendorTierArticle = original.article
         reply.searchedArticle = original.article
-        let percent = readChatRepairDiscount(db, chatRowId)
+        let percent = turn.prepared.map { envelope: PreparedSearch => envelope.repairDiscountPercent } ??
+            readChatRepairDiscount(db, chatRowId)
         let view = buildClientOfferView(analogs, loyaltyPercentOf(db, turn.userId))
         let firstEnd = clientPageEnd(0, OFFER_PAGE_SIZE, view.offers.size, view.preferredCount)
         saveSearchResult(db, chatRowId, original, analogs, view.offers.size, firstEnd)
