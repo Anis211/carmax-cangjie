@@ -17,7 +17,7 @@ public const ACCOUNT_STREAM = "/api/account/events/stream"
 public const ADMIN_STREAM = "/api/admin/events/stream"
 
 public let EVENT_TYPES: Array<String> = ["booking.created", "booking.updated", "intake.updated", "order.created",
-    "order.updated", "session.updated", "notification.created"]
+    "order.updated", "session.updated", "notification.created", "customer.updated"]
 
 public class Events {
     let lock = Mutex()

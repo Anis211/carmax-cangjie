@@ -25,7 +25,7 @@ main(args: Array<String>): Unit {
     let events = Events()
     let account = Account(db, auth, events)
     let maxibot = Maxibot(db, auth, events: events)
-    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, account, maxibot), auth, events,
+    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, events, account, maxibot), auth, events,
         account, maxibot))
         .build()
     println("carmax-server listening on 0.0.0.0:${PORT}")
@@ -40,7 +40,7 @@ func prepare(db: Db): Unit {
     }
 }
 
-func routes(db: Db, auth: Auth, account: Account, maxibot: Maxibot): Router {
+func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxibot): Router {
     let router = Router()
     auth.register(router)
     account.register(router)
@@ -53,6 +53,7 @@ func routes(db: Db, auth: Auth, account: Account, maxibot: Maxibot): Router {
     maxibot.register(router)
     ProductDetails(db).register(router)
     MaxiChat(db, auth).register(router)
+    AdminCustomers(db, auth, events).register(router)
     router.get("/api/health", { _ =>
         let data = JsonObject()
         data.put("service", JsonString("carmax-server"))
