@@ -686,3 +686,85 @@ create table if not exists maxi_messages (
     created_at timestamptz not null default now()
 );
 create index if not exists maxi_messages_chat_created_idx on maxi_messages (chat_id, created_at);
+
+create table if not exists homepage_banners (
+    id integer generated always as identity primary key,
+    public_id uuid not null default gen_random_uuid(),
+    seed_key text,
+    title text not null check (char_length(title) between 1 and 80),
+    alt_text text not null check (char_length(alt_text) between 1 and 300),
+    destination text not null check (destination in ('discount_card', 'catalog', 'garage', 'booking', 'orders', 'visits', 'maxibot')),
+    status text not null default 'draft' check (status in ('draft', 'published')),
+    sort_order integer not null default 0,
+    desktop_key text not null,
+    desktop_mime text not null,
+    desktop_width integer not null,
+    desktop_height integer not null,
+    desktop_bytes bigint,
+    mobile_key text,
+    mobile_mime text,
+    mobile_width integer,
+    mobile_height integer,
+    mobile_bytes bigint,
+    published_at timestamptz,
+    published_by text,
+    created_by text,
+    updated_by text,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    check (desktop_key like 'banners/%' and (mobile_key is null or mobile_key like 'banners/%')),
+    check (mobile_key is null or (mobile_mime is not null and mobile_width is not null and mobile_height is not null))
+);
+create unique index if not exists homepage_banners_public_id_idx on homepage_banners (public_id);
+create unique index if not exists homepage_banners_seed_key_idx on homepage_banners (seed_key);
+create index if not exists homepage_banners_feed_idx on homepage_banners (status, sort_order);
+insert into homepage_banners (seed_key, title, alt_text, destination, status, sort_order, desktop_key, desktop_mime, desktop_width,
+    desktop_height, desktop_bytes, published_at, published_by, created_by, updated_by) values
+    ('carmax-loyalty-15', 'Скидка до 15% постоянным клиентам', 'Carmax: скидка до 15% для постоянных клиентов на запчасти и работы. Уровни скидочной карты: Старт 2%, Серебро 5%, Золото 8%, Платина 11%, Максимум 15%. Ваша скидочная карта — в личном кабинете.', 'discount_card', 'published', 0, 'banners/seed/carmax-loyalty-15.png', 'image/png', 1983, 793, 2217479, now(), 'seed', 'seed', 'seed'),
+    ('carmax-parts-install-5', 'Запчасти + установка: −5% на запчасти', 'Carmax: запчасти плюс установка — скидка 5% на запчасти. Покупайте запчасти в Carmax и устанавливайте в нашем сервисе. Подобрать запчасти.', 'catalog', 'published', 1, 'banners/seed/carmax-parts-install-5.png', 'image/png', 1959, 803, 2019181, now(), 'seed', 'seed', 'seed'),
+    ('carmax-second-car-5', 'Второй автомобиль в семье: −5% на работы', 'Carmax: второй автомобиль в семье — скидка 5% на работы. Привезите второй автомобиль вашей семьи на обслуживание в Carmax. Записаться на сервис.', 'booking', 'published', 2, 'banners/seed/carmax-second-car-5.png', 'image/png', 1983, 793, 2289037, now(), 'seed', 'seed', 'seed')
+on conflict (seed_key) do nothing;
+
+create table if not exists stories (
+    id integer generated always as identity primary key,
+    public_id uuid not null default gen_random_uuid(),
+    title text check (title is null or char_length(title) <= 80),
+    status text not null default 'draft' check (status in ('draft', 'processing', 'ready', 'published', 'failed')),
+    error text,
+    original_key text,
+    original_mime text,
+    original_bytes bigint,
+    original_name text,
+    playback_key text,
+    playback_mime text,
+    playback_bytes bigint,
+    poster_key text,
+    poster_time_ms integer,
+    duration_ms integer,
+    width integer,
+    height integer,
+    video_codec text,
+    audio_codec text,
+    processing_owner text,
+    processing_until timestamptz,
+    processing_attempts integer not null default 0,
+    publish_requested boolean not null default false,
+    sort_order integer not null default 0,
+    published_at timestamptz,
+    published_by text,
+    created_by text,
+    updated_by text,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    check (status <> 'published' or (playback_key is not null and poster_key is not null and published_at is not null))
+);
+create unique index if not exists stories_public_id_idx on stories (public_id);
+create index if not exists stories_feed_idx on stories (status, sort_order, published_at);
+
+create table if not exists story_views (
+    story_id integer not null references stories (id) on delete cascade,
+    account_id integer not null references users (id) on delete cascade,
+    viewed_at timestamptz not null default now(),
+    primary key (story_id, account_id)
+);
+create index if not exists story_views_account_idx on story_views (account_id);

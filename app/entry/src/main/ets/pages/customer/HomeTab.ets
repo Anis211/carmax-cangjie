@@ -9,6 +9,7 @@ import {
 import { AppButton } from '../../components/AppButton';
 import { Card } from '../../components/Card';
 import { StatusPill } from '../../components/StatusPill';
+import { HomeShowcase } from '../../components/HomeShowcase';
 
 const MASCOT_SIZE = 72;
 const STAT_MIN_WIDTH = 150;
@@ -254,6 +255,7 @@ export struct HomeTab {
 
   build() {
     Column({ space: GAP }) {
+      HomeShowcase({ selectTab: this.selectTab })
       if (this.inFlight().sessions.length + this.inFlight().visits.length + this.inFlight().orders.length > 0) {
         this.priorityCarousel(this.inFlight())
       } else {

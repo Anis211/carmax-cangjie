@@ -27,9 +27,10 @@ public class Request {
     let authorization: String
     public let ip: String
     public let baseUrl: String
+    let headerValues: HashMap<String, String>
 
     public init(method: String, path: String, body: String, params: HashMap<String, String>, query: String,
-        authorization: String, ip: String, baseUrl!: String = "") {
+        authorization: String, ip: String, baseUrl!: String = "", headers!: HashMap<String, String> = HashMap<String, String>()) {
         this.method = method
         this.path = path
         this.body = body
@@ -38,6 +39,11 @@ public class Request {
         this.authorization = authorization
         this.ip = ip
         this.baseUrl = baseUrl
+        this.headerValues = headers
+    }
+
+    public func header(name: String): ?String {
+        headerValues.get(name)
     }
 
     public func param(name: String): String {
@@ -164,16 +170,18 @@ public class Router {
     }
 
     public func handle(method: String, path: String, body: String, query!: String = "",
-        authorization!: String = "", ip!: String = "", baseUrl!: String = ""): Response {
+        authorization!: String = "", ip!: String = "", baseUrl!: String = "",
+        headers!: HashMap<String, String> = HashMap<String, String>()): Response {
         let segments = splitPath(path)
         var pathExists = false
         for (route in routes) {
             if (let Some(params) <- route.matches(segments)) {
-                if (route.method != method) {
+                if (route.method != method && !(method == "HEAD" && route.method == "GET")) {
                     pathExists = true
                     continue
                 }
-                return run(route.handler, Request(method, path, body, params, query, authorization, ip, baseUrl: baseUrl))
+                return run(route.handler, Request(method, path, body, params, query, authorization, ip, baseUrl: baseUrl,
+                    headers: headers))
             }
         }
         if (pathExists) {

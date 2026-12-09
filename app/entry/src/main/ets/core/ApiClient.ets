@@ -266,3 +266,35 @@ export function openStream(path: string, onEvent: (name: string) => void, onEnd:
     client.destroy();
   };
 }
+
+export function authHeaders(): Record<string, string> {
+  const token = AppStorage.get<string>('token') ?? '';
+  const headers: Record<string, string> = {};
+  if (token !== '') {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+export function serverUrl(path: string): string {
+  return `${AppStorage.get<string>('serverUrl')}${path}`;
+}
+
+export async function fetchBytes(path: string): Promise<ArrayBuffer> {
+  const client = http.createHttp();
+  try {
+    const response = await client.request(serverUrl(path), {
+      method: http.RequestMethod.GET,
+      header: authHeaders(),
+      expectDataType: http.HttpDataType.ARRAY_BUFFER,
+      connectTimeout: TIMEOUT_MS,
+      readTimeout: UPLOAD_TIMEOUT_MS
+    });
+    if (response.responseCode !== 200) {
+      throw new ApiError(UNREACHABLE, {});
+    }
+    return response.result as ArrayBuffer;
+  } finally {
+    client.destroy();
+  }
+}

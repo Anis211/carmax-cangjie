@@ -49,6 +49,7 @@ func routes(db: Db, auth: Auth, account: Account, maxibot: Maxibot): Router {
     Search(db, auth).register(router)
     CatalogService(db, auth, account).register(router)
     CartService(db, auth, account).register(router)
+    Showcase(db, auth).register(router)
     maxibot.register(router)
     ProductDetails(db).register(router)
     MaxiChat(db, auth).register(router)
@@ -100,8 +101,15 @@ class Api <: HttpRequestDistributor {
                 }
                 return
             }
+            let forwarded = HashMap<String, String>()
+            for (name in ["range", "if-none-match"]) {
+                if (let Some(value) <- request.headers.getFirst(name)) {
+                    forwarded[name] = value
+                }
+            }
             respond(ctx, router.handle(request.method, path, StringReader(request.body).readToEnd(),
-                query: request.url.rawQuery ?? "", authorization: authorization, ip: ip, baseUrl: baseUrl(request)))
+                query: request.url.rawQuery ?? "", authorization: authorization, ip: ip, baseUrl: baseUrl(request),
+                headers: forwarded))
         })
     }
 

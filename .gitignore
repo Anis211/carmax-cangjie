@@ -8,3 +8,4 @@ local.properties
 .env
 .venv/
 __pycache__/
+server/storage/

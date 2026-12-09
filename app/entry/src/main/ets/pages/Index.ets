@@ -14,6 +14,8 @@ import { Vin } from './customer/Vin';
 import { Order } from './customer/Order';
 import { Maxibot } from './customer/Maxibot';
 import { MaxibotProduct } from './customer/MaxibotProduct';
+import { StoryPlayer } from './customer/StoryPlayer';
+import { StoryStart } from '../components/HomeShowcase';
 import { AdminShell } from './admin/AdminShell';
 import { CommandCenter } from './repair/CommandCenter';
 
@@ -77,6 +79,8 @@ struct Index {
       Maxibot()
     } else if (name === 'MaxibotProduct') {
       MaxibotProduct({ query: param as RowProductQuery })
+    } else if (name === 'StoryPlayer') {
+      StoryPlayer({ start: param as StoryStart })
     } else if (name === 'Repair') {
       CommandCenter()
     }
