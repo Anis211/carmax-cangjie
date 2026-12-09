@@ -180,7 +180,10 @@ public func prepareQueueSearches(items: Array<QueueItem>, envelope: PreparedSear
     let cursor = AtomicInt64(0)
     let done = AtomicInt64(0)
     for (_ in 0..min(prepareConcurrency(), pending.size)) {
+        let first = startPreparedSearch(pending[cursor.fetchAdd(1)], envelope, run)
         spawn {
+            first.map { running: Future<Bool> => running.get() }
+            done.fetchAdd(1)
             while (true) {
                 let index = cursor.fetchAdd(1)
                 if (index >= pending.size) {
