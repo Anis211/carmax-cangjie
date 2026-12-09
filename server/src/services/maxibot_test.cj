@@ -145,7 +145,9 @@ class MaxibotTest {
         let maxibot = Maxibot(db, Auth(db, "", None), agent: { => ChatAgent(target, None, transport) })
         @Expect(maxibot.answer(MaxibotTurn("424242", ["где вы находитесь?"], [])).text, "Мы на ул. Петрова 23")
         maxibot.answer(MaxibotTurn("424242", ["спасибо"], []))
-        let second = jsonObjects(seen[1].get("messages"))
+        let routing = seen |> filter { body: JsonObject => body.get("tools").isSome() } |> collectArray
+        @Expect(seen.size, 4)
+        let second = jsonObjects(routing[1].get("messages"))
         @Expect(second.size, 4)
         @Expect(jsonText(second[1], "content"), "где вы находитесь?")
         @Expect(jsonText(second[2], "role"), "assistant")

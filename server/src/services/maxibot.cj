@@ -655,7 +655,21 @@ public class Maxibot {
             case None where suppliedExpansion => preResolvedSearchCall(jsonText(turn.args, "partName1").trimAscii())
             case None where turn.prepared.isSome() => preResolvedSearchCall(jsonText(turn.args, "partName1"))
             case None where bareName.isSome() => preResolvedSearchCall(bareName.getOrThrow())
-            case None => routeWithModel(client, messages, forced ?? jevCustomerTool(lastText, turn.imageCount > 0))
+            case None =>
+                let named = firstSome(forced) { => jevCustomerTool(lastText, turn.imageCount > 0) }
+                let pendingState = SYSTEM_META_TAG.findAll(lastAssistant) |> any { tag: MatchData =>
+                    metaTagKey(tag.matchString()) != "search_vin" }
+                let lite = if (named.isNone() && liteConversationEnabled() && turn.imageCount == 0 &&
+                    (plan.sideTurn || (!plan.inFlight && !pendingState))) {
+                    runLiteConversation(client, stored, lastText, clock)
+                } else {
+                    None<LiteReply>
+                }
+                match (lite) {
+                    case Some(answered) where !answered.handoff =>
+                        jsonOf([("role", JsonString("assistant")), ("content", JsonString(answered.reply))])
+                    case _ => routeWithModel(client, messages, named)
+                }
         }
         if (jsonObjects(routed.get("tool_calls")).isEmpty() && ORDER_INTENT.find(lower(lastText)).isSome()) {
             messages.add(jsonOf([("role", JsonString("user")), ("content", JsonString(if (plan.inFlight) {
