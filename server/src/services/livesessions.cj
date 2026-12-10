@@ -776,22 +776,28 @@ let VISIT_ORDERS_DETAIL = "coalesce((select jsonb_agg(g.json order by g.at desc 
     "o.id where o.user_id = r.client_id and (o.reservation_id = r.id or i.status in ('ordered', 'shipped', 'received', " +
     "'installed')) group by o.id) g), '[]')"
 
+let VISIT_PAST_REPAIRS = "coalesce((select jsonb_agg(jsonb_build_object('id', pw.work_id, 'name', pw.service_type, " +
+    "'description', pw.description, 'cost', pw.cost, 'reservationId', pr.id, 'appointmentAt', pr.date) order by pr.date desc) " +
+    "from reservation_repair_works pw join reservations pr on pr.id = pw.reservation_id where pr.client_id = r.client_id and " +
+    "pr.id <> r.id and pw.status = 'completed'), '[]')"
+
+let VISIT_ESTIMATE = "(select jsonb_build_object('knownParts', v.parts, 'knownRepair', v.labour, 'knownTotal', v.parts + v.labour, " +
+    "'isPartial', v.pending_lines > 0, 'pendingCount', v.pending_lines, 'allFinal', v.pending_lines = 0) from visit_balances v " +
+    "where v.id = r.id)"
+
+let VISIT_PAYMENT = "(select jsonb_build_object('total', v.total, 'amountPaid', v.paid, 'outstanding', v.outstanding, " +
+    "'paymentRequired', v.outstanding > 0, 'discount', case when v.discount_percent > 0 and v.labour > 0 then " +
+    "jsonb_build_object('percent', v.discount_percent, 'saved', v.discount_saved) end, 'breakdown', jsonb_build_object(" +
+    "'unspecified', v.unspecified_paid, 'marked', v.marked_paid)) from visit_balances v where v.id = r.id)"
+
 let SESSION_DETAIL = "select (${SESSION_SUMMARY} || jsonb_build_object('assignedWorkers', coalesce((select jsonb_agg(" +
     "jsonb_build_object('id', cw.id, 'workerId', cw.worker_id, 'name', cw.name) order by cw.id) from workers cw where cw.id = " +
     "s.assigned_worker_id or cw.id in (select lsw.worker_id from live_session_workers lsw where lsw.session_id = s.id and " +
     "lsw.released_at is null) or cw.id in (select wk.assigned_worker_id from reservation_repair_works wk where wk.reservation_id = " +
     "r.id)), '[]'), 'schedule', case when r.id is not null then jsonb_build_object('date', r.date, 'startTime', r.start_time, " +
-    "'endTime', r.end_time) end, 'currentWork', ${VISIT_WORKS_DETAIL}, 'pastRepairs', coalesce((select jsonb_agg(" +
-    "jsonb_build_object('id', pw.work_id, 'name', pw.service_type, 'description', pw.description, 'cost', pw.cost, " +
-    "'reservationId', pr.id, 'appointmentAt', pr.date) order by pr.date desc) from reservation_repair_works pw join reservations pr " +
-    "on pr.id = pw.reservation_id where pr.client_id = r.client_id and pr.id <> r.id and pw.status = 'completed'), '[]'), " +
-    "'purchasedParts', ${VISIT_ORDERS_DETAIL}, 'estimate', (select jsonb_build_object('knownParts', v.parts, 'knownRepair', " +
-    "v.labour, 'knownTotal', v.parts + v.labour, 'isPartial', v.pending_lines > 0, 'pendingCount', v.pending_lines) " +
-    "from visit_balances v where v.id = r.id), 'payment', (select jsonb_build_object('total', v.total, 'amountPaid', v.paid, " +
-    "'outstanding', v.outstanding, 'paymentRequired', v.outstanding > 0, 'discount', case when v.discount_percent > 0 and " +
-    "v.labour > 0 then jsonb_build_object('percent', v.discount_percent, 'saved', v.discount_saved) end, 'breakdown', " +
-    "jsonb_build_object('unspecified', v.unspecified_paid, 'marked', v.marked_paid)) from visit_balances v where v.id = r.id), " +
-    "'notes', coalesce(to_jsonb(r.notes), '[]'::jsonb), 'pickup', jsonb_build_object('status', s.pickup_notification_status, " +
+    "'endTime', r.end_time) end, 'currentWork', ${VISIT_WORKS_DETAIL}, 'pastRepairs', ${VISIT_PAST_REPAIRS}, " +
+    "'purchasedParts', ${VISIT_ORDERS_DETAIL}, 'estimate', ${VISIT_ESTIMATE}, 'payment', ${VISIT_PAYMENT}, 'notes', " +
+    "coalesce(to_jsonb(r.notes), '[]'::jsonb), 'pickup', jsonb_build_object('status', s.pickup_notification_status, " +
     "'notifiedAt', s.pickup_notified_at)))::text ${SESSION_FROM} where s.id = $1::int"
 
 public func sessionDetail(db: Db, sessionId: Int64): ?JsonObject {

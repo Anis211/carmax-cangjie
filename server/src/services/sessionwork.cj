@@ -239,10 +239,12 @@ public func logRepairWork(db: Db, sessionId: Int64, input: WorkSubmission): (Int
     }
 }
 
+let RESERVATION_WORK_ROW = "jsonb_build_object('id', w.id, 'workId', w.work_id, 'status', w.status, 'costMinor', " +
+    "(w.cost * 100)::bigint, 'notificationStatus', w.notification_status, 'partCount', (select count(*) from " +
+    "reservation_repair_items p where p.reservation_repair_work_id = w.id))"
+
 func visitWork(db: Db, visit: ActiveVisit, workBusinessId: String): JsonObject {
-    let row = objectAt(db.json("select jsonb_build_object('id', w.id, 'workId', w.work_id, 'status', w.status, 'costMinor', " +
-        "(w.cost * 100)::bigint, 'notificationStatus', w.notification_status, 'partCount', (select count(*) from " +
-        "reservation_repair_items p where p.reservation_repair_work_id = w.id))::text from reservation_repair_works w " +
+    let row = objectAt(db.json("select ${RESERVATION_WORK_ROW}::text from reservation_repair_works w " +
         "where w.reservation_id = $1::int and w.work_id = $2 for update", [visit.reservationId.toString(), workBusinessId]))
     if (integer(row, "id").isNone()) {
         throw workspaceError(403, "repair_work_out_of_session", "Работа не относится к этому визиту")
@@ -250,48 +252,55 @@ func visitWork(db: Db, visit: ActiveVisit, workBusinessId: String): JsonObject {
     row
 }
 
-func correctWorkCost(db: Db, visit: ActiveVisit, work: JsonObject, costMinor: Int64, correctionKey: String): Unit {
-    let previous = integer(work, "costMinor") ?? 0
+public func rebaseWorkerCredit(db: Db, workBusinessId: String, previousMinor: Int64, costMinor: Int64): ?JsonObject {
     let ledger = objectAt(db.json("select jsonb_build_object('id', l.id, 'workerId', l.worker_id, 'completedAt', " +
         "l.complete_date)::text from worker_current_month_works l where l.work_id = $1 order by l.id limit 1 for update",
-        [jsonText(work, "workId")]))
-    let ledgerId = integer(ledger, "id") ?? return
+        [workBusinessId]))
+    let ledgerId = integer(ledger, "id") ?? return None
     let credit = workerCreditMinor(costMinor)
-    let delta = credit - workerCreditMinor(previous)
+    let delta = credit - workerCreditMinor(previousMinor)
     db.query("update worker_current_month_works set labor_cost = $2::numeric / 100 where id = $1::int",
         [ledgerId.toString(), credit.toString()])
     if (delta != 0) {
         db.query("update workers set total_earned = total_earned + $2::numeric / 100, updated_at = now() where id = $1::int",
             [jsonScalar(ledger.get("workerId")), delta.toString()])
     }
-    appendSessionEvent(db, visit.sessionId, "admin", "repair_work_cost_corrected", jsonOf([
-        ("workId", JsonString(jsonText(work, "workId"))), ("previousCost", JsonString(amountText(previous))),
+    jsonOf([("workId", JsonString(workBusinessId)), ("previousCost", JsonString(amountText(previousMinor))),
         ("cost", JsonString(amountText(costMinor))), ("workerId", ledger.get("workerId").getOrThrow()),
         ("workerCredit", JsonString(amountText(credit))), ("creditDelta", JsonString(if (delta < 0) {
             "-${amountText(-delta)}" } else { amountText(delta) })),
-        ("ledgerMonth", JsonString(ledgerMonth(db, jsonText(ledger, "completedAt"))))]),
-        externalEventId: "repair-work:cost-corrected:${correctionKey}")
+        ("ledgerMonth", JsonString(ledgerMonth(db, jsonText(ledger, "completedAt"))))])
+}
+
+func correctWorkCost(db: Db, visit: ActiveVisit, work: JsonObject, costMinor: Int64, correctionKey: String): Unit {
+    if (let Some(payload) <- rebaseWorkerCredit(db, jsonText(work, "workId"), integer(work, "costMinor") ?? 0, costMinor)) {
+        appendSessionEvent(db, visit.sessionId, "admin", "repair_work_cost_corrected", payload,
+            externalEventId: "repair-work:cost-corrected:${correctionKey}")
+    }
+}
+
+public func removeReservationWork(db: Db, work: JsonObject): Unit {
+    let blockers = ArrayList<String>()
+    if ((integer(work, "partCount") ?? 0) > 0) {
+        blockers.add("parts_attached")
+    }
+    if (jsonText(work, "notificationStatus") == "notified") {
+        blockers.add("client_notified")
+    }
+    if (!blockers.isEmpty()) {
+        throw workspaceError(409, "repair_work_delete_blocked", "Работу нельзя удалить",
+            details: jsonOf([("blockers", stringArray(blockers.toArray())), ("partCount", work.get("partCount").getOrThrow())]))
+    }
+    db.query("with removed as (delete from worker_current_month_works where work_id = $1 returning worker_id, labor_cost) " +
+        "update workers w set total_earned = w.total_earned - r.labor_cost, updated_at = now() from removed r " +
+        "where w.id = r.worker_id", [jsonText(work, "workId")])
+    db.query("delete from reservation_repair_works where id = $1::int", [jsonScalar(work.get("id"))])
 }
 
 public func deleteRepairWork(db: Db, sessionId: Int64, workBusinessId: String): Unit {
     db.transaction<Unit> {
         let visit = lockActiveVisit(db, sessionId)
-        let work = visitWork(db, visit, workBusinessId)
-        let blockers = ArrayList<String>()
-        if ((integer(work, "partCount") ?? 0) > 0) {
-            blockers.add("parts_attached")
-        }
-        if (jsonText(work, "notificationStatus") == "notified") {
-            blockers.add("client_notified")
-        }
-        if (!blockers.isEmpty()) {
-            throw workspaceError(409, "repair_work_delete_blocked", "Работу нельзя удалить",
-                details: jsonOf([("blockers", stringArray(blockers.toArray())), ("partCount", work.get("partCount").getOrThrow())]))
-        }
-        db.query("with removed as (delete from worker_current_month_works where work_id = $1 returning worker_id, labor_cost) " +
-            "update workers w set total_earned = w.total_earned - r.labor_cost, updated_at = now() from removed r " +
-            "where w.id = r.worker_id", [workBusinessId])
-        db.query("delete from reservation_repair_works where id = $1::int", [jsonScalar(work.get("id"))])
+        removeReservationWork(db, visitWork(db, visit, workBusinessId))
     }
 }
 
@@ -545,6 +554,12 @@ public func applySessionPayment(db: Db, sessionId: Int64, method: ?String, targe
 
 const CLIENT_ORDER_LIMIT = 12
 
+public func syncLinkedRepairItems(db: Db, orderItemId: String): Unit {
+    db.query("update reservation_repair_items p set unit_price = i.price, total_price = i.price * p.quantity, price_status = " +
+        "case when i.price = 0 then 'pending' when p.status = 'installed' then 'final' else 'estimated' end from " +
+        "part_order_items i where i.id = $1::int and p.part_order_item_id = i.id", [orderItemId])
+}
+
 public func clientPriceTargets(db: Db, sessionId: Int64): JsonArray {
     if (db.query("select id::text from live_sessions where id = $1::int and status = 'active' and reservation_id is not null",
         [sessionId.toString()]).isEmpty()) {
@@ -584,9 +599,7 @@ public func applySessionPartPrice(db: Db, events: Events, sessionId: Int64, pric
             db.query("update part_order_items i set price = $2::numeric / 100 from part_orders o where i.id = $1::int and " +
                 "o.id = i.part_order_id and o.reservation_id = $3::int", [target.recordId, priceMinor.toString(),
                 visit.reservationId.toString()])
-            db.query("update reservation_repair_items set unit_price = $2::numeric / 100, total_price = $2::numeric * quantity / " +
-                "100, price_status = case when $2::bigint = 0 then 'pending' when status = 'installed' then 'final' else " +
-                "'estimated' end where part_order_item_id = $1::int", [target.recordId, priceMinor.toString()])
+            syncLinkedRepairItems(db, target.recordId)
             applied.add(jsonOf([("recordId", JsonInt(Int64.parse(target.recordId))), ("parentId", JsonInt(target.parentId)),
                 ("name", row.get("name") ?? JsonNull()), ("quantity", row.get("quantity") ?? JsonNull()),
                 ("previousPrice", row.get("amount") ?? JsonNull()), ("price", JsonFloat(Float64(priceMinor) / 100.0)),
