@@ -763,14 +763,16 @@ let VISIT_WORKS_DETAIL = "coalesce((select jsonb_agg(jsonb_build_object('id', wk
     "where p.reservation_repair_work_id = wk.id), '[]')) order by wk.id) from reservation_repair_works wk left join workers aw " +
     "on aw.id = wk.assigned_worker_id where wk.reservation_id = r.id), '[]')"
 
-let VISIT_ORDERS_DETAIL = "coalesce((select jsonb_agg(g.json order by g.at desc nulls last, g.id desc) from (select o.id, " +
-    "o.purchase_date as at, jsonb_build_object('id', 'part_order:' || o.id, 'recordId', o.id, 'reservationId', o.reservation_id, " +
+let ORDER_FAMILY_JSON = "jsonb_build_object('id', 'part_order:' || o.id, 'recordId', o.id, 'reservationId', o.reservation_id, " +
     "'sourceId', o.order_id, 'sourceType', 'part_order', 'orderDate', o.purchase_date, 'status', case when bool_and(i.status = " +
     "'installed') then 'installed' else (array_agg(i.status order by i.id))[1] end, 'total', sum(i.price * i.quantity), " +
     "'items', jsonb_agg(jsonb_build_object('id', i.part_id, 'sourceItemId', i.id, 'name', i.name, 'brand', i.brand, 'article', " +
     "i.article, 'quantity', i.quantity, 'price', i.price, 'vendorPrice', i.vendor_price, 'source', i.source, 'deliveryLabel', " +
     "i.delivery_label, 'deliveryDate', i.delivery_date, 'status', i.status, 'arrivalDate', i.arrival_date, 'paid', i.paid, " +
-    "'paymentMethod', i.payment_method) order by i.id)) as json from part_orders o join part_order_items i on i.part_order_id = " +
+    "'paymentMethod', i.payment_method) order by i.id))"
+
+let VISIT_ORDERS_DETAIL = "coalesce((select jsonb_agg(g.json order by g.at desc nulls last, g.id desc) from (select o.id, " +
+    "o.purchase_date as at, ${ORDER_FAMILY_JSON} as json from part_orders o join part_order_items i on i.part_order_id = " +
     "o.id where o.user_id = r.client_id and (o.reservation_id = r.id or i.status in ('ordered', 'shipped', 'received', " +
     "'installed')) group by o.id) g), '[]')"
 

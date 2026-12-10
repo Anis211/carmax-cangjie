@@ -1068,3 +1068,6 @@ create table if not exists session_part_analog_offers (
     created_at timestamptz not null default now(),
     unique (proposal_id, rank)
 );
+alter table notifications drop constraint if exists notifications_entity_type_check;
+alter table notifications add constraint notifications_entity_type_check
+    check (entity_type in ('part_order', 'reservation', 'live_session', 'repair_work'));
