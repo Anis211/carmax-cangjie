@@ -28,6 +28,7 @@ main(args: Array<String>): Unit {
     let maxibot = Maxibot(db, auth, events: events)
     let media = AdminMedia(db, auth, events)
     startStoryProcessor(db, events)
+    startPartsSearchWorker(db, events)
     let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, events, account, maxibot, media),
         auth, events, account, maxibot, media))
         .build()
@@ -67,6 +68,7 @@ func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxib
     LiveSessions(db, auth, events).register(router)
     SessionWorkRoutes(db, auth, events).register(router)
     SessionPartsRoutes(db, auth, events).register(router)
+    PartsRequestRoutes(db, auth, events).register(router)
     router.get("/api/health", { _ =>
         let data = JsonObject()
         data.put("service", JsonString("carmax-server"))

@@ -262,6 +262,13 @@ public class PartSearch {
         if (looksLikeArticle(saved.original.article)) { saved.original } else { None }
     }
 
+    public func searchOffers(partName: String, vin: String): OfferCheckResult {
+        let car = SearchCarChoice()
+        car.vin = vin
+        car.kind = "vin"
+        search(PartSearchJob(partName, partName, car, vin, looksLikeArticle(partName), None, ArrayList<JsonObject>()))
+    }
+
     func search(job: PartSearchJob): OfferCheckResult {
         match (offers) {
             case Some(fake) => fake(job)
