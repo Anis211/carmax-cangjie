@@ -940,10 +940,6 @@ public class Maxibot {
         ok(jsonOf([("partName", JsonString(found.partName))]))
     }
 
-    func runPrepared(hidden: MaxibotTurn): MaxibotReply {
-        answer(hidden)
-    }
-
     func listEnvelope(turn: MaxibotTurn, chatRow: Int64, stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>,
         lastText: String, client: ChatAgent): ?PreparedSearch {
         let envelope = PreparedSearch()
@@ -1010,7 +1006,7 @@ public class Maxibot {
             if (!toPrepare.isEmpty()) {
                 turn.progress("vendor_lookup")
             }
-            prepareQueueSearches(toPrepare, envelope, { hidden: MaxibotTurn => runPrepared(hidden) },
+            prepareQueueSearches(toPrepare, envelope, { hidden: MaxibotTurn => answer(hidden) },
                 waitUntil: if (release.listStart) { waitUntil } else { MonoTime.now() })
             waitForPrepared(head.id, waitUntil)
             match (readPreparedSearch(db, head.id)) {
@@ -1099,7 +1095,7 @@ public class Maxibot {
             listEnvelope(turn, chatRow, stored, messages, lastText, client)
         }
         if (let Some(found) <- envelope) {
-            prepareQueueSearches(remaining, found, { hidden: MaxibotTurn => runPrepared(hidden) })
+            prepareQueueSearches(remaining, found, { hidden: MaxibotTurn => answer(hidden) })
         }
     }
 
@@ -1115,7 +1111,7 @@ public class Maxibot {
             let canPrepare = repairSettled(chatRow) && !pending.isEmpty()
             let envelope = if (canPrepare) { listEnvelope(turn, chatRow, stored, messages, lastText, client) } else { None<PreparedSearch> }
             if (let Some(found) <- envelope) {
-                prepareQueueSearches(unpreparedItems(queue), found, { hidden: MaxibotTurn => runPrepared(hidden) })
+                prepareQueueSearches(unpreparedItems(queue), found, { hidden: MaxibotTurn => answer(hidden) })
             }
             status.total = queue.total
             status.position = head.position + 1

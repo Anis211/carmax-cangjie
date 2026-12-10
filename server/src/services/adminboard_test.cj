@@ -37,6 +37,7 @@ class AdminBoardTest {
     @TestCase
     func buildsTheBoardAndTheDashboardFromLiveSessions(): Unit {
         let db = freshOrderDb()
+        db.query("update live_sessions set ended_at = now(), updated_at = now() where id = 3", [])
         let board = repairBoard(db)
         let first = boardCard(board, "s1")
         @Expect(jsonText(first, "ref"), "#1")

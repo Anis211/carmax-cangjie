@@ -32,10 +32,6 @@ let SPEC_QUESTIONS = ["make_model", "model", "year", "engine"]
 let PHOTO_QUESTIONS = ["identify", "enter_vin", "send_photo", "photo_confirm", "make_model", "model", "year", "engine", "consent"]
 let DETAIL_QUESTIONS = ["make_model", "model", "year", "engine", "lookup"]
 
-func optText(json: JsonObject, key: String): String {
-    jsonText(json, key)
-}
-
 func optInt(json: JsonObject, key: String): ?Int64 {
     match (json.get(key)) {
         case Some(value: JsonInt) => value.getValue()
@@ -90,7 +86,7 @@ public class VehicleSpec {
     }
 
     public static func fromJson(json: JsonObject): VehicleSpec {
-        let spec = VehicleSpec(optText(json, "make"), optText(json, "model"), optInt(json, "year"), optText(json, "engine"))
+        let spec = VehicleSpec(jsonText(json, "make"), jsonText(json, "model"), optInt(json, "year"), jsonText(json, "engine"))
         spec.engineUnknown = jsonTruthy(json.get("engineUnknown"))
         spec
     }
@@ -128,18 +124,18 @@ public class ReferenceCar {
     public static func fromJson(json: JsonObject): ReferenceCar {
         let car = ReferenceCar()
         car.id = optInt(json, "id") ?? 0
-        car.make = optText(json, "make")
-        car.model = optText(json, "model")
-        car.title = optText(json, "title")
-        car.yearText = optText(json, "yearText")
-        car.engine = optText(json, "engine")
-        car.transmission = optText(json, "transmission")
-        car.drive = optText(json, "drive")
-        car.body = optText(json, "body")
-        car.market = optText(json, "market")
+        car.make = jsonText(json, "make")
+        car.model = jsonText(json, "model")
+        car.title = jsonText(json, "title")
+        car.yearText = jsonText(json, "yearText")
+        car.engine = jsonText(json, "engine")
+        car.transmission = jsonText(json, "transmission")
+        car.drive = jsonText(json, "drive")
+        car.body = jsonText(json, "body")
+        car.market = jsonText(json, "market")
         let matched = objectAt(json, "matched") ?? JsonObject()
-        car.matchedYear = if (optText(matched, "year") == "") { "not_asked" } else { optText(matched, "year") }
-        car.matchedEngine = if (optText(matched, "engine") == "") { "not_asked" } else { optText(matched, "engine") }
+        car.matchedYear = if (jsonText(matched, "year") == "") { "not_asked" } else { jsonText(matched, "year") }
+        car.matchedEngine = if (jsonText(matched, "engine") == "") { "not_asked" } else { jsonText(matched, "engine") }
         car
     }
 }
@@ -179,14 +175,14 @@ public class VehicleSelection {
 
     public static func fromJson(json: JsonObject): VehicleSelection {
         let selection = VehicleSelection()
-        selection.kind = if (optText(json, "kind") == "") { "none" } else { optText(json, "kind") }
-        selection.key = if (optText(json, "key") == "") { "none" } else { optText(json, "key") }
+        selection.kind = if (jsonText(json, "kind") == "") { "none" } else { jsonText(json, "kind") }
+        selection.key = if (jsonText(json, "key") == "") { "none" } else { jsonText(json, "key") }
         selection.carId = optInt(json, "carId")
-        selection.vin = optText(json, "vin")
-        selection.make = optText(json, "make")
-        selection.model = optText(json, "model")
+        selection.vin = jsonText(json, "vin")
+        selection.make = jsonText(json, "make")
+        selection.model = jsonText(json, "model")
         selection.year = optInt(json, "year")
-        selection.label = optText(json, "label")
+        selection.label = jsonText(json, "label")
         selection.referenceGarageId = optInt(json, "referenceGarageId")
         selection.described = objectAt(json, "described").map { spec: JsonObject => VehicleSpec.fromJson(spec) }
         selection.reference = objectAt(json, "reference").map { car: JsonObject => ReferenceCar.fromJson(car) }
@@ -207,9 +203,9 @@ public class ActualVin {
 
     public static func fromJson(json: JsonObject): ActualVin {
         let actual = ActualVin()
-        actual.vin = optText(json, "vin")
+        actual.vin = jsonText(json, "vin")
         actual.vehicle = VehicleSpec.fromJson(objectAt(json, "vehicle") ?? JsonObject())
-        actual.source = optText(json, "source")
+        actual.source = jsonText(json, "source")
         actual.carId = optInt(json, "carId")
         actual
     }
@@ -236,10 +232,10 @@ public class PendingQuestion {
     }
 
     public static func fromJson(json: JsonObject): PendingQuestion {
-        let pending = PendingQuestion(optText(json, "question"))
-        pending.source = optText(json, "source")
+        let pending = PendingQuestion(jsonText(json, "question"))
+        pending.source = jsonText(json, "source")
         pending.referenceId = optInt(json, "referenceId")
-        pending.consentKey = optText(json, "consentKey")
+        pending.consentKey = jsonText(json, "consentKey")
         pending.thenIdentify = jsonTruthy(json.get("thenIdentify"))
         pending.previous = objectAt(json, "previous").map { previous: JsonObject => PendingQuestion.fromJson(previous) }
         pending.selection = objectAt(json, "selection").map { chosen: JsonObject => VehicleSelection.fromJson(chosen) }
@@ -259,9 +255,9 @@ public class PhotoReading {
 
     public static func fromJson(json: JsonObject): PhotoReading {
         let photo = PhotoReading()
-        photo.vin = optText(json, "vin")
-        photo.make = optText(json, "make")
-        photo.model = optText(json, "model")
+        photo.vin = jsonText(json, "vin")
+        photo.make = jsonText(json, "make")
+        photo.model = jsonText(json, "model")
         photo.year = optInt(json, "year")
         photo
     }
@@ -330,13 +326,13 @@ public class VehicleState {
         state.reference = objectAt(json, "reference").map { car: JsonObject => ReferenceCar.fromJson(car) }
         state.candidates = jsonObjects(json.get("candidates")) |> map { car: JsonObject => ReferenceCar.fromJson(car) } |>
             collectArrayList
-        state.identificationSource = optText(json, "identificationSource")
+        state.identificationSource = jsonText(json, "identificationSource")
         state.pending = objectAt(json, "pending").map { question: JsonObject => PendingQuestion.fromJson(question) }
         if (let Some(consent) <- objectAt(json, "consent")) {
             state.consentReferenceId = optInt(consent, "referenceId")
-            state.consentKey = optText(consent, "key")
+            state.consentKey = jsonText(consent, "key")
         }
-        state.garageDecision = optText(json, "garageDecision")
+        state.garageDecision = jsonText(json, "garageDecision")
         if (let Some(garage) <- objectAt(json, "garage")) {
             state.garageSaved = true
             state.garageCarId = optInt(garage, "carId")

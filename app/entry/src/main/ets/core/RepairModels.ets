@@ -264,19 +264,6 @@ export interface LoggedWork {
   workId: number;
 }
 
-export interface PaymentTarget {
-  kind: string;
-  recordId: string;
-  parentId: number;
-  name: string;
-  amount: number;
-  quantity: number | null;
-  orderLabel: string | null;
-  paymentMethod: string | null;
-  attachable: boolean;
-  locked?: boolean;
-}
-
 export interface WarningBucket {
   count: number;
   names: string[];
