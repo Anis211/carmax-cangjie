@@ -277,10 +277,6 @@ export interface PaymentTarget {
   locked?: boolean;
 }
 
-export interface TargetList {
-  targets: PaymentTarget[];
-}
-
 export interface WarningBucket {
   count: number;
   names: string[];

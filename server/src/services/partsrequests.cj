@@ -71,10 +71,6 @@ public struct LineFields {
         public let notes: ?String) {}
 }
 
-func requestError(status: UInt16, code: String, message: String, details!: ?JsonValue = None): ApiError {
-    workspaceError(status, code, message, details: details)
-}
-
 func boundedLine(value: String, maxLength: Int64): ?String {
     let text = normalizeName(value)
     if (text == "") {
@@ -99,7 +95,7 @@ public func requestArticle(value: String): ?String {
         valid = isArticleRune(runes[i], i == 0)
     }
     if (!valid) {
-        throw requestError(400, "invalid_article",
+        throw workspaceError(400, "invalid_article",
             "Артикул может содержать только буквы, цифры, пробел, точку, дефис и косую черту (до 64 символов)")
     }
     text.toUpper()
@@ -167,19 +163,19 @@ func lineParams(fields: LineFields): Array<?String> {
 public func publishPartsRequest(db: Db, sessionId: Int64, draftId: Int64, expectedVersion: Int64, actor: String): JsonObject {
     if (db.query("select id::text from live_sessions where id = $1::int and status = 'active' for update",
         [sessionId.toString()]).isEmpty()) {
-        throw requestError(409, "session_not_active", "Визит уже завершён")
+        throw workspaceError(409, "session_not_active", "Визит уже завершён")
     }
     let draft = objectAt(db.json("select jsonb_build_object('version', version, 'items', items)::text from session_part_drafts " +
         "where id = $1::int and session_id = $2::int for update", [draftId.toString(), sessionId.toString()]))
-    let version = integer(draft, "version") ?? throw requestError(404, "not_found", "Список запчастей не найден")
+    let version = integer(draft, "version") ?? throw workspaceError(404, "not_found", "Список запчастей не найден")
     if (version != expectedVersion) {
-        throw requestError(409, "stale_draft", "Список изменился, пока вы его проверяли. Проверьте его ещё раз и отправьте.",
+        throw workspaceError(409, "stale_draft", "Список изменился, пока вы его проверяли. Проверьте его ещё раз и отправьте.",
             details: jsonOf([("version", JsonInt(version))]))
     }
     let items = jsonObjects(draft.get("items")) |> filter { item: JsonObject => !jsonTruthy(item.get("excluded")) } |>
         collectArray
     if (items.isEmpty()) {
-        throw requestError(400, "empty_request", "Список запчастей пуст")
+        throw workspaceError(400, "empty_request", "Список запчастей пуст")
     }
     let identity = requestIdentity(db, sessionId)
     let existing = objectAt(db.json("select to_jsonb(q)::text from parts_requests q where q.draft_id = $1::int for update",
@@ -313,7 +309,7 @@ func lockRequest(db: Db, requestId: Int64): JsonObject {
     let row = objectAt(db.json("select to_jsonb(q)::text from parts_requests q where q.id = $1::int for update",
         [requestId.toString()]))
     if (integer(row, "id").isNone()) {
-        throw requestError(404, "not_found", "Заявка не найдена")
+        throw workspaceError(404, "not_found", "Заявка не найдена")
     }
     row
 }
@@ -321,7 +317,7 @@ func lockRequest(db: Db, requestId: Int64): JsonObject {
 func lockEditable(db: Db, requestId: Int64): JsonObject {
     let row = lockRequest(db, requestId)
     if (jsonText(row, "status") == "cancelled") {
-        throw requestError(409, "request_cancelled", "Заявка отменена")
+        throw workspaceError(409, "request_cancelled", "Заявка отменена")
     }
     row
 }
@@ -335,26 +331,26 @@ func liveLine(db: Db, requestId: Int64, lineId: Int64): JsonObject {
     let line = objectAt(db.json("select to_jsonb(l)::text from parts_request_lines l where l.id = $1::int and l.request_id = " +
         "$2::int and l.removed_at is null for update", [lineId.toString(), requestId.toString()]))
     if (integer(line, "id").isNone()) {
-        throw requestError(404, "line_not_found", "Позиция заявки не найдена")
+        throw workspaceError(404, "line_not_found", "Позиция заявки не найдена")
     }
     line
 }
 
 func idList(value: ?JsonValue): Array<Int64> {
-    jsonArrayOf(value) |> map { v: JsonValue => positiveInt(v) ?? throw requestError(400, "invalid_request", "Invalid request") } |>
+    jsonArrayOf(value) |> map { v: JsonValue => positiveInt(v) ?? throw workspaceError(400, "invalid_request", "Invalid request") } |>
         collectArray
 }
 
 public func saveLineArticles(db: Db, requestId: Int64, entries: Array<JsonObject>, actor: String): JsonObject {
     if (entries.isEmpty() || entries.size > MAX_ARTICLE_ENTRIES) {
-        throw requestError(400, "invalid_request", "Invalid request")
+        throw workspaceError(400, "invalid_request", "Invalid request")
     }
     lockEditable(db, requestId)
     let saved = JsonArray()
     let unchanged = JsonArray()
     let conflicts = JsonArray()
     for (entry in entries) {
-        let lineId = integer(entry, "lineId") ?? throw requestError(400, "invalid_request", "Invalid request")
+        let lineId = integer(entry, "lineId") ?? throw workspaceError(400, "invalid_request", "Invalid request")
         let line = liveLine(db, requestId, lineId)
         let article = requestArticle(jsonText(entry, "article"))
         let current = jsonText(line, "article").emptyToNone()
@@ -381,7 +377,7 @@ public func saveLineArticles(db: Db, requestId: Int64, entries: Array<JsonObject
 
 public func updateSearchBasket(db: Db, requestId: Int64, op: String, lineIds: Array<Int64>, note: String): JsonObject {
     if (!BASKET_OPS.contains(op)) {
-        throw requestError(400, "invalid_request", "Неизвестное действие")
+        throw workspaceError(400, "invalid_request", "Неизвестное действие")
     }
     lockEditable(db, requestId)
     let id = requestId.toString()
@@ -402,7 +398,7 @@ public func updateSearchBasket(db: Db, requestId: Int64, op: String, lineIds: Ar
                 "l.removed_at is null and l.article is null and not exists (select 1 from parts_search_jobs j where j.line_id = " +
                 "l.id and j.status in ${ACTIVE_JOBS})", [id])
         case _ =>
-            let lineId = lineIds.get(0) ?? throw requestError(400, "invalid_request", "Invalid request")
+            let lineId = lineIds.get(0) ?? throw workspaceError(400, "invalid_request", "Invalid request")
             liveLine(db, requestId, lineId)
             db.query("update parts_request_lines set basket_note = $3, updated_at = now() where request_id = $1::int and id = " +
                 "$2::int", [id, lineId.toString(), boundedLine(note, MAX_BASKET_NOTE)])
@@ -434,7 +430,7 @@ public func startSearchBatch(db: Db, requestId: Int64, submissionKey: String, ac
         "from parts_request_lines l where l.request_id = $1::int and l.in_basket and l.removed_at is null",
         [requestId.toString()]))
     if (lines.isEmpty()) {
-        throw requestError(400, "empty_basket", "Добавьте в подбор хотя бы одну деталь")
+        throw workspaceError(400, "empty_basket", "Добавьте в подбор хотя бы одну деталь")
     }
     let skipped = JsonArray()
     let toSearch = ArrayList<JsonObject>()
@@ -446,7 +442,7 @@ public func startSearchBatch(db: Db, requestId: Int64, submissionKey: String, ac
         }
     }
     if (toSearch.isEmpty()) {
-        throw requestError(409, "already_searching", "Эти детали уже ищутся", details: jsonOf([("skipped", skipped)]))
+        throw workspaceError(409, "already_searching", "Эти детали уже ищутся", details: jsonOf([("skipped", skipped)]))
     }
     let batchId = Int64.parse(db.query("insert into parts_search_batches (request_id, request_revision, vin, submission_key, " +
         "created_by) values ($1::int, $2::int, $3, $4, $5) returning id::text", [requestId.toString(),
@@ -469,7 +465,7 @@ func lockJob(db: Db, requestId: Int64, jobId: Int64): JsonObject {
     let job = objectAt(db.json("select to_jsonb(j)::text from parts_search_jobs j where j.id = $1::int and j.request_id = $2::int " +
         "for update", [jobId.toString(), requestId.toString()]))
     if (integer(job, "id").isNone()) {
-        throw requestError(404, "job_not_found", "Поиск не найден")
+        throw workspaceError(404, "job_not_found", "Поиск не найден")
     }
     job
 }
@@ -509,15 +505,15 @@ public func applySearchCandidate(db: Db, requestId: Int64, lineId: Int64, candid
         "join parts_request_lines l on l.id = c.line_id join parts_requests q on q.id = j.request_id where c.id = $1::int and " +
         "c.line_id = $2::int and j.request_id = $3::int", [candidateId.toString(), lineId.toString(), requestId.toString()]))
     if (jsonText(found, "article") == "") {
-        throw requestError(404, "candidate_not_found", "Вариант не найден для этой позиции")
+        throw workspaceError(404, "candidate_not_found", "Вариант не найден для этой позиции")
     }
     if (jsonText(found, "stale") != "") {
-        throw requestError(409, "stale_result",
+        throw workspaceError(409, "stale_result",
             "Результат поиска устарел: позиция или автомобиль изменились. Запустите поиск снова.",
             details: jsonOf([("reason", found.get("stale").getOrThrow())]))
     }
     if (jsonText(line, "article") != "" && !replace) {
-        throw requestError(409, "article_conflict", "У позиции уже есть артикул. Подтвердите замену.",
+        throw workspaceError(409, "article_conflict", "У позиции уже есть артикул. Подтвердите замену.",
             details: jsonOf([("current", line.get("article").getOrThrow()), ("source", line.get("article_source") ?? JsonNull()),
                 ("candidate", found.get("article").getOrThrow())]))
     }
@@ -534,7 +530,7 @@ public func recordArticleResolution(db: Db, requestId: Int64, lineId: Int64, art
     lockRequest(db, requestId)
     let line = liveLine(db, requestId, lineId)
     if (jsonText(line, "article") != article) {
-        throw requestError(409, "article_changed", "Артикул изменился, проверка устарела")
+        throw workspaceError(409, "article_changed", "Артикул изменился, проверка устарела")
     }
     let list = JsonArray()
     for (product in jsonObjects(products)) {
@@ -565,7 +561,7 @@ public func selectArticleProduct(db: Db, requestId: Int64, lineId: Int64, guid: 
     let resolution = objectAt(line.get("article_resolution"))
     let product = jsonObjects(resolution.get("products")) |> filter { p: JsonObject => jsonText(p, "guid") == guid } |>
         first<JsonObject>
-    let chosen = product ?? throw requestError(404, "product_not_found", "Товар не найден среди вариантов")
+    let chosen = product ?? throw workspaceError(404, "product_not_found", "Товар не найден среди вариантов")
     db.query("update parts_request_lines set article_brand = $2, article_name = $3, article_product_guid = $4::text, " +
         "article_resolution = article_resolution || jsonb_build_object('status', 'selected', 'selectedGuid', $4::text), " +
         "updated_at = now() where id = $1::int", [lineId.toString(), jsonText(chosen, "brand").emptyToNone(),
@@ -576,13 +572,13 @@ public func selectArticleProduct(db: Db, requestId: Int64, lineId: Int64, guid: 
 public func setPartsRequestStatus(db: Db, requestId: Int64, status: String, actor: String): JsonObject {
     let request = lockRequest(db, requestId)
     if (!SETTABLE_REQUEST_STATUSES.contains(status)) {
-        throw requestError(400, "invalid_status", "Недопустимый статус")
+        throw workspaceError(400, "invalid_status", "Недопустимый статус")
     }
     if (status == "resolved") {
         let missing = db.json("select coalesce(jsonb_agg(id order by id), '[]')::text from parts_request_lines where request_id = " +
             "$1::int and removed_at is null and article is null", [requestId.toString()])
         if (jsonArrayOf(missing).size > 0) {
-            throw requestError(409, "lines_without_article", "Не у всех позиций есть артикул",
+            throw workspaceError(409, "lines_without_article", "Не у всех позиций есть артикул",
                 details: jsonOf([("lineIds", missing)]))
         }
     }
@@ -801,11 +797,11 @@ public class PartsRequestRoutes {
         let line = objectAt(db.json("select to_jsonb(l)::text from parts_request_lines l where l.id = $1::int and l.request_id = " +
             "$2::int and l.removed_at is null", [lineId.toString(), requestId.toString()]))
         if (integer(line, "id").isNone()) {
-            throw requestError(404, "line_not_found", "Позиция заявки не найдена")
+            throw workspaceError(404, "line_not_found", "Позиция заявки не найдена")
         }
         let article = jsonText(line, "article")
         if (article == "") {
-            throw requestError(400, "no_article", "Сначала введите и сохраните артикул")
+            throw workspaceError(400, "no_article", "Сначала введите и сохраните артикул")
         }
         try {
             let products = match (lookupArticle) {
@@ -814,7 +810,7 @@ public class PartsRequestRoutes {
             }
             (article, products)
         } catch (e: Exception) {
-            throw requestError(502, "lookup_failed", "Не удалось проверить артикул в каталоге. Повторите.")
+            throw workspaceError(502, "lookup_failed", "Не удалось проверить артикул в каталоге. Повторите.")
         }
     }
 

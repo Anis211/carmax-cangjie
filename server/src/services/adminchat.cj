@@ -600,7 +600,7 @@ func clientPartsLookup(db: Db, sessionId: Int64): JsonObject {
         jsonOf([("available", JsonBool(count > 0)), ("orderCount", context.get("orderCount") ?? JsonInt(0)),
             ("itemCount", JsonInt(count))])
     } catch (e: Exception) {
-        jsonOf([("available", JsonBool(false)), ("orderCount", JsonInt(0)), ("itemCount", JsonInt(0))])
+        noClientParts()
     }
 }
 
@@ -661,11 +661,10 @@ func paymentChange(ctx: AdminToolContext, args: JsonObject): JsonObject {
 }
 
 func priceTarget(row: JsonObject, locked: Bool): JsonObject {
-    let target = jsonOf([("kind", JsonString("part")), ("recordId", JsonInt(Int64.parse(jsonScalar(row.get("recordId"))))),
+    jsonOf([("kind", JsonString("part")), ("recordId", JsonInt(Int64.parse(jsonScalar(row.get("recordId"))))),
         ("parentId", row.get("parentId").getOrThrow()), ("name", row.get("name") ?? JsonString("")), ("amount",
         row.get("amount") ?? JsonInt(0)), ("quantity", row.get("quantity") ?? JsonInt(1)), ("orderLabel", row.get("orderLabel") ??
         JsonNull()), ("attachable", JsonBool(jsonTruthy(row.get("attachable")))), ("locked", JsonBool(locked))])
-    target
 }
 
 func partPriceChange(ctx: AdminToolContext, args: JsonObject): JsonObject {

@@ -16,10 +16,6 @@ let DEMO_NOTICE = "Демонстрационный режим — заказ п
 let DEMO_DONE_MESSAGE = "Предпросмотр завершён. Реальный заказ не отправлен."
 let SELECTION_CURRENCY = "₸"
 
-func selectionError(status: UInt16, code: String, message: String, details!: ?JsonValue = None): ApiError {
-    workspaceError(status, code, message, details: details)
-}
-
 public func cleanSelectionVin(value: String): String {
     let runes = value.toUpper().toRuneArray() |> filter { c: Rune => (c >= r'A' && c <= r'Z') || (c >= r'0' && c <= r'9') } |>
         collectArray
@@ -99,13 +95,13 @@ public func resolveSelectionVehicle(db: Db, context: JsonObject, raw: JsonObject
     let own = jsonObjects(context.get("vehicles")) |> filter { v: JsonObject => jsonText(v, "vin") == vin } |> first<JsonObject>
     match (kind) {
         case "order" =>
-            let vehicle = own ?? throw selectionError(400, "vehicle_not_in_order", "Этого VIN нет в заказе")
+            let vehicle = own ?? throw workspaceError(400, "vehicle_not_in_order", "Этого VIN нет в заказе")
             jsonOf([("key", vehicle.get("key").getOrThrow()), ("kind", JsonString("order")), ("vin", JsonString(vin)),
                 ("label", vehicle.get("label") ?? JsonNull()), ("carId", vehicle.get("carId") ?? JsonNull()),
                 ("referenceId", JsonNull())])
         case "entered" =>
             if (!isCatalogVin(vin)) {
-                throw selectionError(400, "invalid_vin", "Проверьте VIN: 17 латинских букв и цифр без I, O, Q")
+                throw workspaceError(400, "invalid_vin", "Проверьте VIN: 17 латинских букв и цифр без I, O, Q")
             }
             if (let Some(vehicle) <- own) {
                 return resolveSelectionVehicle(db, context, jsonOf([("kind", JsonString("order")), ("vin", JsonString(vin))]))
@@ -115,23 +111,23 @@ public func resolveSelectionVehicle(db: Db, context: JsonObject, raw: JsonObject
                 ("label", jsonOrNull(String(label[..min(label.size, 120)]).emptyToNone())), ("carId", JsonNull()),
                 ("referenceId", JsonNull())])
         case "reference" =>
-            let referenceId = integer(raw, "referenceId") ?? throw selectionError(400, "invalid_reference",
+            let referenceId = integer(raw, "referenceId") ?? throw workspaceError(400, "invalid_reference",
                 "Выберите автомобиль из базы VIN")
             let record = objectAt(db.json("select jsonb_build_object('type', identifier_type, 'compact', identifier_compact, " +
                 "'title', coalesce(nullif(concat_ws(' ', make, model), ''), name, 'Справочный автомобиль'), 'yearText', year_text)" +
                 "::text from reference_vehicles where id = $1::int and archived_at is null", [referenceId.toString()]))
             if (jsonText(record, "type") == "") {
-                throw selectionError(400, "invalid_reference", "Запись базы VIN не найдена или в архиве")
+                throw workspaceError(400, "invalid_reference", "Запись базы VIN не найдена или в архиве")
             }
             let recordVin = cleanSelectionVin(jsonText(record, "compact"))
             if (jsonText(record, "type") != "vin" || !isCatalogVin(recordVin) || recordVin != vin) {
-                throw selectionError(400, "invalid_reference", "Запись базы VIN не соответствует этому VIN")
+                throw workspaceError(400, "invalid_reference", "Запись базы VIN не соответствует этому VIN")
             }
             let parts = [jsonText(record, "title"), jsonText(record, "yearText")] |> filter { p: String => p != "" } |> collectArray
             jsonOf([("key", JsonString("reference:${referenceId}")), ("kind", JsonString("reference")), ("vin", JsonString(vin)),
                 ("label", JsonString(String.join(parts, delimiter: ", "))), ("carId", JsonNull()), ("referenceId",
                 JsonInt(referenceId))])
-        case _ => throw selectionError(400, "vehicle_required", "Выберите автомобиль для подбора")
+        case _ => throw workspaceError(400, "vehicle_required", "Выберите автомобиль для подбора")
     }
 }
 
@@ -178,11 +174,6 @@ public func openOrderPartsRequest(db: Db, context: JsonObject, vehicle: JsonObje
     jsonOf([("requestId", JsonInt(requestId)), ("created", JsonBool(created)), ("queued", JsonInt(queued))])
 }
 
-func selectionText(value: String, maxLength: Int64): ?String {
-    let runes = normalizeName(value).toRuneArray()
-    if (runes.isEmpty()) { None } else { String(runes[..min(runes.size, maxLength)]) }
-}
-
 func selectionMoney(value: ?JsonValue): ?Float64 {
     let amount = match (value) {
         case Some(v: JsonInt) => Float64(v.getValue())
@@ -194,12 +185,12 @@ func selectionMoney(value: ?JsonValue): ?Float64 {
 }
 
 func selectionDelivery(value: String): ?String {
-    let text = selectionText(value, 64) ?? return None
+    let text = boundedLine(value, 64) ?? return None
     if (text.size >= 10 && isIsoDate(text[..10])) { text } else { None }
 }
 
 func selectionImage(value: String): ?String {
-    let text = selectionText(value, 500) ?? return None
+    let text = boundedLine(value, 500) ?? return None
     let safe = !(text.toRuneArray() |> any { c: Rune => c == r'"' || c == r'\'' || c == r'<' || c == r'>' || c == r' ' })
     if ((text.toLower().startsWith("https://") && safe) || (text.startsWith("/api/images/") &&
         (text["/api/images/".size..].toRuneArray() |> all { c: Rune => c.isAsciiNumber() }) && text.size > "/api/images/".size)) {
@@ -212,7 +203,7 @@ func selectionImage(value: String): ?String {
 public func selectionQuantity(value: ?Int64): Int64 {
     match (value) {
         case Some(q) where q >= 1 && q <= MAX_SELECTION_QUANTITY => q
-        case _ => throw selectionError(400, "invalid_quantity", "Количество — от 1 до ${MAX_SELECTION_QUANTITY}")
+        case _ => throw workspaceError(400, "invalid_quantity", "Количество — от 1 до ${MAX_SELECTION_QUANTITY}")
     }
 }
 
@@ -241,7 +232,7 @@ func requestItemFor(context: JsonObject, requestItemId: ?Int64): ?Int64 {
         case None => if (lines.size == 1) { integer(lines[0], "id") } else { None }
         case Some(id) =>
             if (!(lines |> any { l: JsonObject => integer(l, "id") == Some(id) })) {
-                throw selectionError(400, "request_line_not_in_order", "Эта позиция не из этого заказа")
+                throw workspaceError(400, "request_line_not_in_order", "Эта позиция не из этого заказа")
             }
             id
     }
@@ -265,7 +256,7 @@ func upsertSelection(db: Db, admin: String, context: JsonObject, entry: Selectio
     let next = min(MAX_SELECTION_QUANTITY, (integer(existing, "quantity") ?? 0) + quantity)
     if (let Some(stock) <- entry.inventory) {
         if (stock > 0 && next > stock) {
-            throw selectionError(409, "not_enough_stock", "На складе ${stock} шт", details: jsonOf([("inventory", JsonInt(stock))]))
+            throw workspaceError(409, "not_enough_stock", "На складе ${stock} шт", details: jsonOf([("inventory", JsonInt(stock))]))
         }
     }
     let price = customerUnitPrice(entry.unitCost, discountOf(context))
@@ -293,16 +284,16 @@ func upsertSelection(db: Db, admin: String, context: JsonObject, entry: Selectio
 
 public func addCatalogSelection(db: Db, admin: String, context: JsonObject, vehicle: JsonObject, offer: JsonObject,
     quantity: ?Int64, requestItemId: ?Int64): JsonObject {
-    let brand = selectionText(jsonText(offer, "brand"), 128) ?? throw selectionError(400, "invalid_offer",
+    let brand = boundedLine(jsonText(offer, "brand"), 128) ?? throw workspaceError(400, "invalid_offer",
         "Не хватает данных предложения: бренд")
-    let article = selectionText(jsonText(offer, "article"), 128) ?? throw selectionError(400, "invalid_offer",
+    let article = boundedLine(jsonText(offer, "article"), 128) ?? throw workspaceError(400, "invalid_offer",
         "Не хватает данных предложения: артикул")
     let inventory = integer(offer, "inventory").flatMap { v: Int64 => if (v >= 0) { v } else { None } }
     let supplier = jsonText(offer, "supplier").trimAscii().toAsciiLower().emptyToNone()
-    let entry = SelectionEntry("catalog", selectionText(jsonText(offer, "productGuid"), 128),
-        selectionText(jsonText(offer, "offerRef"), 200), None, None, brand, article,
-        selectionText(jsonText(offer, "name"), 256) ?? "Деталь без описания", supplier,
-        selectionText(jsonText(offer, "warehouse"), 200), selectionDelivery(jsonText(offer, "deliveryStart")),
+    let entry = SelectionEntry("catalog", boundedLine(jsonText(offer, "productGuid"), 128),
+        boundedLine(jsonText(offer, "offerRef"), 200), None, None, brand, article,
+        boundedLine(jsonText(offer, "name"), 256) ?? "Деталь без описания", supplier,
+        boundedLine(jsonText(offer, "warehouse"), 200), selectionDelivery(jsonText(offer, "deliveryStart")),
         selectionDelivery(jsonText(offer, "deliveryEnd")), inventory, selectionMoney(offer.get("unitCost")),
         selectionImage(jsonText(offer, "imageUrl")), vehicle, requestItemFor(context, requestItemId))
     upsertSelection(db, admin, context, entry, selectionQuantity(quantity))
@@ -316,7 +307,7 @@ public func addCandidateSelection(db: Db, admin: String, context: JsonObject, ca
         "::text from parts_search_candidates c join parts_request_lines l on l.id = c.line_id join parts_requests q on q.id = " +
         "l.request_id where c.id = $1::int", [candidateId.toString()]))
     if (integer(found, "orderId") != integer(context, "orderId")) {
-        throw selectionError(404, "candidate_not_found", "Результат поиска не найден для этого заказа")
+        throw workspaceError(404, "candidate_not_found", "Результат поиска не найден для этого заказа")
     }
     let kind = jsonText(found, "vinKind").emptyToNone() ?? "order"
     let referenceId = integer(found, "referenceId")
@@ -331,10 +322,10 @@ public func addCandidateSelection(db: Db, admin: String, context: JsonObject, ca
     let availability = integer(found, "availability").flatMap { v: Int64 => if (v > 0) { v } else { None } }
     let supplier = jsonText(found, "source").trimAscii().toAsciiLower().emptyToNone()
     let entry = SelectionEntry("maxibot", None, "candidate:${candidateId}", candidateId, integer(found, "lineId"),
-        selectionText(jsonText(found, "brand"), 128) ?? throw selectionError(400, "invalid_offer", "Не хватает данных предложения: бренд"),
-        selectionText(jsonText(found, "article"), 128) ?? throw selectionError(400, "invalid_offer",
+        boundedLine(jsonText(found, "brand"), 128) ?? throw workspaceError(400, "invalid_offer", "Не хватает данных предложения: бренд"),
+        boundedLine(jsonText(found, "article"), 128) ?? throw workspaceError(400, "invalid_offer",
             "Не хватает данных предложения: артикул"),
-        selectionText(jsonText(found, "name"), 256) ?? jsonText(found, "lineName"), supplier, None,
+        boundedLine(jsonText(found, "name"), 256) ?? jsonText(found, "lineName"), supplier, None,
         selectionDelivery(jsonText(found, "deliveryStart")), None, availability, selectionMoney(found.get("vendorPrice")),
         selectionImage(jsonText(found, "picture")), vehicle, if (ownLine.isSome()) { ownLine } else { requestItemFor(context, None) })
     upsertSelection(db, admin, context, entry, selectionQuantity(quantity))
@@ -344,7 +335,7 @@ func ownedSelection(db: Db, admin: String, orderId: Int64, itemId: Int64): JsonO
     let row = objectAt(db.json("select to_jsonb(s)::text from admin_selection_items s where id = $1::int and admin_phone = $2 " +
         "and part_order_id = $3::int for update", [itemId.toString(), admin, orderId.toString()]))
     if (integer(row, "id").isNone()) {
-        throw selectionError(404, "item_not_found", "Позиции нет в этой корзине")
+        throw workspaceError(404, "item_not_found", "Позиции нет в этой корзине")
     }
     row
 }
@@ -354,7 +345,7 @@ public func setSelectionQuantity(db: Db, admin: String, orderId: Int64, itemId: 
     let next = selectionQuantity(quantity)
     if (let Some(stock) <- integer(row, "inventory")) {
         if (stock > 0 && next > stock) {
-            throw selectionError(409, "not_enough_stock", "На складе ${stock} шт", details: jsonOf([("inventory", JsonInt(stock))]))
+            throw workspaceError(409, "not_enough_stock", "На складе ${stock} шт", details: jsonOf([("inventory", JsonInt(stock))]))
         }
     }
     db.query("update admin_selection_items set quantity = $2::int, updated_at = now() where id = $1::int",
