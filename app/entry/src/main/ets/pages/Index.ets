@@ -17,6 +17,17 @@ import { MaxibotProduct } from './customer/MaxibotProduct';
 import { StoryPlayer } from './customer/StoryPlayer';
 import { StoryStart } from '../components/HomeShowcase';
 import { AdminShell } from './admin/AdminShell';
+import { AdminDashboard } from './admin/AdminDashboard';
+import { AdminDay } from './admin/AdminDay';
+import { AdminOrder, AdminOrders } from './admin/AdminOrders';
+import { AdminPurchase } from './admin/AdminPurchase';
+import { AdminRepairs } from './admin/AdminRepairs';
+import { AdminBalances, AdminCustomer } from './admin/AdminBalances';
+import { AdminAddCustomer, AdminAddVehicle, AdminCrm } from './admin/AdminCrm';
+import { AdminAddWorker, AdminWorker, AdminWorkers } from './admin/AdminWorkers';
+import { AdminMedia } from './admin/AdminMedia';
+import { AdminReference, AdminStock, AdminSupplierStock, AdminVinHistory } from './admin/AdminLibrary';
+import { WorkerRow } from '../core/AdminModels';
 import { CommandCenter } from './repair/CommandCenter';
 
 setupStorage();
@@ -83,6 +94,44 @@ struct Index {
       StoryPlayer({ start: param as StoryStart })
     } else if (name === 'Repair') {
       CommandCenter()
+    } else if (name === 'AdminDashboard') {
+      AdminDashboard()
+    } else if (name === 'AdminDay') {
+      AdminDay()
+    } else if (name === 'AdminOrders') {
+      AdminOrders()
+    } else if (name === 'AdminOrder') {
+      AdminOrder({ orderId: param as number })
+    } else if (name === 'AdminPurchase') {
+      AdminPurchase()
+    } else if (name === 'AdminRepairs') {
+      AdminRepairs()
+    } else if (name === 'AdminBalances') {
+      AdminBalances()
+    } else if (name === 'AdminCustomer') {
+      AdminCustomer({ customerId: param as number })
+    } else if (name === 'AdminCrm') {
+      AdminCrm()
+    } else if (name === 'AdminAddCustomer') {
+      AdminAddCustomer()
+    } else if (name === 'AdminAddVehicle') {
+      AdminAddVehicle({ customerId: param as number })
+    } else if (name === 'AdminWorkers') {
+      AdminWorkers()
+    } else if (name === 'AdminWorker') {
+      AdminWorker({ worker: param as WorkerRow })
+    } else if (name === 'AdminAddWorker') {
+      AdminAddWorker()
+    } else if (name === 'AdminMedia') {
+      AdminMedia()
+    } else if (name === 'AdminReference') {
+      AdminReference()
+    } else if (name === 'AdminStock') {
+      AdminStock()
+    } else if (name === 'AdminSupplierStock') {
+      AdminSupplierStock()
+    } else if (name === 'AdminVinHistory') {
+      AdminVinHistory()
     }
   }
 
