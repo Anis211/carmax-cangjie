@@ -543,6 +543,68 @@ public func applySessionPayment(db: Db, sessionId: Int64, method: ?String, targe
     }
 }
 
+const CLIENT_ORDER_LIMIT = 12
+
+public func clientPriceTargets(db: Db, sessionId: Int64): JsonArray {
+    if (db.query("select id::text from live_sessions where id = $1::int and status = 'active' and reservation_id is not null",
+        [sessionId.toString()]).isEmpty()) {
+        throw workspaceError(404, "part_price_session_not_active", "Активный визит не найден")
+    }
+    db.json("select coalesce(jsonb_agg(jsonb_build_object('kind', 'part', 'recordId', i.id, 'parentId', o.id, 'name', i.name, " +
+        "'amount', i.price, 'quantity', i.quantity, 'orderLabel', o.order_id, 'attachable', o.reservation_id is null, 'locked', " +
+        "o.reservation_id is not null) order by o.purchase_date desc nulls last, o.id desc, i.id), '[]')::text from " +
+        "live_sessions s join lateral (select * from part_orders o where o.user_id = s.user_id and o.reservation_id is " +
+        "distinct from s.reservation_id and exists (select 1 from part_order_items x where x.part_order_id = o.id) order by " +
+        "o.purchase_date desc nulls last, o.id desc limit ${CLIENT_ORDER_LIMIT}) o on true join part_order_items i on " +
+        "i.part_order_id = o.id where s.id = $1::int", [sessionId.toString()]).asArray()
+}
+
+public func applySessionPartPrice(db: Db, events: Events, sessionId: Int64, priceMinor: Int64, targets: Array<PaymentTarget>,
+    attachOrders: Bool): JsonArray {
+    if (priceMinor < 0 || priceMinor > MAX_WORK_MONEY_MINOR) {
+        throw workspaceError(400, "part_price_invalid", "Неверная цена")
+    }
+    let updated = db.transaction<JsonArray> {
+        let visit = lockActiveVisit(db, sessionId)
+        let pool = paymentTargetRows(db, sessionId, false) |> filter { row: JsonObject => jsonText(row, "kind") == "part" } |>
+            collectArrayList
+        if (attachOrders) {
+            pool.add(all: paymentTargetRows(db, sessionId, true))
+        }
+        let applied = JsonArray()
+        let attached = ArrayList<Int64>()
+        for (target in targets) {
+            let found = pool |> filter { row: JsonObject => jsonText(row, "recordId") == target.recordId &&
+                integer(row, "parentId") == Some(target.parentId) } |> first<JsonObject>
+            let row = found ?? throw workspaceError(403, "part_price_target_out_of_session", "Позиция не относится к этому визиту")
+            if (jsonTruthy(row.get("attachable")) && !attached.contains(target.parentId)) {
+                attachOrderToVisit(db, visit, target.parentId)
+                attached.add(target.parentId)
+            }
+            db.query("update part_order_items i set price = $2::numeric / 100 from part_orders o where i.id = $1::int and " +
+                "o.id = i.part_order_id and o.reservation_id = $3::int", [target.recordId, priceMinor.toString(),
+                visit.reservationId.toString()])
+            db.query("update reservation_repair_items set unit_price = $2::numeric / 100, total_price = $2::numeric * quantity / " +
+                "100, price_status = case when $2::bigint = 0 then 'pending' when status = 'installed' then 'final' else " +
+                "'estimated' end where part_order_item_id = $1::int", [target.recordId, priceMinor.toString()])
+            applied.add(jsonOf([("recordId", JsonInt(Int64.parse(target.recordId))), ("parentId", JsonInt(target.parentId)),
+                ("name", row.get("name") ?? JsonNull()), ("quantity", row.get("quantity") ?? JsonNull()),
+                ("previousPrice", row.get("amount") ?? JsonNull()), ("price", JsonFloat(Float64(priceMinor) / 100.0)),
+                ("attached", row.get("attachable").getOrThrow())]))
+        }
+        applied
+    }
+    let orders = HashSet<Int64>()
+    for (entry in jsonObjects(updated)) {
+        orders.add(integer(entry, "parentId").getOrThrow())
+    }
+    for (orderId in orders) {
+        events.publish("order.updated", orderId)
+        notifyPartOrderStatus(db, events, orderId, "price_changed")
+    }
+    updated
+}
+
 public func endSessionConfirmation(db: Db, sessionId: Int64): JsonObject {
     let detail = sessionDetail(db, sessionId) ?? throw workspaceError(409, "end_session_not_active", "Визит уже не активен")
     if (jsonText(detail, "status") != "active") {
@@ -658,6 +720,8 @@ public class SessionWorkRoutes {
         router.delete("/api/admin/sessions/:id/part-orders", detach)
         router.get("/api/admin/sessions/:id/end", endForm)
         router.post("/api/admin/sessions/:id/end", end)
+        router.get("/api/admin/sessions/:id/part-prices", priceTargets)
+        router.post("/api/admin/sessions/:id/part-prices", prices)
     }
 
     func sessionId(request: Request): Int64 {
@@ -821,5 +885,32 @@ public class SessionWorkRoutes {
                 pickupResponse(id, deliverPickupNotice(db, events, id))
             case _ => throw workspaceError(400, "end_session_validation_failed", "Invalid request")
         }
+    }
+
+    func priceTargets(request: Request): Response {
+        let id = sessionId(request)
+        if (request.query("scope") != Some("client-orders")) {
+            throw workspaceError(400, "part_price_validation_failed", "Invalid request")
+        }
+        ok(jsonOf([("success", JsonBool(true)), ("targets", clientPriceTargets(db, id))]))
+    }
+
+    func prices(request: Request): Response {
+        let id = sessionId(request)
+        let body = request.json()
+        let price = parseAmountMinor(jsonText(body, "price")).map { m: Int64 => m } ??
+            if (jsonText(body, "price") == "0") { 0 } else { throw workspaceError(400, "part_price_validation_failed",
+                "Invalid request") }
+        let targets = jsonObjects(body.get("targets")) |> map { t: JsonObject =>
+            let record = integer(t, "recordId") ?? throw workspaceError(400, "part_price_validation_failed", "Invalid request")
+            PaymentTarget("part", record.toString(),
+                integer(t, "parentId") ?? throw workspaceError(400, "part_price_validation_failed", "Invalid request"))
+        } |> collectArray
+        if (targets.isEmpty() || targets.size > MAX_PAYMENT_TARGETS) {
+            throw workspaceError(400, "part_price_validation_failed", "Invalid request")
+        }
+        let updated = applySessionPartPrice(db, events, id, price, targets, jsonTruthy(body.get("attachOrders")))
+        events.publish("session.updated", id)
+        ok(jsonOf([("success", JsonBool(true)), ("updated", updated)]))
     }
 }
