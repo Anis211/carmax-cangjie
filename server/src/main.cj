@@ -71,6 +71,7 @@ func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxib
     PartsRequestRoutes(db, auth, events).register(router)
     OrderSelectionRoutes(db, auth, events).register(router)
     CommandCenterRoutes(db, auth, events).register(router)
+    WorkerPortalRoutes(db, auth, events).register(router)
     router.get("/api/health", { _ =>
         let data = JsonObject()
         data.put("service", JsonString("carmax-server"))
@@ -88,7 +89,7 @@ class Api <: HttpRequestDistributor {
             let path = request.url.path
             let ip = clientIp(request)
             let authorization = request.headers.getFirst("authorization") ?? ""
-            if (request.method == "GET" && (path == ACCOUNT_STREAM || path == ADMIN_STREAM)) {
+            if (request.method == "GET" && (path == ACCOUNT_STREAM || path == ADMIN_STREAM || path == WORKER_STREAM)) {
                 let stream = Request("GET", path, "", HashMap<String, String>(), request.url.rawQuery ?? "",
                     authorization, ip)
                 if (let Some(refused) <- events.stream(ctx, stream, auth, db)) {

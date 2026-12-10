@@ -53,6 +53,15 @@ public class Events {
         if (admin && !session.admin) {
             return fail(403, "Forbidden")
         }
+        let workerId = if (request.path == WORKER_STREAM) {
+            match (activeWorkerFor(db, session.user.id)) {
+                case Some(worker) => integer(worker, "id").getOrThrow()
+                case None => return fail(403, "Доступ только для мастеров")
+            }
+        } else {
+            0
+        }
+        let known = HashSet<Int64>()
         let focus = match (request.query("sessionId")) {
             case Some(raw) => match (Int64.tryParse(raw)) {
                 case Some(id) where id > 0 && ownsSession(db, session.user.id, id) => id
@@ -71,7 +80,11 @@ public class Events {
             while (true) {
                 let text = match (queue.dequeue(HEARTBEAT)) {
                     case Some(frame) where admin => "event: invalidate\ndata: ${frame}\n\n"
+                    case Some(frame) where workerId > 0 => workerFrame(frame, workerId, known, db)
                     case Some(frame) => accountFrame(frame, session.user.id, focus, db)
+                    case None where workerId > 0 && activeWorkerFor(db, session.user.id).isNone() =>
+                        writer.write("event: revoked\ndata: {}\n\n".toArray())
+                        break
                     case None => ": keepalive\n\n"
                 }
                 if (text != "") {

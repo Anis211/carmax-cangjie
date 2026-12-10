@@ -116,6 +116,7 @@ public class Auth {
     public func register(router: Router): Unit {
         router.post("/api/auth/send-code", sendCode)
         router.post("/api/auth/verify-code", verifyCode)
+        router.post("/api/auth/worker-activate", activateWorker)
         router.get("/api/auth/me", me)
         router.post("/api/auth/logout", logout)
         router.post("/api/auth/admin-key", elevate)
@@ -285,12 +286,33 @@ public class Auth {
                 (createUser(identifier, name), true)
         }
         finalize(otpId)
+        let token = startSession(user)
+        let admin = isAdminPhone(user.phone)
+        let role = if (admin) { "admin" } else if (activeWorkerFor(db, user.id).isSome()) { "worker" } else { "customer" }
+        ok(jsonOf([("token", JsonString(token)), ("role", JsonString(role)), ("admin_key_required", JsonBool(admin)),
+            ("created", JsonBool(created)), ("user", publicUser(user))]))
+    }
+
+    func startSession(user: User): String {
         let token = toHexString(random.nextBytes(TOKEN_BYTES))
         db.query("insert into auth_sessions (token_hash, user_id, expires_at) " +
             "values ($1, $2, now() + interval '${SESSION_TTL}')", [sha256(token), user.id.toString()])
-        let admin = isAdminPhone(user.phone)
-        ok(jsonOf([("token", JsonString(token)), ("role", JsonString(if (admin) { "admin" } else { "customer" })),
-            ("admin_key_required", JsonBool(admin)), ("created", JsonBool(created)), ("user", publicUser(user))]))
+        token
+    }
+
+    func activateWorker(request: Request): Response {
+        let body = request.json()
+        let identifier = resolveIdentifier(text(body, "phone"), PHONE)
+        let otpId = checkCode(identifier, text(body, "code"), request.ip)
+        let user = try {
+            User(db.transaction<JsonObject> { activatePendingWorker(db, identifier.value) })
+        } catch (e: ApiError) {
+            finalize(otpId)
+            throw e
+        }
+        finalize(otpId)
+        ok(jsonOf([("success", JsonBool(true)), ("token", JsonString(startSession(user))), ("role", JsonString("worker")),
+            ("user", publicUser(user)), ("next", JsonString("/repair"))]))
     }
 
     func createUser(identifier: Identifier, name: String): User {
