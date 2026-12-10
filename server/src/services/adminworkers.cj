@@ -77,10 +77,6 @@ public func maskIin(iin: String): ?String {
     if (value.size < 4) { None } else { "•••• •••• ${value[value.size - 4..]}" }
 }
 
-func workerError(message: String, field!: String = "", code!: String = "invalid_input", status!: UInt16 = 400): ApiError {
-    inputError(message, field: field, code: code, status: status)
-}
-
 public func parseWorkerInput(input: JsonObject, partial!: Bool = false): JsonObject {
     let out = JsonObject()
     let has = { field: String => !partial || input.get(field).isSome() }
@@ -90,7 +86,7 @@ public func parseWorkerInput(input: JsonObject, partial!: Bool = false): JsonObj
     }
     if (has("phone")) {
         let phone = normalizePhone(jsonScalar(input.get("phone"))) ??
-            throw workerError("Укажите корректный номер телефона", field: "phone", code: "invalid_phone")
+            throw inputError("Укажите корректный номер телефона", field: "phone", code: "invalid_phone")
         out.put("phone", JsonString(phone))
     }
     if (has("speciality")) {
@@ -104,10 +100,10 @@ public func parseWorkerInput(input: JsonObject, partial!: Bool = false): JsonObj
     }
     if (has("iin")) {
         let (iin, message) = validateIin(jsonScalar(input.get("iin")))
-        out.put("iin", JsonString(iin ?? throw workerError(message, field: "iin", code: "invalid_iin")))
+        out.put("iin", JsonString(iin ?? throw inputError(message, field: "iin", code: "invalid_iin")))
     }
     if (jsonTruthy(input.get("linkAccount"))) {
-        throw workerError("Учётная запись мастера связывается только через активацию по SMS-коду", field: "phone")
+        throw inputError("Учётная запись мастера связывается только через активацию по SMS-коду", field: "phone")
     }
     out
 }
@@ -124,14 +120,14 @@ func assertWorkerIdentityFree(db: Db, auth: Auth, phone: ?String, iin: ?String, 
     if (let Some(number) <- phone) {
         db.query("select pg_advisory_xact_lock(hashtext($1))::text", ["worker-phone:${number}"])
         if (auth.isAdminPhone(number)) {
-            throw workerError("Этот телефон принадлежит администратору. Мастер с ним не может быть создан.", field: "phone",
+            throw inputError("Этот телефон принадлежит администратору. Мастер с ним не может быть создан.", field: "phone",
                 code: "identity_conflict", status: 409)
         }
         let account = db.json("select jsonb_build_object('id', u.id, 'worker', (select w.id from workers w where w.user_id = u.id " +
             "limit 1))::text from users u where u.phone = $1", [number])
         if (let Some(found) <- (account as JsonObject)) {
             if (integer(found, "worker") != Some(workerId)) {
-                throw workerError(if (integer(found, "worker").isSome()) {
+                throw inputError(if (integer(found, "worker").isSome()) {
                     "Этот телефон уже привязан к учётной записи другого мастера."
                 } else {
                     "С этим телефоном уже зарегистрирован клиент. Укажите другой номер — учётные записи не объединяются автоматически."
@@ -162,10 +158,10 @@ public func createWorker(db: Db, auth: Auth, input: JsonObject): JsonObject {
     let phone = jsonText(input, "phone")
     let iin = jsonText(input, "iin")
     if (jsonText(input, "name") == "" || phone == "") {
-        throw workerError("Имя и телефон обязательны")
+        throw inputError("Имя и телефон обязательны")
     }
     if (iin == "") {
-        throw workerError("Укажите ИИН", field: "iin", code: "invalid_iin")
+        throw inputError("Укажите ИИН", field: "iin", code: "invalid_iin")
     }
     assertWorkerIdentityFree(db, auth, phone, iin, 0)
     db.json("insert into workers (worker_id, name, phone, speciality, email, notes, iin, account_status, invited_at) " +
@@ -207,7 +203,7 @@ public func updateWorker(db: Db, auth: Auth, id: Int64, action: String, patch: J
             }
             archive = false
         case "" => ()
-        case _ => throw workerError("Неизвестное действие")
+        case _ => throw inputError("Неизвестное действие")
     }
     for (field in WORKER_FIELDS) {
         if (let Some(value) <- patch.get(field)) {
@@ -220,7 +216,7 @@ public func updateWorker(db: Db, auth: Auth, id: Int64, action: String, patch: J
     let phoneChange = jsonText(set, "phone") != "" && jsonText(set, "phone") != jsonText(worker, "phone")
     let iinChange = jsonText(set, "iin") != ""
     if (phoneChange && jsonText(worker, "account_status") == "active") {
-        throw workerError("Телефон активированной учётной записи не меняется. Архивируйте мастера и создайте новое приглашение.",
+        throw inputError("Телефон активированной учётной записи не меняется. Архивируйте мастера и создайте новое приглашение.",
             field: "phone", code: "phone_locked", status: 409)
     }
     let fields = WORKER_FIELDS |> filter { field: String =>
@@ -231,7 +227,7 @@ public func updateWorker(db: Db, auth: Auth, id: Int64, action: String, patch: J
         }
     } |> collectArray
     if (fields.isEmpty() && archive.isNone()) {
-        throw workerError("Нечего сохранять")
+        throw inputError("Нечего сохранять")
     }
     if (phoneChange || iinChange) {
         assertWorkerIdentityFree(db, auth, if (phoneChange) { jsonText(set, "phone") } else { None },
@@ -421,14 +417,14 @@ public func parseEntryInput(db: Db, input: JsonObject, partial!: Bool = false): 
         let date = jsonScalar(input.get("workDate"))
         if (!isIsoDate(date) || db.query("select ($1::date <= (now() at time zone ${tzLiteral()})::date and $1::date >= " +
             "(now() at time zone ${tzLiteral()})::date - ${MAX_RANGE_DAYS * 3})::text", [date])[0] != Some("true")) {
-            throw workerError("Укажите дату (не в будущем)", field: "workDate")
+            throw inputError("Укажите дату (не в будущем)", field: "workDate")
         }
         out.put("workDate", JsonString(date))
     }
     if (has("reservationWorkId")) {
         let raw = jsonScalar(input.get("reservationWorkId"))
         out.put("reservationWorkId", if (raw == "") { JsonNull() } else {
-            JsonInt(positiveId(raw) ?? throw workerError("Некорректная работа", field: "reservationWorkId"))
+            JsonInt(positiveId(raw) ?? throw inputError("Некорректная работа", field: "reservationWorkId"))
         })
     }
     if (has("description")) {
@@ -438,7 +434,7 @@ public func parseEntryInput(db: Db, input: JsonObject, partial!: Bool = false): 
     if (has("status")) {
         let status = jsonScalar(input.get("status"))
         if (!ENTRY_STATUSES.contains(status)) {
-            throw workerError("Укажите статус", field: "status")
+            throw inputError("Укажите статус", field: "status")
         }
         out.put("status", JsonString(status))
     }
@@ -446,7 +442,7 @@ public func parseEntryInput(db: Db, input: JsonObject, partial!: Bool = false): 
         let value = optionalText(input, field)
         if (let Some(time) <- value) {
             if (!isClockTime(time)) {
-                throw workerError("Время в формате ЧЧ:ММ", field: field)
+                throw inputError("Время в формате ЧЧ:ММ", field: field)
             }
         }
         out.put(field, jsonOrNull(value))
@@ -455,7 +451,7 @@ public func parseEntryInput(db: Db, input: JsonObject, partial!: Bool = false): 
         out.put("durationMinutes", match (optionalText(input, "durationMinutes")) {
             case Some(text) => match (Int64.tryParse(text)) {
                 case Some(minutes) where minutes >= 0 && minutes <= MAX_ENTRY_MINUTES => JsonInt(minutes)
-                case _ => throw workerError("Длительность: от 0 до 1440 минут", field: "durationMinutes")
+                case _ => throw inputError("Длительность: от 0 до 1440 минут", field: "durationMinutes")
             }
             case None => JsonNull()
         })
@@ -464,7 +460,7 @@ public func parseEntryInput(db: Db, input: JsonObject, partial!: Bool = false): 
         out.put("quantity", match (optionalText(input, "quantity")) {
             case Some(text) => match (Float64.tryParse(text.replace(",", "."))) {
                 case Some(quantity) where quantity > 0.0 && quantity <= MAX_ENTRY_QUANTITY => JsonFloat(quantity)
-                case _ => throw workerError("Количество должно быть больше нуля", field: "quantity")
+                case _ => throw inputError("Количество должно быть больше нуля", field: "quantity")
             }
             case None => JsonNull()
         })
@@ -495,7 +491,7 @@ let ENTRY_END = "case when $3::text is not null then ($1::date + $3::time) at ti
 
 func checkSpan(db: Db, params: Array<?String>): Unit {
     if (params[1].isSome() && params[2].isSome() && params[2].getOrThrow() < params[1].getOrThrow()) {
-        throw workerError("Окончание раньше начала", field: "endTime")
+        throw inputError("Окончание раньше начала", field: "endTime")
     }
 }
 
@@ -515,7 +511,7 @@ public func createJournalEntry(db: Db, workerId: Int64, input: JsonObject, actor
         case None => JsonObject()
     }
     let description = params[4] ?? jsonText(work, "title").emptyToNone() ??
-        throw workerError("Опишите работу", field: "description")
+        throw inputError("Опишите работу", field: "description")
     let id = db.query("insert into worker_work_entries (worker_id, reservation_id, reservation_work_id, work_date, started_at, " +
         "ended_at, duration_minutes, description, status, quantity, unit, notes, source, submission_key, created_by) " +
         "values ($11::int, $12::int, $10::int, $1::date, ${ENTRY_SPAN}, ${ENTRY_END}, coalesce($4::int, " +
@@ -605,12 +601,12 @@ public func updateJournalEntry(db: Db, workerId: Int64, entryId: Int64, patch: J
 public func recordWorkerPayment(db: Db, workerId: Int64, input: JsonObject): JsonObject {
     let amount = Float64.tryParse(jsonScalar(input.get("amount")).replace(" ", "").replace(",", ".")) ?? 0.0
     if (amount <= 0.0 || amount > MAX_WORKER_PAYMENT) {
-        throw workerError("Сумма должна быть больше нуля", field: "amount")
+        throw inputError("Сумма должна быть больше нуля", field: "amount")
     }
     let date = jsonScalar(input.get("date"))
     if (!isIsoDate(date) || db.query("select ($1::date <= (now() at time zone ${tzLiteral()})::date)::text", [date])[0] !=
         Some("true")) {
-        throw workerError("Укажите дату выплаты (не в будущем)", field: "date")
+        throw inputError("Укажите дату выплаты (не в будущем)", field: "date")
     }
     let description = cleanText(input.get("description"), MAX_VOID_REASON, "Комментарий") ?? ""
     let worker = lockedWorker(db, workerId, lock: true)

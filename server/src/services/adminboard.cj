@@ -240,10 +240,6 @@ public func repairBoard(db: Db, now!: DateTime = DateTime.now()): JsonObject {
         ("generatedAt", JsonString(now.toString())), ("timeZone", JsonString(businessTimeZone()))])
 }
 
-func procurementCounts(db: Db): JsonObject {
-    listProcurement(db, OrderFilters(), 0, 1)
-}
-
 public func supplierStatus(db: Db): JsonValue {
     db.json("with lines as (select lower(i.source) as code, count(*) as lines from part_order_items i join part_orders o " +
         "on o.id = i.part_order_id where o.purchase_date >= ${todayStartSql()} group by 1), " +
@@ -297,7 +293,7 @@ func vehicleShort(card: JsonObject, fallback: String): String {
 
 public func workspaceDashboard(db: Db, now!: DateTime = DateTime.now()): JsonObject {
     let board = repairBoard(db, now: now)
-    let procurement = procurementCounts(db)
+    let procurement = listProcurement(db, OrderFilters(), 0, 1)
     let counts = objectAt(procurement.get("counts"))
     let totals = objectAt(procurement.get("totals"))
     let cards = jsonObjects(board.get("cards"))

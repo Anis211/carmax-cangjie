@@ -324,11 +324,6 @@ export interface OrderGroupResult {
   group: OrderGroup;
 }
 
-export interface FulfilmentResult {
-  duplicate: boolean;
-  completed: boolean | null;
-}
-
 export interface BoardWorker {
   id: number;
   name: string;
@@ -420,10 +415,6 @@ export interface AttentionItem {
   title: string;
   detail: string;
   action: AttentionAction;
-}
-
-export interface MetricCount {
-  count: number;
 }
 
 export interface InRepairMetric {

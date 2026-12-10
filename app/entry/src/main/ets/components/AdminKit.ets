@@ -1,4 +1,4 @@
-import { BODY_SIZE, CAPTION_SIZE, CONTROL_HEIGHT, CONTROL_RADIUS, GAP, HEADING_SIZE, KICKER_SIZE, PANEL_RADIUS } from '../core/Theme';
+import { CAPTION_SIZE, CONTROL_HEIGHT, CONTROL_RADIUS, GAP, HEADING_SIZE, KICKER_SIZE, PANEL_RADIUS } from '../core/Theme';
 
 const CHIP_RADIUS = 999;
 const CHIP_PADDING = 12;
@@ -79,9 +79,4 @@ export function errorLine(text: string) {
   if (text !== '') {
     Text(text).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text'))
   }
-}
-
-@Builder
-export function body(text: string) {
-  Text(text).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
 }

@@ -476,10 +476,6 @@ func probeError(code: String, message: String): ApiError {
     workspaceError(422, code, message)
 }
 
-func readAt(path: String, offset: Int64, length: Int64): Array<Byte> {
-    readSlice(path, offset, length)
-}
-
 func childBoxes(bytes: Array<Byte>, start: Int64, end: Int64): Array<(String, Int64, Int64)> {
     let out = ArrayList<(String, Int64, Int64)>()
     var offset = start
@@ -527,13 +523,13 @@ public func probeMp4(path: String): Mp4Probe {
     if (size < 32) {
         throw notVideo
     }
-    if (!["ftyp", "wide", "mdat", "moov", "free", "skip"].contains(fourcc(readAt(path, 0, 12), 4))) {
+    if (!["ftyp", "wide", "mdat", "moov", "free", "skip"].contains(fourcc(readSlice(path, 0, 12), 4))) {
         throw notVideo
     }
     let boxes = ArrayList<(String, Int64, Int64, Int64)>()
     var offset = 0
     while (offset + 8 <= size && boxes.size < MAX_TOP_BOXES) {
-        let header = readAt(path, offset, 16)
+        let header = readSlice(path, offset, 16)
         if (header.size < 8) {
             break
         }
@@ -556,7 +552,7 @@ public func probeMp4(path: String): Mp4Probe {
     }
     let ftyp = boxes |> filter { b: (String, Int64, Int64, Int64) => b[0] == "ftyp" } |> first
     let brand = match (ftyp) {
-        case Some(box) => fourcc(readAt(path, box[1] + box[3], 4), 0)
+        case Some(box) => fourcc(readSlice(path, box[1] + box[3], 4), 0)
         case None => "qt  "
     }
     let moovBox = (boxes |> filter { b: (String, Int64, Int64, Int64) => b[0] == "moov" } |> first) ??
@@ -567,7 +563,7 @@ public func probeMp4(path: String): Mp4Probe {
     if (moovBox[2] > MAX_MOOV_BYTES) {
         throw probeError("corrupt", "Повреждённый файл видео")
     }
-    let moov = readAt(path, moovBox[1], moovBox[2])
+    let moov = readSlice(path, moovBox[1], moovBox[2])
     if (moov.size < moovBox[2]) {
         throw truncated
     }
