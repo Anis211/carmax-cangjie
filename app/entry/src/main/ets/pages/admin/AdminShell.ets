@@ -18,7 +18,9 @@ const MENU: MenuGroup[] = [
   { title: '', items: [{ page: 'AdminDashboard', title: 'Главная', hint: 'Что требует внимания сейчас', icon: $r('sys.symbol.house') }] },
   { title: 'Операции', items: [
     { page: 'AdminDay', title: 'Общая', hint: 'Все заказы и ремонты выбранного дня', icon: $r('sys.symbol.calendar') },
+    { page: 'Repair', title: 'Командный центр', hint: 'Визиты, прибытие, ассистент', icon: $r('sys.symbol.wrench') },
     { page: 'AdminOrders', title: 'Заказы', hint: 'Закупки, поставки и выдача', icon: $r('sys.symbol.cart') },
+    { page: 'PartsRequests', title: 'Подбор запчастей', hint: 'Заявки мастеров', icon: $r('sys.symbol.magnifyingglass') },
     { page: 'AdminRepairs', title: 'Работы в процессе', hint: 'Доска ремонта и боксы', icon: $r('sys.symbol.wrench') },
     { page: 'AdminBalances', title: 'Баланс', hint: 'Долги клиентов и оплаты', icon: $r('sys.symbol.wallet') },
     { page: 'AdminMedia', title: 'Медиа', hint: 'Истории и баннеры главной', icon: $r('sys.symbol.play_rectangle') }
@@ -33,8 +35,7 @@ const MENU: MenuGroup[] = [
   { title: 'Клиенты и команда', items: [
     { page: 'AdminCrm', title: 'Клиенты CRM', hint: 'Карточки клиентов и автомобили', icon: $r('sys.symbol.person_2') },
     { page: 'AdminAddCustomer', title: 'Добавить клиента', hint: 'Новая карточка вручную', icon: $r('sys.symbol.person_badge_plus') },
-    { page: 'AdminWorkers', title: 'Мастера', hint: 'Журнал работ и выплаты', icon: $r('sys.symbol.person_crop_circle') },
-    { page: 'Repair', title: 'Ремонтный центр', hint: 'Сеансы ремонта', icon: $r('sys.symbol.gearshape') }
+    { page: 'AdminWorkers', title: 'Мастера', hint: 'Журнал работ и выплаты', icon: $r('sys.symbol.person_crop_circle') }
   ] },
   { title: 'Система', items: [
     { page: 'ServerSettings', title: 'Настройки', hint: 'Адрес сервера', icon: $r('sys.symbol.gearshape') }

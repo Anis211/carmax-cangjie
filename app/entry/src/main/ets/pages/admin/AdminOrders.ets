@@ -232,6 +232,8 @@ export struct AdminOrder {
               }
               Text('Карточка клиента ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
                 .onClick(() => this.nav.pushPath({ name: 'AdminCustomer', param: this.group?.customer.id ?? 0 }))
+              Text('Подбор запчастей для заказа ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+                .onClick(() => this.nav.pushPath({ name: 'OrderSelection', param: this.orderId }))
             }
             sectionTitle('Статус поставки для всех позиций')
             ChipRow({ options: LINE_STATUSES, selected: '', onSelect: (id: string) => this.setStatus(id) })

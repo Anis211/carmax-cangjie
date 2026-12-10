@@ -126,7 +126,7 @@ export struct SignIn {
         }
         this.created = result.created;
         this.step = 'success';
-        setTimeout(() => enter('Account', result.user), SUCCESS_DELAY_MS);
+        setTimeout(() => enter(result.role === 'worker' ? 'Worker' : 'Account', result.user), SUCCESS_DELAY_MS);
       } catch (e) {
         const failure = e as ApiError;
         if (failure.data?.['field'] === 'name' && failure.data?.['code_still_valid'] === true) {
@@ -362,6 +362,10 @@ export struct SignIn {
           .backgroundColor($r('app.color.panel'))
           .border({ width: 1, color: $r('app.color.line') })
 
+          Text('Я мастер — активировать приглашение ›')
+            .fontSize(CAPTION_SIZE)
+            .fontColor($r('app.color.accent_text'))
+            .onClick(() => this.nav.pushPath({ name: 'WorkerActivate' }))
           Button(this.mockApi ? 'Сервер: MockApi' : `Сервер: ${this.serverUrl}`, { type: ButtonType.Normal })
             .backgroundColor(Color.Transparent)
             .fontSize(CAPTION_SIZE)

@@ -379,7 +379,8 @@ public class Auth {
     func me(request: Request): Response {
         match (session(request)) {
             case Some(current) => ok(jsonOf([("authenticated", JsonBool(true)), ("user", publicUser(current.user)),
-                ("is_admin", JsonBool(isAdminPhone(current.user.phone))), ("admin_elevated", JsonBool(current.admin))]))
+                ("is_admin", JsonBool(isAdminPhone(current.user.phone))), ("admin_elevated", JsonBool(current.admin)),
+                ("role", JsonString(if (activeWorkerFor(db, current.user.id).isSome()) { "worker" } else { "customer" }))]))
             case None => ok(jsonOf([("authenticated", JsonBool(false)), ("user", JsonNull())]))
         }
     }

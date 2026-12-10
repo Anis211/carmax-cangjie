@@ -19,6 +19,7 @@ export interface SendCodeResult {
 
 export interface VerifyResult {
   token: string;
+  role?: string;
   admin_key_required: boolean;
   created: boolean;
   user: User;
@@ -26,6 +27,7 @@ export interface VerifyResult {
 
 export interface MeResult {
   authenticated: boolean;
+  role?: string;
   user: User | null;
   admin_elevated: boolean;
 }

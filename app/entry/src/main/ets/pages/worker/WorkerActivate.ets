@@ -1,0 +1,63 @@
+import { api, enter, VerifyResult } from '../../core/ApiClient';
+import { errorText } from '../../core/AdminApi';
+import { BODY_SIZE, CAPTION_SIZE, GAP, PAGE_PADDING } from '../../core/Theme';
+import { errorLine } from '../../components/AdminKit';
+import { AppButton } from '../../components/AppButton';
+
+const PHONE_DIGITS = 10;
+const CODE_LENGTH = 6;
+
+interface ActivateBody {
+  phone: string;
+  code: string;
+}
+
+@Component
+export struct WorkerActivate {
+  @State phone: string = '';
+  @State code: string = '';
+  @State busy: boolean = false;
+  @State error: string = '';
+
+  activate(): void {
+    this.busy = true;
+    const body: ActivateBody = { phone: `+7${this.phone}`, code: this.code };
+    api<VerifyResult>('POST', '/api/auth/worker-activate', body as Object as Record<string, Object>).then((result: VerifyResult) => {
+      AppStorage.setOrCreate('token', result.token);
+      enter('Worker', result.user);
+    }).catch((e: Object) => {
+      this.error = errorText(e);
+    }).finally(() => {
+      this.busy = false;
+    });
+  }
+
+  build() {
+    NavDestination() {
+      Column({ space: GAP }) {
+        Text('Администратор отправил вам код активации по SMS. Введите номер телефона и код.').fontSize(BODY_SIZE)
+          .fontColor($r('app.color.copy'))
+        Row({ space: 8 }) {
+          Text('+7').fontSize(BODY_SIZE).fontColor($r('app.color.muted'))
+          TextInput({ placeholder: '7011234567', text: this.phone }).type(InputType.PhoneNumber).maxLength(PHONE_DIGITS)
+            .layoutWeight(1).onChange((value: string) => {
+              this.phone = value.replace(/\D/g, '');
+            })
+        }
+        TextInput({ placeholder: 'Код из SMS', text: this.code }).type(InputType.Number).maxLength(CODE_LENGTH)
+          .onChange((value: string) => {
+            this.code = value;
+          })
+        errorLine(this.error)
+        AppButton({ label: 'Активировать', loading: this.busy,
+          ready: this.phone.length === PHONE_DIGITS && this.code.length === CODE_LENGTH, action: () => this.activate() })
+        Text('Код действует несколько минут. Если он истёк, попросите администратора отправить новый.')
+          .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .padding(PAGE_PADDING)
+    }
+    .title('Активация мастера')
+    .backgroundColor($r('app.color.ground'))
+  }
+}

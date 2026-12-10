@@ -29,6 +29,12 @@ import { AdminMedia } from './admin/AdminMedia';
 import { AdminReference, AdminStock, AdminSupplierStock, AdminVinHistory } from './admin/AdminLibrary';
 import { WorkerRow } from '../core/AdminModels';
 import { CommandCenter } from './repair/CommandCenter';
+import { RepairSession } from './repair/RepairSession';
+import { BookingDetailPage } from './repair/BookingsPanel';
+import { PartsRequestPage, PartsRequests } from './admin/PartsRequests';
+import { OrderSelection } from './admin/OrderSelection';
+import { WorkerHome, WorkerRepair } from './worker/WorkerHome';
+import { WorkerActivate } from './worker/WorkerActivate';
 
 setupStorage();
 
@@ -53,7 +59,7 @@ struct Index {
       try {
         const me = await api<MeResult>('GET', '/api/auth/me');
         if (me.user !== null) {
-          enter(me.admin_elevated ? 'Admin' : 'Account', me.user);
+          enter(me.admin_elevated ? 'Admin' : me.role === 'worker' ? 'Worker' : 'Account', me.user);
           return;
         }
       } catch (e) {
@@ -94,6 +100,20 @@ struct Index {
       StoryPlayer({ start: param as StoryStart })
     } else if (name === 'Repair') {
       CommandCenter()
+    } else if (name === 'RepairSession') {
+      RepairSession({ sessionId: param as number })
+    } else if (name === 'BookingDetail') {
+      BookingDetailPage({ bookingId: param as number })
+    } else if (name === 'PartsRequests') {
+      PartsRequests()
+    } else if (name === 'PartsRequest') {
+      PartsRequestPage({ requestId: param as number })
+    } else if (name === 'OrderSelection') {
+      OrderSelection({ orderId: param as number })
+    } else if (name === 'WorkerRepair') {
+      WorkerRepair({ sessionId: param as number })
+    } else if (name === 'WorkerActivate') {
+      WorkerActivate()
     } else if (name === 'AdminDashboard') {
       AdminDashboard()
     } else if (name === 'AdminDay') {
@@ -145,6 +165,8 @@ struct Index {
         Account({ guest: true })
       } else if (this.home === 'Admin') {
         AdminShell()
+      } else if (this.home === 'Worker') {
+        WorkerHome()
       } else {
         LoadingProgress().width(48).height(48).color($r('app.color.accent'))
       }
