@@ -975,31 +975,53 @@ public class LiveSessions {
         if (text.trimAscii() == "" || text.toRuneArray().size > MAX_NOTE_TEXT) {
             throw workspaceError(400, "invalid_request", "Invalid request body")
         }
-        let resolution = resolveArrivalCandidates(db, text)
-        let mention = resolveWorkerMention(db, text)
-        let workerId = if (jsonText(mention, "outcome") == "resolved") { integer(objectAt(mention.get("worker")), "id") } else {
-            None<Int64> }
-        let box = extractBoxNumber(text)
-        if (let Some(exact) <- resolution.ranking.exactMatch) {
-            if (resolution.autoStart) {
-                let props = buildArrivalConfirmProps(db, exact.reservationId, text, resolution.candidateMakes,
-                    resolution.statedMake) ?? throw workspaceError(409, "stale", "Запись не найдена")
-                props.put("outcome", JsonString("confirm_required"))
-                if (let Some(number) <- box) {
-                    props.put("boxNumber", JsonInt(number))
-                }
-                props.put("assignedWorkerId", jsonIdOrNull(workerId))
-                return ok(props)
-            }
-        }
-        let candidates = JsonArray()
-        for (candidate in resolution.ranking.candidates) {
-            candidates.add(candidate.json())
-        }
-        ok(jsonOf([("outcome", JsonString("selection_required")), ("status", JsonString(resolution.ranking.status)),
-            ("assignedWorkerId", jsonIdOrNull(workerId)), ("boxNumber", jsonIdOrNull(box)),
-            ("walkIn", extractWalkInPrefill(text)), ("candidates", candidates)]))
+        ok(arrivalOutcome(db, text))
     }
+}
+
+public func arrivalOutcome(db: Db, text: String): JsonObject {
+    let resolution = resolveArrivalCandidates(db, text)
+    let mention = resolveWorkerMention(db, text)
+    let workerId = if (jsonText(mention, "outcome") == "resolved") { integer(objectAt(mention.get("worker")), "id") } else {
+        None<Int64> }
+    let box = extractBoxNumber(text)
+    if (let Some(exact) <- resolution.ranking.exactMatch) {
+        if (resolution.autoStart) {
+            let active = db.query("select id::text from live_sessions where reservation_id = $1::int and status = 'active'",
+                [exact.reservationId.toString()])
+            if (let Some(Some(sessionId)) <- active.get(0)) {
+                return jsonOf([("outcome", JsonString("started")), ("sessionId", JsonInt(Int64.parse(sessionId))),
+                    ("alreadyActive", JsonBool(true))])
+            }
+            let props = buildArrivalConfirmProps(db, exact.reservationId, text, resolution.candidateMakes,
+                resolution.statedMake) ?? return jsonOf([("outcome", JsonString("stale")), ("reason", JsonString("not_found"))])
+            props.put("outcome", JsonString("confirm_required"))
+            if (let Some(number) <- box) {
+                props.put("boxNumber", JsonInt(number))
+            }
+            props.put("assignedWorkerId", jsonIdOrNull(workerId))
+            return props
+        }
+    }
+    let candidates = JsonArray()
+    let label = if (resolution.ranking.status == "exact_adjacent_day" || resolution.ranking.status == "collision") {
+        resolution.ranking.status } else { "likely" }
+    for (candidate in resolution.ranking.candidates) {
+        let row = candidate.json()
+        let display = objectAt(db.json("select jsonb_build_object('clientName', client_name, 'carLabel', nullif(concat_ws(' ', " +
+            "client_car_make, client_car_model), ''))::text from reservations where id = $1::int",
+            [candidate.reservationId.toString()]))
+        row.put("clientName", display.get("clientName") ?? JsonNull())
+        row.put("carLabel", display.get("carLabel") ?? JsonNull())
+        row.put("label", JsonString(label))
+        if (let Some(id) <- workerId) {
+            row.put("assignedWorkerId", JsonInt(id))
+        }
+        candidates.add(row)
+    }
+    jsonOf([("outcome", JsonString("selection_required")), ("status", JsonString(resolution.ranking.status)),
+        ("assignedWorkerId", jsonIdOrNull(workerId)), ("boxNumber", jsonIdOrNull(box)),
+        ("walkIn", extractWalkInPrefill(text)), ("candidates", candidates)])
 }
 
 public func sessionPartsState(db: Db, sessionId: Int64): JsonObject {

@@ -7,6 +7,7 @@ import std.math.*
 import std.sort.*
 import std.sync.*
 import std.time.*
+import std.unicode.*
 import stdx.encoding.json.*
 import carmax_server.ai.*
 import carmax_server.util.*
@@ -459,6 +460,100 @@ public func decideCustomerTool(text: String, hasImages!: Bool = false, hasSavedO
         gated.reason = "shadow"
     }
     gated
+}
+
+public let ADMIN_READ_ONLY_GATE = JevGate(0.8, 0.7, 0.2)
+public let ADMIN_DIRECT_GATE = JevGate(0.9, 0.85, 0.3)
+const MIN_ADMIN_CRITERIA = 3
+let ADMIN_CRITERIA = [("show_bookings_and_part_orders", "See today's bookings, the schedule, or the list of part orders"),
+    ("show_booking_detail", "See the details of one specific booking the admin identifies"),
+    ("manage_repair_works", "Open the current visit's repair-work list to browse it, naming no particular work and no change")]
+let ADMIN_UNCERTAIN = "Anything else, including any request to add, change, delete, price, pay for, start, or end anything"
+let ADMIN_INSTRUCTIONS = "Choose the read-only view the admin is asking for. Choose uncertain if the message asks to change " +
+    "anything at all, or if no single view is clearly being requested."
+let DATE_HINT_WORDS = ["сегодня", "завтра", "вчера", "понедельник", "вторник", "сред", "четверг", "пятниц", "суббот",
+    "воскресен", "январ", "феврал", "март", "апрел", "июн", "июл", "август", "сентябр", "октябр", "ноябр", "декабр", "today",
+    "tomorrow", "yesterday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+public func adminToolsFor(hasActiveSession: Bool): Array<String> {
+    ADMIN_CRITERIA |> filter { c: (String, String) => c[0] != "manage_repair_works" || hasActiveSession } |>
+        map { c: (String, String) => c[0] } |> collectArray
+}
+
+public func decideAdminTool(text: String, hasActiveSession: Bool, transport!: Transport = httpsTransport): JevDecision {
+    let decision = JevDecision()
+    let mode = jevMode()
+    if (mode == "off") {
+        decision.reason = "mode_off"
+        return decision
+    }
+    let allowed = adminToolsFor(hasActiveSession)
+    if (allowed.size + 1 < MIN_ADMIN_CRITERIA) {
+        decision.reason = "no_question"
+        return decision
+    }
+    let criteria = jsonObjectOf([("uncertain", JsonString(ADMIN_UNCERTAIN))])
+    for ((name, description) in ADMIN_CRITERIA where allowed.contains(name)) {
+        criteria.put(name, JsonString(description))
+    }
+    let runes = text.toRuneArray()
+    let state = jsonObjectOf([("text", JsonString(String(runes[..min(runes.size, MAX_STATE_TEXT)]))),
+        ("channel", JsonString("admin")), ("hasActiveSession", JsonBool(hasActiveSession))])
+    let questions = jsonObjectOf([("admin_tool", jsonObjectOf([("type", JsonString("choice")),
+        ("instructions", JsonString(ADMIN_INSTRUCTIONS)), ("criteria", criteria)]))])
+    let result = askJev(state, questions, transport: transport)
+    if (!result.ok) {
+        println("[JEV][admin] schema=${JEV_SCHEMA_VERSION} question=admin_tool cached=0 ms=${result.millis} " +
+            "outcome=fallback cause=${result.reason}")
+        decision.reason = result.reason
+        return decision
+    }
+    let answer = match (result.answers.get("admin_tool")) {
+        case Some(found: JsonObject) => Some(found)
+        case _ => None<JsonObject>
+    }
+    let gated = gateChoice(answer, allowed, ADMIN_READ_ONLY_GATE)
+    println("[JEV][admin] schema=${JEV_SCHEMA_VERSION} question=admin_tool cached=0 ms=${result.millis} model=${result.model} " +
+        "decision=${gated.toolName ?? "none"} conf=${fixed(gated.confidence)} p=${fixed(gated.probability)} " +
+        "margin=${fixed(gated.margin)} outcome=${gated.reason}")
+    if (mode == "shadow") {
+        gated.shadowToolName = gated.toolName
+        gated.toolName = None
+        gated.reason = "shadow"
+    }
+    gated
+}
+
+public func hasDateHint(text: String): Bool {
+    let lower = text.toLower()
+    let runes = lower.toRuneArray()
+    var digitsBeforeSeparator = false
+    for (i in 0..runes.size) {
+        let c = runes[i]
+        if (c.isAsciiNumber()) {
+            digitsBeforeSeparator = true
+        } else if ((c == r'-' || c == r'.' || c == r'/') && digitsBeforeSeparator && i + 1 < runes.size &&
+            runes[i + 1].isAsciiNumber()) {
+            return true
+        } else {
+            digitsBeforeSeparator = false
+        }
+    }
+    DATE_HINT_WORDS |> any { word: String => lower.contains(word) }
+}
+
+public func adminDirectDispatch(decision: JevDecision, text: String, hasActiveSession: Bool): ?(String, JsonObject) {
+    let toolName = decision.toolName ?? return None
+    if (decision.confidence < ADMIN_DIRECT_GATE.confidence || decision.probability < ADMIN_DIRECT_GATE.probability ||
+        decision.margin < ADMIN_DIRECT_GATE.margin) {
+        return None
+    }
+    match (toolName) {
+        case "manage_repair_works" where hasActiveSession => (toolName, JsonObject())
+        case "show_bookings_and_part_orders" where !hasDateHint(text) =>
+            (toolName, jsonObjectOf([("date", JsonNull())]))
+        case _ => None
+    }
 }
 
 const MAX_JEV_BATCH = 30

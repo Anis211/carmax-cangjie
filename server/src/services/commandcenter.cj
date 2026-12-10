@@ -27,12 +27,16 @@ func bookingSummary(): String {
         "r.client_car_model, 'year', r.client_car_year), 'estimate', ${VISIT_ESTIMATE}, 'payment', ${VISIT_PAYMENT})"
 }
 
-public func todayBookings(db: Db): JsonObject {
+public func todayBookings(db: Db, day!: ?String = None): JsonObject {
+    let date = match (day) {
+        case Some(value) where isIsoDate(value) => "'${value}'::date"
+        case _ => "(now() at time zone ${tzLiteral()})::date"
+    }
     db.json("select jsonb_build_object('active', coalesce(jsonb_agg(b.json order by b.rank, b.at) filter (where b.status in " +
         "('in-progress', 'scheduled')), '[]'), 'completed', coalesce(jsonb_agg(b.json order by b.at) filter (where b.status = " +
         "'completed'), '[]'))::text from (select ${bookingSummary()} as json, r.status, ${appointmentSql()} as at, case when " +
         "r.status = 'in-progress' then 0 else 1 end as rank from reservations r where (r.date at time zone ${tzLiteral()})::date = " +
-        "(now() at time zone ${tzLiteral()})::date and r.status <> 'cancelled') b", []).asObject()
+        "${date} and r.status <> 'cancelled') b", []).asObject()
 }
 
 public struct BookingQuery {
@@ -102,11 +106,11 @@ public func bookingDetail(db: Db, reservationId: Int64): ?JsonObject {
     }
 }
 
-public func partOrdersPage(db: Db, today: Bool, offset: Int64, limit: Int64): JsonObject {
-    let window = if (today) {
-        "(o.purchase_date at time zone ${tzLiteral()})::date = (now() at time zone ${tzLiteral()})::date"
-    } else {
-        "true"
+public func partOrdersPage(db: Db, today: Bool, offset: Int64, limit: Int64, day!: ?String = None): JsonObject {
+    let window = match (day) {
+        case Some(value) where isIsoDate(value) => "(o.purchase_date at time zone ${tzLiteral()})::date = '${value}'::date"
+        case _ where today => "(o.purchase_date at time zone ${tzLiteral()})::date = (now() at time zone ${tzLiteral()})::date"
+        case _ => "true"
     }
     let rows = jsonObjects(db.json("select coalesce(jsonb_agg(g.json order by g.at desc nulls last, g.id desc), '[]')::text from " +
         "(select o.id, o.purchase_date as at, ${ORDER_FAMILY_JSON} || jsonb_build_object('client', jsonb_build_object('id', " +
