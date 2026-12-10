@@ -153,23 +153,25 @@ insert into session_events (id, session_id, direction, type, payload, created_at
 update live_sessions set last_admin_read_event_id = 4 where id = 1;
 update live_sessions set last_admin_read_event_id = 18 where id = 3;
 
-insert into session_parts (session_id, local_item_id, part_name, quantity, status, offers, selected_offer_rank,
-                           created_at, updated_at) values
-    (1, 'p1', 'Колодки тормозные передние', 1, 'pending', '[]', null, pg_temp.ago(35), pg_temp.ago(35)),
-    (1, 'p2', 'Диск тормозной передний', 2, 'analogs_offered', '[
-        {"rank": 1, "brand": "BREMBO", "article": "09.A532.11", "name": "Диск тормозной передний вентилируемый",
-         "source": "rossko", "price": 22000, "delivery_label": "1-2 дня", "stock": 4, "warehouse": "Алматы"},
-        {"rank": 2, "brand": "TRW", "article": "DF4381", "name": "Диск тормозной передний",
-         "source": "rossko", "price": 18400, "delivery_label": "2-3 дня", "stock": 12, "warehouse": "Астана"},
-        {"rank": 3, "brand": "NIBK", "article": "RN1284", "name": "Диск тормозной передний",
-         "source": "shatem", "price": 15900, "delivery_label": "3-5 дней", "stock": 2, "warehouse": "Астана"}
-    ]', null, pg_temp.ago(35), pg_temp.ago(20)),
-    (1, 'p3', 'Датчик износа колодок', 1, 'client_picked', '[
-        {"rank": 1, "brand": "DENSO", "article": "DSN-2210", "name": "Датчик износа тормозных колодок",
-         "source": "rossko", "price": 7400, "delivery_label": "1-2 дня", "stock": 7, "warehouse": "Алматы"}
-    ]', 1, pg_temp.ago(35), pg_temp.ago(12)),
-    (2, 'w1', 'Ступичный подшипник передний', 1, 'draft', '[]', null, pg_temp.ago(8), pg_temp.ago(4)),
-    (2, 'w2', 'Гайка ступицы', 1, 'draft', '[]', null, pg_temp.ago(8), pg_temp.ago(4));
+insert into session_part_drafts (id, session_id, status, items, version, stage, delivery_status, created_at, updated_at) values
+    (1, 1, 'sent', '[{"localId": "p1", "name": "Колодки тормозные передние", "quantity": 1},
+        {"localId": "p2", "name": "Диск тормозной передний", "quantity": 2},
+        {"localId": "p3", "name": "Датчик износа колодок", "quantity": 1}]', 3, 'sent', 'delivered', pg_temp.ago(35), pg_temp.ago(35)),
+    (2, 2, 'draft', '[{"localId": "w1", "name": "Ступичный подшипник передний", "quantity": 1},
+        {"localId": "w2", "name": "Гайка ступицы", "quantity": 1}]', 2, 'collecting', 'not_attempted', pg_temp.ago(8), pg_temp.ago(4));
+
+insert into session_part_proposals (id, session_id, draft_id, local_item_id, part_name, quantity, status, callback_nonce,
+                                    created_at, updated_at) values
+    (1, 1, 1, 'p1', 'Колодки тормозные передние', 1, 'pending', 'seed-p1', pg_temp.ago(35), pg_temp.ago(35)),
+    (2, 1, 1, 'p2', 'Диск тормозной передний', 2, 'analogs_offered', 'seed-p2', pg_temp.ago(35), pg_temp.ago(20)),
+    (3, 1, 1, 'p3', 'Датчик износа колодок', 1, 'client_picked', 'seed-p3', pg_temp.ago(35), pg_temp.ago(12));
+
+insert into session_part_analog_offers (id, proposal_id, rank, brand, article, name, source, price, delivery_label) values
+    (1, 2, 1, 'BREMBO', '09.A532.11', 'Диск тормозной передний вентилируемый', 'rossko', 22000, '1-2 дня'),
+    (2, 2, 2, 'TRW', 'DF4381', 'Диск тормозной передний', 'rossko', 18400, '2-3 дня'),
+    (3, 2, 3, 'NIBK', 'RN1284', 'Диск тормозной передний', 'shatem', 15900, '3-5 дней'),
+    (4, 3, 1, 'DENSO', 'DSN-2210', 'Датчик износа тормозных колодок', 'rossko', 7400, '1-2 дня');
+update session_part_proposals set selected_offer_id = 4 where id = 3;
 
 insert into notifications (user_id, entity_type, entity_id, status, title, body, tab, dedupe_key, created_at) values
     (1, 'part_order', 1, 'received', 'Запчасть поступила', 'Колодки тормозные передние уже на складе.', 'parts',
@@ -190,7 +192,8 @@ declare table_name text;
 begin
     foreach table_name in array array['users', 'cars', 'chats', 'chat_messages', 'workers', 'reservations',
         'reservation_repair_works', 'reservation_repair_items', 'calendar_slots', 'part_orders',
-        'part_order_items', 'live_sessions', 'session_events', 'session_parts', 'notifications'] loop
+        'part_order_items', 'live_sessions', 'session_events', 'session_part_drafts', 'session_part_proposals',
+        'session_part_analog_offers', 'notifications'] loop
         execute format('select setval(pg_get_serial_sequence(%L, ''id''), coalesce(max(id), 0) + 1, false) from %I',
             table_name, table_name);
     end loop;

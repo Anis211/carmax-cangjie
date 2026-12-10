@@ -79,7 +79,7 @@ func boardSessionsSql(condition: String): String {
         "'vehicle', jsonb_build_object('label', coalesce(nullif(concat_ws(' ', r.client_car_make, r.client_car_model, " +
         "r.client_car_year), ''), nullif(concat_ws(' ', c.make, c.model, c.year), '')), " +
         "'plate', coalesce(r.client_car_license_plate, c.license_plate), 'vin', coalesce(nullif(r.client_car_vin, ''), c.vin)), " +
-        "'sourcing', (select count(*) from session_parts sp where sp.session_id = ls.id and sp.part_order_item_id is null " +
+        "'sourcing', (select count(*) from session_part_proposals sp where sp.session_id = ls.id and sp.part_order_item_id is null " +
         "and sp.status in ${SOURCING_STATUSES}), 'family', case when r.id is not null then ${VISIT_FAMILY} end) as card " +
         "from live_sessions ls left join reservations r on r.id = ls.reservation_id left join cars c on c.id = ls.car_id " +
         "left join users su on su.id = ls.user_id left join workers w on w.id = ls.assigned_worker_id where ${condition} " +
