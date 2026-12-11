@@ -2,6 +2,7 @@ package carmax_server.services
 
 import std.collection.*
 import std.convert.*
+import std.regex.*
 import std.sort.*
 import std.unicode.*
 import stdx.encoding.hex.*
@@ -23,6 +24,9 @@ const MAX_CANDIDATE_ROWS = 10
 const MAX_SESSION_PAGE = 100
 const MAX_TIMELINE_PAGE = 200
 const SESSION_GRACE_MINUTES = 180
+const MAX_SHOP_PART_NAME = 200
+const MAX_SHOP_PARTS = 10
+const SHOP_PARTS_CARRY_DAYS = 30
 const MAX_NOTE_TEXT = 2000
 const MAX_WALK_IN_NAME = 120
 const MIN_WALK_IN_NAME = 2
@@ -381,6 +385,60 @@ public func buildArrivalConfirmProps(db: Db, reservationId: Int64, text: String,
         ("workers", activeWorkerChoices(db)), ("submissionKey", JsonString("arrival-${toHexString(mediaNames.nextBytes(MEDIA_NAME_BYTES))}"))])
 }
 
+let SHOP_PARTS_TAG = Regex("\\[SYSTEM_META:\\s*shop_parts=\"[0-9a-f]*\"\\]")
+
+public func recordShopParts(db: Db, sessionId: Int64, partName: String, items: Array<String>): Unit {
+    appendSessionEvent(db, sessionId, "system", "shop_parts_needed", jsonOf([("partName", JsonString(clipText(partName.trimAscii(),
+        MAX_SHOP_PART_NAME))), ("items", stringArray(items |> map { item: String => clipText(item.trimAscii(), MAX_SHOP_PART_NAME) } |>
+        filter { item: String => item != "" } |> take(MAX_SHOP_PARTS) |> collectArray))]))
+    ()
+}
+
+public func activeSessionForCar(db: Db, userId: Int64, vin: String): ?Int64 {
+    let rows = jsonObjects(db.json("select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'vin', upper(coalesce(c.vin, ''))) " +
+        "order by s.created_at desc, s.id desc), '[]')::text from live_sessions s left join cars c on c.id = s.car_id where " +
+        "s.user_id = $1::int and s.status = 'active'", [userId.toString()]))
+    let wanted = vin.trimAscii().toAsciiUpper()
+    if (wanted == "") {
+        return if (rows.size == 1) { integer(rows[0], "id") } else { None }
+    }
+    let exact = rows |> filter { row: JsonObject => jsonText(row, "vin") == wanted } |> first
+    let matching = if (exact.isSome()) { exact } else { rows |> filter { row: JsonObject => jsonText(row, "vin") == "" } |> first }
+    matching.flatMap { row: JsonObject => integer(row, "id") }
+}
+
+public func carryPromisedShopParts(db: Db, sessionId: Int64): Int64 {
+    try {
+        let session = objectAt(db.json("select jsonb_build_object('user', s.user_id, 'vin', upper(coalesce(c.vin, '')))::text " +
+            "from live_sessions s left join cars c on c.id = s.car_id where s.id = $1::int", [sessionId.toString()]))
+        let userId = integer(session, "user") ?? return 0
+        let chat = telegramChatOf(db, userId) ?? return 0
+        let carVin = jsonText(session, "vin")
+        let texts = db.query("select m.text from chat_messages m join chats c on c.id = m.chat_id where c.source = 'website' and " +
+            "c.external_id = $1 and m.role = 'assistant' and m.text like '%shop_parts=%' and m.created_at > greatest(now() - " +
+            "make_interval(days => $3::int), coalesce((select max(p.created_at) from live_sessions p join live_sessions s on " +
+            "s.id = $2::int where p.user_id = s.user_id and p.id <> s.id and (s.car_id is null or p.car_id = s.car_id)), " +
+            "'-infinity'::timestamptz))", ["${TELEGRAM_CHAT_PREFIX}${chat}", sessionId.toString(), SHOP_PARTS_CARRY_DAYS.toString()])
+        var carried = 0
+        for (text in texts) {
+            for (found in SHOP_PARTS_TAG.findAll(text ?? "")) {
+                let promise = objectAt(tagJson(found.matchString(), SHOP_PARTS_TAG))
+                let promisedVin = jsonText(promise, "v").trimAscii().toAsciiUpper()
+                let items = jsonStrings(promise.get("i"))
+                if (jsonText(promise, "p") == "" || items.isEmpty() || (carVin != "" && promisedVin != "" && promisedVin != carVin)) {
+                    continue
+                }
+                recordShopParts(db, sessionId, jsonText(promise, "p"), items)
+                carried++
+            }
+        }
+        carried
+    } catch (e: Exception) {
+        eprintln("[ShopParts] carry failed for session ${sessionId}: ${e.message}")
+        0
+    }
+}
+
 public func appendSessionEvent(db: Db, sessionId: Int64, direction: String, kind: String, payload: JsonObject,
     actorWorkerId!: ?Int64 = None, externalEventId!: ?String = None): Int64 {
     if (!SESSION_EVENT_TYPES.contains(kind)) {
@@ -566,6 +624,7 @@ public func startBookedSession(db: Db, reservationId: Int64, workerId: ?Int64, b
         arrivalWorkerEffects(db, reservationId, worker)
         db.query("update reservations set status = 'in-progress', updated_at = now() where id = $1::int and status = 'scheduled'",
             [reservationId.toString()])
+        carryPromisedShopParts(db, sessionId)
         SessionStart(sessionId, true)
     }
 }
@@ -723,6 +782,7 @@ public func createDirectWalkIn(db: Db, form: WalkInForm, worker!: ?Int64 = None)
     if (let Some(number) <- form.box) {
         appendSessionEvent(db, sessionId, "system", "box_assigned", jsonOf([("boxNumber", JsonInt(number))]))
     }
+    carryPromisedShopParts(db, sessionId)
     jsonOf([("sessionId", JsonInt(sessionId)), ("created", JsonBool(true)), ("alreadyActive", JsonBool(false)),
         ("customer", jsonOf([("userId", JsonInt(userId)), ("name", existing.get("name") ?? JsonNull()),
             ("phone", existing.get("phone") ?? JsonNull()), ("created", JsonBool(jsonTruthy(existing.get("created"))))])),

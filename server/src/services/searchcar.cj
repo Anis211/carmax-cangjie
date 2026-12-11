@@ -247,6 +247,36 @@ public func switchCarSelectionToAwaitingVin(db: Db, chatExternalId: String, nonc
     }
 }
 
+public func consumeAwaitingVinSelection(db: Db, chatExternalId: String): ?String {
+    match (db.json("update pending_car_selections set status = 'consumed', updated_at = now() where chat_source = 'website' " +
+        "and chat_external_id = $1 and status = 'awaiting_vin' and expires_at > now() returning to_jsonb(query_text)::text",
+        [chatExternalId])) {
+        case query: JsonString => query.getValue()
+        case _ => None
+    }
+}
+
+public func clearOpenCarSelection(db: Db, chatExternalId: String): Unit {
+    db.query("update pending_car_selections set status = 'expired', updated_at = now() where chat_source = 'website' and " +
+        "chat_external_id = $1 and status in ('awaiting_choice', 'awaiting_vin')", [chatExternalId])
+    ()
+}
+
+public func openCarChoice(db: Db, chatExternalId: String): ?(String, Array<Int64>) {
+    let row = objectAt(Some(db.json("select jsonb_build_object('nonce', nonce, 'cars', to_jsonb(offered_car_ids))::text from " +
+        "pending_car_selections where chat_source = 'website' and chat_external_id = $1 and status = 'awaiting_choice' and " +
+        "expires_at > now() order by id desc limit 1", [chatExternalId])))
+    let nonce = jsonText(row, "nonce")
+    if (nonce == "") {
+        return None
+    }
+    let cars = match (row.get("cars")) {
+        case Some(list: JsonArray) => list.getItems() |> filterMap { id: JsonValue => Int64.tryParse(jsonScalar(id)) } |> collectArray
+        case _ => Array<Int64>()
+    }
+    (nonce, cars)
+}
+
 public class CarPrompt {
     public CarPrompt(public let kind: String, public let text: String, public let cars: Array<JsonObject>,
         public let nonce: String) {}

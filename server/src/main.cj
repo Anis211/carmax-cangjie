@@ -27,9 +27,11 @@ main(args: Array<String>): Unit {
     let account = Account(db, auth, events)
     let maxibot = Maxibot(db, auth, events: events)
     let media = AdminMedia(db, auth, events)
+    let telegram = TelegramBot(db, events, maxibot, TelegramApi(db))
     startStoryProcessor(db, events)
     startPartsSearchWorker(db, events)
-    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, events, account, maxibot, media),
+    startTelegramTransport(telegram)
+    let server = ServerBuilder().addr("0.0.0.0").port(PORT).distributor(Api(db, routes(db, auth, events, account, maxibot, media, telegram),
         auth, events, account, maxibot, media))
         .build()
     println("carmax-server listening on 0.0.0.0:${PORT}")
@@ -44,7 +46,8 @@ func prepare(db: Db): Unit {
     }
 }
 
-func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxibot, media: AdminMedia): Router {
+func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxibot, media: AdminMedia,
+    telegram: TelegramBot): Router {
     let router = Router()
     auth.register(router)
     account.register(router)
@@ -73,6 +76,8 @@ func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxib
     CommandCenterRoutes(db, auth, events).register(router)
     WorkerPortalRoutes(db, auth, events).register(router)
     AdminChatRoutes(db, auth).register(router)
+    telegram.register(router)
+    TelegramAccountRoutes(db, auth, telegram.api).register(router)
     router.get("/api/health", { _ =>
         let data = JsonObject()
         data.put("service", JsonString("carmax-server"))
@@ -128,7 +133,7 @@ class Api <: HttpRequestDistributor {
                 return
             }
             let forwarded = HashMap<String, String>()
-            for (name in ["range", "if-none-match"]) {
+            for (name in ["range", "if-none-match", TELEGRAM_SECRET_HEADER]) {
                 if (let Some(value) <- request.headers.getFirst(name)) {
                     forwarded[name] = value
                 }

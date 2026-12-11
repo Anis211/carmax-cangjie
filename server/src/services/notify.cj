@@ -3,11 +3,15 @@ package carmax_server.services
 import std.collection.*
 import std.convert.*
 import stdx.encoding.json.*
+import carmax_server.http.*
 import carmax_server.integrations.*
 import carmax_server.storage.*
 import carmax_server.util.*
 
 const NOTIFICATION_SUBJECT_MAX = 120
+public let NOTIFICATION_CHANNELS = ["website", "messengers", "sms"]
+public let NOTIFICATION_PREFERENCES_JSON = "jsonb_build_object('website', notify_website, 'messengers', notify_messengers, " +
+    "'sms', notify_sms)"
 
 public struct NotificationCopy {
     NotificationCopy(let title: String, let body: (String) -> String) {}
@@ -70,22 +74,43 @@ public func partsSubject(names: Array<String>): String {
     if (rest == 0) { present[0] } else { "${present[0]} и ещё ${rest} ${if (rest == 1) { "позиция" } else { "позиции" }}" }
 }
 
-public func notifyCustomer(db: Db, events: Events, userId: Int64, message: CustomerNotification): Bool {
-    let inserted = db.query("insert into notifications (user_id, entity_type, entity_id, status, title, body, tab, dedupe_key) " +
-        "values ($1::int, $2, $3::int, $4, $5, $6, $7, $8) on conflict (dedupe_key) do nothing returning id::text",
-        [userId.toString(), message.entityType, message.entityId.toString(), message.status, message.title, message.body,
-            message.tab, message.dedupeKey])
-    if (inserted.isEmpty()) {
-        return false
+public func telegramNoticeText(message: CustomerNotification): String {
+    match ((message.entityType, message.status)) {
+        case ("repair_work", _) => "${message.title}\n${message.body}"
+        case ("live_session", "ended") => message.body
+        case _ => "${message.title}\n\n${message.body}"
     }
-    events.publish("notification.created", userId)
-    let contact = db.json("select jsonb_build_object('phone', case when is_verified then phone end, 'email', case when " +
-        "email_verified then email end)::text from users where id = $1::int", [userId.toString()])
-    let phone = jsonText(objectAt(contact), "phone")
-    let email = jsonText(objectAt(contact), "email")
+}
+
+public func notifyCustomer(db: Db, events: Events, userId: Int64, message: CustomerNotification): Bool {
+    let account = objectAt(db.json("select jsonb_build_object('phone', case when is_verified then phone end, 'email', case " +
+        "when email_verified then email end, 'channels', ${NOTIFICATION_PREFERENCES_JSON})::text from users where id = $1::int",
+        [userId.toString()]))
+    let channels = objectAt(account.get("channels"))
+    let wants = { channel: String => !(channels.get(channel).map { value: JsonValue =>
+        value is JsonBool && !value.asBool().getValue() } ?? false) }
+    if (wants("website")) {
+        let inserted = db.query("insert into notifications (user_id, entity_type, entity_id, status, title, body, tab, " +
+            "dedupe_key) values ($1::int, $2, $3::int, $4, $5, $6, $7, $8) on conflict (dedupe_key) do nothing returning id::text",
+            [userId.toString(), message.entityType, message.entityId.toString(), message.status, message.title, message.body,
+                message.tab, message.dedupeKey])
+        if (inserted.isEmpty()) {
+            return false
+        }
+        events.publish("notification.created", userId)
+    }
+    let telegramChat = telegramBotId().flatMap { _: Int64 => telegramChatOf(db, userId) }
+    let phone = if (wants("sms")) { jsonText(account, "phone") } else { "" }
+    let email = if (wants("sms")) { jsonText(account, "email") } else { "" }
+    let messenger = wants("messengers")
     spawn {
         try {
-            if (phone != "") {
+            if (let Some(chatId) <- telegramChat) {
+                if (messenger) {
+                    TelegramApi(db).call("sendMessage", jsonOf([("chat_id", JsonInt(chatId)),
+                        ("text", JsonString(telegramNoticeText(message)))]))
+                }
+            } else if (phone != "") {
                 sendNotificationSms(phone, "${message.title}. ${message.body}")
             } else if (email != "") {
                 sendNotificationEmail(email, message.title, message.body)

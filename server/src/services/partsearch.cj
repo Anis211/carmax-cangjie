@@ -111,6 +111,15 @@ public func scrapeTool(): JsonObject {
 """).asObject()
 }
 
+public func searchSubjectLine(part: String, car: String, byArticle: Bool): String {
+    let name = part.trimAscii()
+    if (name == "") {
+        return ""
+    }
+    let head = if (byArticle) { "🔍 Деталь по артикулу «${name}»" } else { "🔍 «${name}»" }
+    if (car == "") { head } else { "${head}\n${car}" }
+}
+
 public class PartSearchReply {
     public var text = ""
     public var toolResult: ?JsonObject = None
@@ -223,10 +232,19 @@ public class PartSearch {
         }
         let persistable = if (car.kind == "reference" || car.kind == "described") { "" } else { car.vin }
         reply.searchAttempted = true
+        let carLabel = if (direct) {
+            ""
+        } else {
+            match (gateDecision) {
+                case Some(decision) where decision.label != "" => decision.label
+                case _ => formatSearchCarLabel(car.car, car.vin)
+            }
+        }
+        turn.subject(searchSubjectLine(partName, carLabel, direct))
         try {
             let result = search(PartSearchJob(partName, jsonText(supplied, "rawSearchQuery"), car, persistable, direct, turn.userId,
                 messages))
-            present(reply, turn, chatRowId, result, partName, None)
+            present(reply, turn, chatRowId, result, partName, None, carLabel: carLabel)
             prefetchPerCar(reply.activeVin ?? persistable, result, partName)
         } catch (e: PartSearchError) {
             let budgetSpent = agent.flatMap { client: ChatAgent => client.enrichmentDeadline }.map { end: MonoTime =>
@@ -303,7 +321,7 @@ public class PartSearch {
     }
 
     func present(reply: PartSearchReply, turn: MaxibotTurn, chatRowId: Int64, result: OfferCheckResult, partName: String,
-        prior: ?Array<VendorOffer>): Unit {
+        prior: ?Array<VendorOffer>, carLabel!: String = ""): Unit {
         progress("offers_assembly")
         var analogs = result.offers.toArray()
         var foundNothing = false
@@ -349,7 +367,11 @@ public class PartSearch {
         notes.compatibilityStatus = result.compatibility.status
         notes.expansionFoundNothing = foundNothing
         reply.text = assembleOfferReply([formatCountryGroupSummary(batch, percent, oemNumber: original.article), OFFER_LIST_LINE,
-            formatOfferListNotes(notes)])
+            formatOfferListNotes(notes), if (turn.telegram && carLabel != "") {
+                "Искал для ${carLabel}.\nЕсли деталь нужна для другой машины — напишите «другая машина»."
+            } else {
+                ""
+            }])
         if (isSectionedOfferList(batch)) {
             return
         }

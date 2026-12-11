@@ -17,6 +17,8 @@ const COMPANIONS_MARKER = "🔧 Для установки"
 let ARTICLE_KINDS = ["оригинал", "аналог"]
 let VARIANT_WORDS = ["вариант", "варианта", "вариантов"]
 let TIMING_STARTS = ["сегодня", "завтра", "послезавтра", "через "]
+public let CART_CONFIRM_REPLY = "Да, подтверждаю заказ"
+public let CART_DECLINE_REPLY = "Нет, хочу изменить заказ"
 let SET_QUANTITY_LEAD = "${SET_QUANTITY_QUESTION} Обычно берут "
 
 public class OfferChoice {
@@ -251,7 +253,7 @@ public func fixedReplyChoices(text: String): Array<(String, String)> {
         return [("🚫 Не нужна — дальше", PART_SKIP_REPLY), ("📦 Заказать оригинал", PART_ORIGINAL_REPLY)]
     }
     if (text.contains(CART_CONFIRM_QUESTION)) {
-        return [("✅ Да, подтверждаю", "Да, подтверждаю заказ"), ("✏️ Нет, есть изменения", "Нет, хочу изменить заказ")]
+        return [("✅ Да, подтверждаю", CART_CONFIRM_REPLY), ("✏️ Нет, есть изменения", CART_DECLINE_REPLY)]
     }
     if (text.contains(COMPANIONS_MARKER) && text.contains(COMPANIONS_QUESTION)) {
         return [("➕ Добавить в заказ", COMPANIONS_YES_REPLY), ("Не нужно", COMPANIONS_NO_REPLY)]

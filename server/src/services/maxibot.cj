@@ -35,6 +35,8 @@ let ORDER_INTENT = Regex("беру|возьму|закажу|куплю|order|bu
 let PICK_OR_YES_NO_REPLY = Regex("^\\s*(?:(?:вариант|номер|№)\\s*)?\\d{1,2}\\s*(?:\\.|\\))?\\s*$|^\\s*(?:да|нет|ок|ok|давай|перв${LETTER}*|" +
     "втор${LETTER}*|трет${LETTER}*|четв${LETTER}*|пят${LETTER}*|покажи\\s+ещ(?:е|ё))(?:$|\\s|\\.|,|!)")
 const PHOTO_ONLY_TEXT = "[Фото]"
+public const TELEGRAM_CHAT_PREFIX = "tg"
+public let CONTACT_REQUEST_TEXT = "📱 Чтобы оформить заказ, поделитесь, пожалуйста, своим контактом:"
 public const CHAT_MESSAGES_PATH = "/api/chat/messages"
 public const IMAGE_RESOLVER_PATH = "/api/ai/image-resolver"
 let PROGRESS_KEEPALIVE = Duration.second * 15
@@ -92,6 +94,7 @@ public class MaxibotTurn {
     public let baseUrl: String
     public let ip: String
     public var progress: (String) -> Unit = { _: String => }
+    public var subject: (String) -> Unit = { _: String => }
     public var photoPart = ""
     public var selection: ?JsonObject = None
     public var vehicle: ?VehicleGate = None
@@ -113,6 +116,10 @@ public class MaxibotTurn {
     public prop imageCount: Int64 {
         get() { images.size }
     }
+
+    public prop telegram: Bool {
+        get() { chatId.startsWith(TELEGRAM_CHAT_PREFIX) }
+    }
 }
 
 public class MaxibotReply {
@@ -124,6 +131,7 @@ public class MaxibotReply {
     public var orderStatus = ""
     public var vehicleContext: ?JsonObject = None
     public var rendered = false
+    public var contactRequested = false
 
     public MaxibotReply(public var text: String) {}
 }
@@ -254,7 +262,7 @@ public class Maxibot {
         ok(result)
     }
 
-    func settle(turn: MaxibotTurn): Response {
+    public func settle(turn: MaxibotTurn): Response {
         let spentBefore = aiCostSnapshot()
         try {
             settleTurn(turn)
@@ -300,6 +308,9 @@ public class Maxibot {
         if (let Some(next) <- reply.autoContinue) {
             answered.put("autoContinue", next)
         }
+        if (reply.contactRequested) {
+            answered.put("contactRequested", JsonBool(true))
+        }
         if (!reply.images.isEmpty()) {
             answered.put("images", JsonArray(reply.images |> map { url: String => (JsonString(url) as JsonValue).getOrThrow() } |>
                 collectArrayList))
@@ -312,31 +323,59 @@ public class Maxibot {
         if (channel != "web" && channel != "telegram") {
             throw ApiError(400, "Unsupported conversation channel.")
         }
-        let nonce = jsonText(body, "nonce")
-        if (!validPromptNonce(nonce)) {
-            throw ApiError(400, "Malformed prompt reference.")
-        }
-        let optionId = jsonText(body, "optionId")
-        if (!validVehicleOption(optionId)) {
-            throw ApiError(400, "Choose one of the offered options.")
-        }
         let userId = auth.session(request).map { session: Session => session.user.id }
         let externalId = match (userId) {
             case Some(id) => "${(CHANNEL_OFFSETS.get(channel) ?? 0) + id}"
             case None where validExternalChatId(body.get("chatId")) => chatIdOf(request, body)
             case None => throw ApiError(400, "Unknown conversation.")
         }
+        promptAnswer(answerPrompt(externalId, userId, VEHICLE_PROMPT_KIND, jsonText(body, "nonce"), jsonText(body, "optionId")))
+    }
+
+    func promptAnswer(result: JsonObject): Response {
+        if (jsonText(result, "status") == "failed") {
+            return fail(502, "That choice could not be saved. Please try again.")
+        }
+        ok(result)
+    }
+
+    public func answerPrompt(chatId: String, userId: ?Int64, kind: String, nonce: String, optionId: String): JsonObject {
+        if (!validPromptNonce(nonce)) {
+            throw ApiError(400, "Malformed prompt reference.")
+        }
+        if (kind == VEHICLE_PROMPT_KIND) {
+            return vehicleAnswer(chatId, userId, nonce, optionId)
+        }
+        if (kind != PROMPT_REPAIR_DISCOUNT && kind != PROMPT_CHOOSE_CAR) {
+            throw ApiError(400, "Unsupported prompt kind.")
+        }
+        if (kind == PROMPT_CHOOSE_CAR) {
+            return carChoice(userId ?? throw ApiError(401, UNAUTHENTICATED), chatId, nonce, optionId.trimAscii())
+        }
+        let decision = parseRepairDiscountAnswer(optionId) ?? throw ApiError(400, "Choose one of the offered options.")
+        let chatRowId = chatRowIdOf(chatId) ?? return jsonOf([("status", JsonString("stale"))])
+        match (answerRepairDiscountPrompt(db, chatRowId, decision, nonce: nonce)) {
+            case Some(parked) => jsonOf([("status", JsonString("applied")),
+                ("queryText", parked.map { q: String => (JsonString(q) as JsonValue).getOrThrow() } ?? JsonNull())])
+            case None => jsonOf([("status", JsonString("stale"))])
+        }
+    }
+
+    func vehicleAnswer(chatId: String, userId: ?Int64, nonce: String, optionId: String): JsonObject {
+        if (!validVehicleOption(optionId)) {
+            throw ApiError(400, "Choose one of the offered options.")
+        }
         let result = try {
-            answerVehicleChoice(db, externalId, userId, nonce, optionId, loadVehicleGarage(db, userId),
+            answerVehicleChoice(db, chatId, userId, nonce, optionId, loadVehicleGarage(db, userId),
                 vehicleFlowDeps(db, userId, vision))
         } catch (e: ApiError) {
             throw e
         } catch (e: Exception) {
             println("[Maxi] vehicle prompt answer failed (${e.message})")
-            return fail(502, "That choice could not be saved. Please try again.")
+            return jsonOf([("status", JsonString("failed"))])
         }
         if (result.status == "stale") {
-            return ok(jsonOf([("ok", JsonBool(true)), ("status", JsonString("stale"))]))
+            return jsonOf([("ok", JsonBool(true)), ("status", JsonString("stale"))])
         }
         let status = if (result.resumeToken != "") { "resumed" } else if (result.selection.isSome()) { "switched" } else { "applied" }
         let answered = jsonOf([("ok", JsonBool(true)), ("status", JsonString(status)),
@@ -352,7 +391,7 @@ public class Maxibot {
             answered.put("queryText", result.resumeQuery.map { text: String => (JsonString(text) as JsonValue).getOrThrow() } ??
                 JsonNull())
         }
-        ok(answered)
+        answered
     }
 
     func promptResponse(request: Request): Response {
@@ -369,32 +408,18 @@ public class Maxibot {
         if (kind != PROMPT_REPAIR_DISCOUNT && kind != PROMPT_CHOOSE_CAR) {
             throw ApiError(400, "Unsupported prompt kind.")
         }
-        let nonce = jsonText(body, "nonce")
-        if (!validPromptNonce(nonce)) {
-            throw ApiError(400, "Malformed prompt reference.")
-        }
-        let chatId = "${(CHANNEL_OFFSETS.get(channel) ?? 0) + user.id}"
-        if (kind == PROMPT_CHOOSE_CAR) {
-            return carChoice(user.id, chatId, nonce, jsonText(body, "optionId").trimAscii())
-        }
-        let decision = parseRepairDiscountAnswer(jsonText(body, "optionId")) ??
-            throw ApiError(400, "Choose one of the offered options.")
-        let chatRowId = chatRowIdOf(chatId) ?? return ok(jsonOf([("status", JsonString("stale"))]))
-        match (answerRepairDiscountPrompt(db, chatRowId, decision, nonce: nonce)) {
-            case Some(parked) => ok(jsonOf([("status", JsonString("applied")),
-                ("queryText", parked.map { q: String => (JsonString(q) as JsonValue).getOrThrow() } ?? JsonNull())]))
-            case None => ok(jsonOf([("status", JsonString("stale"))]))
-        }
+        promptAnswer(answerPrompt("${(CHANNEL_OFFSETS.get(channel) ?? 0) + user.id}", user.id, kind, jsonText(body, "nonce"),
+            jsonText(body, "optionId")))
     }
 
-    func carChoice(userId: Int64, chatId: String, nonce: String, optionId: String): Response {
-        let stale = ok(jsonOf([("status", JsonString("stale"))]))
+    func carChoice(userId: Int64, chatId: String, nonce: String, optionId: String): JsonObject {
+        let stale = jsonOf([("status", JsonString("stale"))])
         if (optionId == CAR_OPTION_OTHER) {
             if (switchCarSelectionToAwaitingVin(db, chatId, nonce).isNone()) {
                 return stale
             }
-            return ok(jsonOf([("status", JsonString("awaiting_vin")), ("message", JsonString(VIN_REQUEST_FOR_NEW_CAR_MESSAGE)),
-                ("queryText", JsonNull())]))
+            return jsonOf([("status", JsonString("awaiting_vin")), ("message", JsonString(VIN_REQUEST_FOR_NEW_CAR_MESSAGE)),
+                ("queryText", JsonNull())])
         }
         let carId = match (Int64.tryParse(optionId)) {
             case Some(id) where id > 0 && optionId.size <= 16 && !optionId.startsWith("0") => id
@@ -402,15 +427,15 @@ public class Maxibot {
         }
         let queryText = consumeCarSelectionChoice(db, chatId, carId, nonce) ?? return stale
         match (resolveSelectedCar(db, userId, carId)) {
-            case Some((vin, _)) => ok(jsonOf([("status", JsonString("resumed")), ("queryText", JsonString(queryText)),
-                ("vin", JsonString(vin)), ("carId", JsonInt(carId))]))
-            case None => ok(jsonOf([("status", JsonString("unresolved")), ("message",
+            case Some((vin, _)) => jsonOf([("status", JsonString("resumed")), ("queryText", JsonString(queryText)),
+                ("vin", JsonString(vin)), ("carId", JsonInt(carId))])
+            case None => jsonOf([("status", JsonString("unresolved")), ("message",
                 JsonString("Не удалось определить выбранный автомобиль. Пришлите, пожалуйста, его VIN-код.")),
-                ("queryText", JsonNull())]))
+                ("queryText", JsonNull())])
         }
     }
 
-    func chatRowIdOf(chatId: String): ?Int64 {
+    public func chatRowIdOf(chatId: String): ?Int64 {
         match (db.json("select id from chats where source = 'website' and external_id = $1", [chatId])) {
             case id: JsonInt => id.getValue()
             case _ => None
@@ -423,7 +448,8 @@ public class Maxibot {
             case Some(session) => "${(CHANNEL_OFFSETS.get(if (channel == "") { "web" } else { channel }) ?? 0) + session.user.id}"
             case None =>
                 let claimed = jsonScalar(body.get("chatId"))
-                if ((Int64.tryParse(claimed) ?? 0) > ACCOUNT_CHAT_ID_OFFSET || claimed.size >= 10) {
+                if (!validExternalChatId(body.get("chatId")) || (Int64.tryParse(claimed) ?? 0) > ACCOUNT_CHAT_ID_OFFSET ||
+                    claimed.size >= 10) {
                     throw ApiError(401, "Sign in to continue this conversation")
                 }
                 claimed
@@ -594,7 +620,7 @@ public class Maxibot {
                 reply.offerNav = view.descriptor(plan.navId)
                 tags.add(view.tag(plan.navId))
             }
-            addPlanTags(tags, plan, carried)
+            addPlanTags(tags, plan, carried, turn)
             tags.add(activeCarTag(carried))
             saveTurn(turn.chatId, userText, withTags(reply.text, tags.toArray()))
             return reply
@@ -770,10 +796,8 @@ public class Maxibot {
                     autoContinue = outcome.autoContinue ?? autoContinue
                     morePartsPending = morePartsPending || outcome.morePartsPending
                     if (let Some(lines) <- outcome.orderLines) {
-                        let ordered = orderParts(turn, lines, stored, loyalty, tags, cartId: outcome.cartId)
-                        let placed = MaxibotReply(phraseToolResult(client, messages, routed, call, ordered))
-                        placed.orderStatus = jsonText(ordered, "status")
-                        placed
+                        orderedReply(turn, client, messages, routed, call, orderParts(turn, lines, stored, loyalty,
+                            tags, cartId: outcome.cartId), footers)
                     } else {
                         MaxibotReply(match (outcome.result) {
                             case Some(result) => phraseToolResult(client, messages, routed, call, result)
@@ -790,14 +814,15 @@ public class Maxibot {
                         line.partPrice = optionalNumber(entry.get("partPrice")) ?? 0.0
                         line
                     } |> collectArray
-                    let ordered = orderParts(turn, lines, stored, loyalty, tags)
-                    let placed = MaxibotReply(phraseToolResult(client, messages, routed, call, ordered))
-                    placed.orderStatus = jsonText(ordered, "status")
-                    placed
+                    orderedReply(turn, client, messages, routed, call, orderParts(turn, lines, stored, loyalty, tags),
+                        footers)
                 case "submit_contact_phone" =>
                     MaxibotReply(phraseToolResult(client, messages, routed, call, submitPhone(turn, jsonText(arguments, "phone"))))
                 case "make_reservation" =>
                     let booking = reserve(turn, arguments, stored, spokenTime, clock, loyalty, client)
+                    if (booking.say != "") {
+                        notices.add(booking.say)
+                    }
                     if (booking.stage != "") {
                         tags.add(reservationStageTag(booking.stage))
                     }
@@ -845,7 +870,7 @@ public class Maxibot {
             filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"),
             shownArticles: shownArticles(messages, ours.toArray()))
         plan.morePartsPending = morePartsPending
-        addPlanTags(tags, plan, carVin)
+        addPlanTags(tags, plan, carVin, turn)
         tags.add(buildPhotoPartTag(photo.partName, photo.confidence))
         tags.add(activeCarTag(carVin))
         if (plan.sideTurn && !searchedThisTurn) {
@@ -1171,7 +1196,7 @@ public class Maxibot {
         }
     }
 
-    func addPlanTags(tags: ArrayList<String>, plan: CartPlan, vin: String): Unit {
+    func addPlanTags(tags: ArrayList<String>, plan: CartPlan, vin: String, turn: MaxibotTurn): Unit {
         if (let Some(pending) <- plan.setQuantity) {
             tags.add(pending.tag())
         }
@@ -1182,7 +1207,15 @@ public class Maxibot {
             tags.add(kitAckTag())
         }
         if (let Some((partName, items)) <- plan.shopParts) {
-            tags.add(shopPartsTag(partName, items, vin))
+            let visit = if (turn.telegram) { turn.userId.flatMap { user: Int64 => activeSessionForCar(db, user, vin) } } else {
+                None<Int64>
+            }
+            match (visit) {
+                case Some(sessionId) =>
+                    recordShopParts(db, sessionId, partName, items)
+                    events?.publish("session.updated", sessionId)
+                case None => tags.add(shopPartsTag(partName, items, vin))
+            }
         }
         if (plan.morePartsPending) {
             tags.add(MORE_PARTS_TAG)
@@ -1241,6 +1274,9 @@ public class Maxibot {
         if (db.json("select id::text from calendar where date = $1::date", [date]) is JsonNull) {
             booking.result = cartResult("error", "На ${date} нет данных о расписании.")
             booking.stage = "date"
+            if (turn.telegram) {
+                booking.say = "На ${date} нет данных о расписании."
+            }
             return booking
         }
         if (bookingMinutes(time).isNone()) {
@@ -1278,6 +1314,11 @@ public class Maxibot {
             result.put("bookedDuringWindow", JsonInt(overlapping))
             booking.result = result
             return booking
+        }
+        if (turn.userId.isNone() && turn.telegram) {
+            booking.say = "📱 Чтобы записаться на ремонт, сначала поделитесь, пожалуйста, своим контактом."
+            return booking.ask(cartResult("needs_contact", "This customer has no account yet. Ask them to share their contact " +
+                "so the booking can be completed."))
         }
         let userId = turn.userId ?? return booking.ask(cartResult("needs_phone", "This customer has no account yet. Ask for their " +
             "phone number, then call submit_contact_phone."))
@@ -1360,6 +1401,9 @@ public class Maxibot {
             stream.publish("booking.created", reservationId, version: DateTime.now().toUnixTimeStamp().toMilliseconds())
         }
         booking.footer = formatRepairArrivalAddresses()
+        if (turn.telegram) {
+            booking.footer = "${booking.footer}\n\n${RESERVATION_ACCOUNT_LINK_TEXT}"
+        }
         let result = cartResult("success", "Successfully created a reservation for ${date} at ${time} (${clock.timeZone}, " +
             "${clock.offset}). Confirm that exact date and time back to the customer. Do NOT write the shop addresses yourself " +
             "-- both are appended to your reply automatically. End your own text right after the confirmation so they read as " +
@@ -1470,6 +1514,9 @@ public class Maxibot {
         try {
             let userId = match (turn.userId) {
                 case Some(id) => id
+                case None where turn.telegram =>
+                    savePendingOrder(db, chatRow, lines)
+                    return cartResult("pending", "User not registered. Awaiting contact information.")
                 case None =>
                     savePendingOrder(db, chatRow, lines)
                     return cartResult("needs_phone", "The order is saved but this customer has no account yet. Ask the customer " +
@@ -1492,6 +1539,21 @@ public class Maxibot {
             println("[Order] persistence failed: ${e.message}")
             cartResult("error", "Failed to place order")
         }
+    }
+
+    func orderedReply(turn: MaxibotTurn, client: ChatAgent, messages: ArrayList<JsonObject>, routed: JsonObject,
+        call: JsonObject, ordered: JsonObject, footers: ArrayList<String>): MaxibotReply {
+        if (jsonText(ordered, "status") == "pending") {
+            let asked = MaxibotReply(CONTACT_REQUEST_TEXT)
+            asked.contactRequested = true
+            return asked
+        }
+        if (jsonText(ordered, "status") == "success" && ordered.get("repairDiscountPercent").isNone() && turn.telegram) {
+            footers.add(ORDER_ACCOUNT_LINK_TEXT)
+        }
+        let placed = MaxibotReply(phraseToolResult(client, messages, routed, call, ordered))
+        placed.orderStatus = jsonText(ordered, "status")
+        placed
     }
 
     func submitPhone(turn: MaxibotTurn, raw: String): JsonObject {
@@ -1548,6 +1610,38 @@ public class Maxibot {
         }
         tags.add("[SYSTEM_META: order_id=\"${placed.orderId}\"]")
         orderSuccessResult(placed.orderId, enriched.size, placed.summary, true)
+    }
+
+    public func placeContactOrder(chatId: String, phone: String, name: String, telegramUserId: Int64): (String, Array<String>) {
+        let row = chatRowIdOf(chatId) ?? return (NO_PENDING_ORDER_REPLY, [])
+        let pending = readPendingOrder(db, row) ?? return (NO_PENDING_ORDER_REPLY, [])
+        let enriched = findEnrichedParts(pending.lines, savedSearches(row),
+            loyaltyPercentOf(db, telegramCustomer(db, telegramUserId)))
+        let unmatched = enriched |> filter { line: OrderLine => !line.matched || line.article == "" } |> collectArray
+        if (enriched.isEmpty() || !unmatched.isEmpty()) {
+            let names = String.join(unmatched |> map { line: OrderLine => line.partName } |> filter { name: String => name != "" } |>
+                collectArray, delimiter: ", ")
+            return ("⚠️ Не удалось сверить с результатами поиска: ${if (names == "") { "выбранные запчасти" } else { names }}. " +
+                "Найдите их, пожалуйста, ещё раз и подтвердите заказ.", [])
+        }
+        let vin = orderVin(loadChatMessages(chatId))
+        let repairAccepted = readChatRepairDiscount(db, row) > 0.0
+        let placed = placePartOrder(db, telegramOrderAccount(db, phone, name, telegramUserId), row, enriched, vin,
+            submissionKey: "hold:${pending.id}")
+        if (placed.created) {
+            announceOrder(placed.orderId)
+        }
+        let confirmation = orderConfirmationText(placed.orderId, repairAccepted, repairAccepted && !carHasPlateOnFile(db, vin))
+        let invitation = repairInvitation(describeBusinessNow())
+        let saved = ArrayList<String>([withTags(confirmation, ["[SYSTEM_META: order_id=\"${placed.orderId}\"]"])])
+        if (!repairAccepted) {
+            saved.add(invitation)
+        }
+        for (text in saved) {
+            db.query("insert into chat_messages (chat_id, text, role) values ($1::int, $2, 'assistant')", [row.toString(),
+                clip(text, MAX_STORED_TEXT) ?? ""])
+        }
+        (confirmation, if (repairAccepted) { [] } else { [ORDER_ACCOUNT_LINK_TEXT, invitation] })
     }
 
     func savedSearches(chatRow: Int64): Array<SavedSearch> {
@@ -1754,6 +1848,7 @@ func textArrayLiteral(values: Array<String>): String {
 class BookingOutcome {
     var result: ?JsonObject = None
     var text = ""
+    var say = ""
     var stage = ""
     var footer = ""
     var instruction = ""

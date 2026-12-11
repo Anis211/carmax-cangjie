@@ -161,6 +161,7 @@ public class Account {
         router.post("/api/account/vehicles/:carId/part-lifespan", partLifespan)
         router.get("/api/account/notifications", notifications)
         router.post("/api/account/notifications", markNotificationsRead)
+        router.patch("/api/account/notifications", updateNotificationPreferences)
         router.get("/api/account/discount-card", discountCard)
         router.get("/api/account/part-orders/:orderId/items/:itemId", partOrderItem)
         router.post("/api/account/vin-lookup", vinLookup)
@@ -436,8 +437,23 @@ public class Account {
         ok(db.json("select jsonb_build_object('items', coalesce((select jsonb_agg(to_jsonb(n) " +
             "order by n.created_at desc, n.id desc) from (select * from notifications where user_id = $1 " +
             "order by created_at desc, id desc limit 50) n), '[]'), 'unread_count', " +
-            "(select count(*) from notifications where user_id = $1 and read_at is null))::text",
-            [user.id.toString()]).asObject())
+            "(select count(*) from notifications where user_id = $1 and read_at is null), 'preferences', " +
+            "(select ${NOTIFICATION_PREFERENCES_JSON} from users where id = $1))::text", [user.id.toString()]).asObject())
+    }
+
+    func updateNotificationPreferences(request: Request): Response {
+        let user = auth.requireUser(request)
+        let body = request.json()
+        let fields = body.getFields()
+        if (fields.isEmpty() || (fields.keys() |> any { key: String => !NOTIFICATION_CHANNELS.contains(key) }) ||
+            (fields.values() |> any { value: JsonValue => !(value is JsonBool) })) {
+            return fail(400, "Body must contain only website, messengers or sms booleans")
+        }
+        let flag = { channel: String => body.get(channel).map { value: JsonValue => value.asBool().getValue().toString() } }
+        ok(jsonOf([("ok", JsonBool(true)), ("preferences", db.json("update users set notify_website = coalesce($2::boolean, " +
+            "notify_website), notify_messengers = coalesce($3::boolean, notify_messengers), notify_sms = coalesce($4::boolean, " +
+            "notify_sms), updated_at = now() where id = $1::int returning ${NOTIFICATION_PREFERENCES_JSON}::text",
+            [user.id.toString(), flag("website"), flag("messengers"), flag("sms")]))]))
     }
 
     func markNotificationsRead(request: Request): Response {
