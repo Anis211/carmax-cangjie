@@ -218,9 +218,20 @@ export interface AppNotification {
   created_at: string;
 }
 
+export interface NotificationPreferences {
+  website: boolean;
+  messengers: boolean;
+  sms: boolean;
+}
+
 export interface NotificationList {
   items: AppNotification[];
   unread_count: number;
+  preferences: NotificationPreferences;
+}
+
+export interface PreferencesResult {
+  preferences: NotificationPreferences;
 }
 
 export interface LoyaltyTier {

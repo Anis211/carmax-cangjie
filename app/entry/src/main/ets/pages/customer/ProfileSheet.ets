@@ -1,5 +1,5 @@
 import { api, ApiError, SendCodeResult } from '../../core/ApiClient';
-import { Profile, ProfileResult } from '../../core/Models';
+import { NotificationList, NotificationPreferences, PreferencesResult, Profile, ProfileResult } from '../../core/Models';
 import { CAPTION_SIZE, CONTROL_HEIGHT, CONTROL_RADIUS, GAP, HEADING_SIZE, KICKER_SIZE } from '../../core/Theme';
 import { AppButton } from '../../components/AppButton';
 
@@ -7,6 +7,19 @@ const NAME_MIN = 2;
 const NAME_MAX = 80;
 const CODE_DIGITS = 6;
 const CHANNEL_NAMES: Record<string, string> = { 'email': 'почту', 'phone': 'телефон' };
+
+interface NoticeChannel {
+  key: string;
+  title: string;
+  hint: string;
+}
+
+const NOTICE_CHANNELS: NoticeChannel[] = [
+  { key: 'website', title: 'В личном кабинете', hint: 'Показывать уведомления на колокольчике в шапке.' },
+  { key: 'messengers', title: 'Telegram и мессенджеры', hint: 'Присылать статусы в чат, где вы общаетесь с сервисом.' },
+  { key: 'sms', title: 'SMS и e-mail',
+    hint: 'Присылать статусы так же, как код для входа. Работает, если мессенджер не подключён.' }
+];
 
 @Component
 export struct ProfileSheet {
@@ -21,6 +34,7 @@ export struct ProfileSheet {
   @State code: string = '';
   @State message: string = '';
   @State busy: boolean = false;
+  @State channels: NotificationPreferences = { website: true, messengers: true, sms: true };
   linked: () => void = () => {
   };
 
@@ -33,6 +47,11 @@ export struct ProfileSheet {
       this.fill((await api<ProfileResult>('GET', '/api/account/profile')).user);
     } catch (e) {
       this.message = (e as ApiError).message;
+    }
+    try {
+      this.channels = (await api<NotificationList>('GET', '/api/account/notifications')).preferences ?? this.channels;
+    } catch (e) {
+      this.channels = { website: true, messengers: true, sms: true };
     }
   }
 
@@ -114,6 +133,20 @@ export struct ProfileSheet {
     }
   }
 
+  channelOn(key: string): boolean {
+    return key === 'website' ? this.channels.website : key === 'messengers' ? this.channels.messengers : this.channels.sms;
+  }
+
+  async toggleChannel(key: string, on: boolean): Promise<void> {
+    const patch: Record<string, Object> = {};
+    patch[key] = on;
+    try {
+      this.channels = (await api<PreferencesResult>('PATCH', '/api/account/notifications', patch)).preferences;
+    } catch (e) {
+      this.message = (e as ApiError).message;
+    }
+  }
+
   @Builder
   label(text: string) {
     Text(text).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted')).width('100%')
@@ -159,6 +192,22 @@ export struct ProfileSheet {
           AppButton({ label: 'Подтвердить', ready: this.code.length === CODE_DIGITS && !this.busy,
             action: () => this.confirm() })
         }
+        Text('Уведомления').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+        Text('Каждый канал включается отдельно. Настройки сохраняются в аккаунте и действуют на всех устройствах.')
+          .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+        ForEach(NOTICE_CHANNELS, (channel: NoticeChannel) => {
+          Row({ space: GAP }) {
+            Column() {
+              Text(channel.title).fontColor($r('app.color.copy')).fontWeight(FontWeight.Medium)
+              Text(channel.hint).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.channelOn(channel.key) })
+              .onChange((on: boolean) => this.toggleChannel(channel.key, on))
+          }
+          .width('100%')
+        }, (channel: NoticeChannel) => channel.key)
       }
       .alignItems(HorizontalAlign.Start)
       .padding(GAP * 2)

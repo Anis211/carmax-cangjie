@@ -643,6 +643,14 @@ export struct Maxibot {
     this.converse([reply], null);
   }
 
+  menuItems(): NavigationMenuItem[] {
+    const items: NavigationMenuItem[] = [];
+    if (!this.guest) {
+      items.push({ value: 'Telegram', action: () => this.nav.pushPath({ name: 'TelegramHistory' }) });
+    }
+    return items;
+  }
+
   inspect(nav: OfferNavRef, entry: OfferChoice): void {
     const query: RowProductQuery = { navId: nav.id, level: nav.level, n: entry.index, guid: '', title: entry.title };
     this.nav.pushPath({ name: 'MaxibotProduct', param: query });
@@ -1009,5 +1017,6 @@ export struct Maxibot {
       .bindContentCover(this.viewerOpen, this.viewer(), { modalTransition: ModalTransition.ALPHA })
     }
     .title('Maxibot')
+    .menus(this.menuItems())
   }
 }
