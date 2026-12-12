@@ -114,10 +114,6 @@ public func decodeOfferCallback(data: String): ?OfferTap {
     }
 }
 
-func offerChoiceLabel(entry: OfferChoice): String {
-    if (entry.kind == "country") { entry.title } else { "${entry.index}) ${entry.title}" }
-}
-
 public func resolveOfferTap(text: String, data: String): ?OfferTap {
     let tap = decodeOfferCallback(data) ?? return None
     match (tap.action) {
@@ -134,7 +130,7 @@ public func resolveOfferTap(text: String, data: String): ?OfferTap {
             let entry = parseOfferChoices(text).flatMap { parsed: OfferChoices =>
                 parsed.entries |> filter { e: OfferChoice => e.index == tap.index } |> first } ?? return None
             let picked = OfferTap("pick", entry.kind, entry.index, entry.reply)
-            picked.label = offerChoiceLabel(entry)
+            picked.label = if (entry.kind == "country") { entry.title } else { "${entry.index}) ${entry.title}" }
             picked
     }
 }
@@ -288,13 +284,6 @@ func joinBlocks(blocks: Array<String>): String {
     String.join(blocks |> filter { block: String => block.trimAscii() != "" } |> collectArray, delimiter: "\n\n")
 }
 
-func navLink(nav: JsonObject, key: String): String {
-    match (nav.get(key)) {
-        case Some(value: JsonString) => value.getValue()
-        case _ => ""
-    }
-}
-
 public func buttonOfferMessage(source: String, offerNav: ?JsonObject): (String, Array<Array<(String, String)>>) {
     let fixed = fixedReplyChoices(source)
     if (!fixed.isEmpty()) {
@@ -315,16 +304,16 @@ public func buttonOfferMessage(source: String, offerNav: ?JsonObject): (String, 
     }
     if (let Some(nav) <- offerNav) {
         let navRow = ArrayList<(String, String)>()
-        if (navLink(nav, "parent") != "") {
-            navRow.add(("⬅️ Назад", navCallback(jsonText(nav, "id"), navLink(nav, "parent"))))
+        if (jsonText(nav, "parent") != "") {
+            navRow.add(("⬅️ Назад", navCallback(jsonText(nav, "id"), jsonText(nav, "parent"))))
         }
-        if (navLink(nav, "next") != "") {
-            navRow.add(("Показать ещё варианты", navCallback(jsonText(nav, "id"), navLink(nav, "next"))))
+        if (jsonText(nav, "next") != "") {
+            navRow.add(("Показать ещё варианты", navCallback(jsonText(nav, "id"), jsonText(nav, "next"))))
         }
         if (!navRow.isEmpty()) {
             rows.add(navRow.toArray())
         }
-        if (navLink(nav, "next") == "" && source.contains(OTHER_WAREHOUSES_NOTE)) {
+        if (jsonText(nav, "next") == "" && source.contains(OTHER_WAREHOUSES_NOTE)) {
             rows.add([("🔎 Проверить другие склады", OFFER_MORE_CALLBACK)])
         }
     } else if (let Some(more) <- moreChoiceFor(source)) {
@@ -409,10 +398,10 @@ func spokenListBlock(entries: Array<OfferChoice>): String {
 
 func spokenListHints(source: String, offerNav: ?JsonObject): String {
     let hints = ArrayList<String>()
-    if (let Some(nav) <- offerNav && navLink(nav, "parent") != "") {
+    if (let Some(nav) <- offerNav && jsonText(nav, "parent") != "") {
         hints.add("Чтобы вернуться к общему списку, напишите «назад».")
     }
-    if (let Some(nav) <- offerNav && navLink(nav, "next") != "" && MORE_OPTIONS_NOTE.find(lower(source)).isNone()) {
+    if (let Some(nav) <- offerNav && jsonText(nav, "next") != "" && MORE_OPTIONS_NOTE.find(lower(source)).isNone()) {
         hints.add("Если ничего не подошло, напишите «ещё» — покажу другие варианты.")
     }
     if (skipChoiceFor(source).isSome()) {

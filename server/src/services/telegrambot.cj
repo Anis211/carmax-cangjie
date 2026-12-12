@@ -121,11 +121,6 @@ func chatKey(chatId: Int64): String {
     "${TELEGRAM_CHAT_PREFIX}${chatId}"
 }
 
-func clipped(text: String, limit: Int64): String {
-    let runes = text.toRuneArray()
-    if (runes.size > limit) { String(runes[..limit]) } else { text }
-}
-
 func defaultVoiceTranscription(bytes: Array<Byte>, format: String): String {
     transcribeAudio(bytes, format, if (geminiConfigured()) { genaiClient() } else { None }, systemPrompt: VOICE_SYSTEM_PROMPT,
         userPrompt: VOICE_USER_PROMPT)
@@ -202,8 +197,7 @@ public class TelegramBot {
     let busyChats = HashSet<Int64>()
     let offerPages = HashMap<String, ArrayList<JsonObject>>()
 
-    public TelegramBot(let db: Db, let events: Events, let maxibot: Maxibot, public let api: TelegramApi,
-        let transcribe!: (Array<Byte>, String) -> String = defaultVoiceTranscription) {}
+    public TelegramBot(let db: Db, let events: Events, let maxibot: Maxibot, public let api: TelegramApi) {}
 
     public func register(router: Router): Unit {
         router.post(TELEGRAM_WEBHOOK_PATH, webhook)
@@ -311,7 +305,7 @@ public class TelegramBot {
     func sessionEvent(message: JsonObject, senderId: Int64): (String, JsonObject) {
         let text = jsonText(message, "text").trimAscii()
         if (text != "") {
-            return ("text", jsonOf([("text", JsonString(clipped(text, MAX_SESSION_TEXT)))]))
+            return ("text", jsonOf([("text", JsonString(clipRunes(text, MAX_SESSION_TEXT)))]))
         }
         let unsupported = { kind: String => ("unsupported", jsonOf([("kind", JsonString(kind)),
             ("label", JsonString("Unsupported content"))])) }
@@ -323,11 +317,11 @@ public class TelegramBot {
                 (integer(largest, "height") ?? 0) <= 0) {
                 return unsupported("photo")
             }
-            let payload = jsonOf([("fileId", JsonString(clipped(fileId, MAX_FILE_ID))),
-                ("fileUniqueId", JsonString(clipped(jsonText(largest, "file_unique_id"), MAX_FILE_ID))),
+            let payload = jsonOf([("fileId", JsonString(clipRunes(fileId, MAX_FILE_ID))),
+                ("fileUniqueId", JsonString(clipRunes(jsonText(largest, "file_unique_id"), MAX_FILE_ID))),
                 ("width", largest.get("width") ?? JsonNull()), ("height", largest.get("height") ?? JsonNull()),
                 ("caption", match (message.get("caption")) {
-                    case Some(caption: JsonString) => JsonString(clipped(caption.getValue(), MAX_CAPTION))
+                    case Some(caption: JsonString) => JsonString(clipRunes(caption.getValue(), MAX_CAPTION))
                     case _ => JsonNull()
                 })])
             if (let Some(size) <- integer(largest, "file_size")) {
@@ -340,11 +334,11 @@ public class TelegramBot {
                 (integer(voice, "duration") ?? 0) <= 0) {
                 return unsupported("voice")
             }
-            let payload = jsonOf([("fileId", JsonString(clipped(jsonText(voice, "file_id"), MAX_FILE_ID))),
-                ("fileUniqueId", JsonString(clipped(jsonText(voice, "file_unique_id"), MAX_FILE_ID))),
+            let payload = jsonOf([("fileId", JsonString(clipRunes(jsonText(voice, "file_id"), MAX_FILE_ID))),
+                ("fileUniqueId", JsonString(clipRunes(jsonText(voice, "file_unique_id"), MAX_FILE_ID))),
                 ("duration", voice.get("duration") ?? JsonNull())])
             if (jsonText(voice, "mime_type") != "") {
-                payload.put("mimeType", JsonString(clipped(jsonText(voice, "mime_type"), MAX_FILE_ID)))
+                payload.put("mimeType", JsonString(clipRunes(jsonText(voice, "mime_type"), MAX_FILE_ID)))
             }
             if (let Some(size) <- integer(voice, "file_size")) {
                 payload.put("fileSize", JsonInt(size))
@@ -355,10 +349,10 @@ public class TelegramBot {
             if (jsonText(contact, "phone_number") == "" || jsonText(contact, "first_name") == "") {
                 return unsupported("contact")
             }
-            return ("contact", jsonOf([("phoneNumber", JsonString(clipped(jsonText(contact, "phone_number"), 32))),
-                ("firstName", JsonString(clipped(jsonText(contact, "first_name"), MAX_FILE_ID))),
+            return ("contact", jsonOf([("phoneNumber", JsonString(clipRunes(jsonText(contact, "phone_number"), 32))),
+                ("firstName", JsonString(clipRunes(jsonText(contact, "first_name"), MAX_FILE_ID))),
                 ("lastName", match (contact.get("last_name")) {
-                    case Some(last: JsonString) => JsonString(clipped(last.getValue(), MAX_FILE_ID))
+                    case Some(last: JsonString) => JsonString(clipRunes(last.getValue(), MAX_FILE_ID))
                     case _ => JsonNull()
                 }), ("telegramUserId", JsonString((integer(contact, "user_id") ?? senderId).toString()))]))
         }
@@ -523,7 +517,7 @@ public class TelegramBot {
             }
             let bytes = api.file(entry.voiceId, MAX_VOICE_BYTES).bytes
             let format = detectAudioFormat(bytes) ?? throw TranscriptionError("unsupported_audio")
-            return transcribe(bytes, format)
+            return defaultVoiceTranscription(bytes, format)
         } catch (e: TranscriptionError) {
             eprintln("[Telegram] voice transcription failed: ${e.reason}")
             !e.retryable && !QUOTA_FAILURES.contains(e.reason)
@@ -555,7 +549,7 @@ public class TelegramBot {
             let spoken = if (entry.voiceId == "") { "" } else { transcribeVoice(chatId, entry) }
             String.join([entry.text, spoken] |> filter { part: String => part != "" } |> collectArray, delimiter: "\n")
         } |> filter { text: String => text != "" } |> collectArray
-        let combined = clipped(String.join(texts, delimiter: "\n"), MAX_MESSAGE_LENGTH)
+        let combined = clipRunes(String.join(texts, delimiter: "\n"), MAX_MESSAGE_LENGTH)
         if (combined == "" && images.isEmpty()) {
             return
         }
@@ -589,7 +583,7 @@ public class TelegramBot {
                 ("vin", JsonString(messageVin))])
         }
         if (let Some(shown) <- listReadBack) {
-            args.put("listReadBack", JsonString(clipped(shown, 2000)))
+            args.put("listReadBack", JsonString(clipRunes(shown, 2000)))
         }
         runSearchTurn(chatId, senderId, [combined], images.toArray(), args, replace: replace)
     }
@@ -739,17 +733,13 @@ public class TelegramBot {
             sent: JsonValue => integer(objectAt(Some(sent)), "message_id") }
     }
 
-    func editPlain(chatId: Int64, messageId: Int64, text: String): Unit {
-        api.tryCall("editMessageText", jsonOf([("chat_id", JsonInt(chatId)), ("message_id", JsonInt(messageId)),
-            ("text", JsonString(text))]))
-    }
 
     func clearKeyboard(chatId: Int64, messageId: Int64): Unit {
         api.tryCall("editMessageReplyMarkup", jsonOf([("chat_id", JsonInt(chatId)), ("message_id", JsonInt(messageId)),
             ("reply_markup", inlineKeyboard([]))]))
     }
 
-    func showDecision(chatId: Int64, messageId: Int64, text: String): Unit {
+    func editPlain(chatId: Int64, messageId: Int64, text: String): Unit {
         api.tryCall("editMessageText", jsonOf([("chat_id", JsonInt(chatId)), ("message_id", JsonInt(messageId)),
             ("text", JsonString(text)), ("reply_markup", inlineKeyboard([]))]))
     }
@@ -873,7 +863,7 @@ public class TelegramBot {
             if (header == "") {
                 clearKeyboard(chatId, id)
             } else {
-                showDecision(chatId, id, header)
+                editPlain(chatId, id, header)
             }
         }
         conversationTurn(chatId, senderId, [BatchEntry(choice.reply, "", "", 0, MonoTime.now())], replace: replace,
@@ -904,7 +894,7 @@ public class TelegramBot {
             if (header == "") {
                 clearKeyboard(chatId, id)
             } else {
-                showDecision(chatId, id, header)
+                editPlain(chatId, id, header)
             }
         }
         conversationTurn(chatId, senderId, [BatchEntry(choice.reply, "", "", 0, MonoTime.now())], replace: replace,
