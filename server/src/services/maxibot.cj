@@ -100,6 +100,7 @@ public class MaxibotTurn {
     public var vehicle: ?VehicleGate = None
     public var prepared: ?PreparedSearch = None
     public var clientTurnId = ""
+    public var viewerIsAdmin = false
     public let submissionId = toHexString(SecureRandom().nextBytes(SUBMISSION_ID_BYTES))
 
     public MaxibotTurn(chatId: String, texts: Array<String>, images: Array<String>, userId!: ?Int64 = None,
@@ -182,6 +183,7 @@ public class Maxibot {
             ip: request.ip)
         turn.selection = body.get("vehicleSelection").flatMap { value: JsonValue => value as JsonObject }
         turn.clientTurnId = jsonText(body, "clientTurnId")
+        turn.viewerIsAdmin = auth.session(request).map { session: Session => session.admin } ?? false
         turn
     }
 
@@ -621,7 +623,7 @@ public class Maxibot {
         }
         if (plan.answered) {
             let reply = MaxibotReply(sanitizeClientText(String.join(notices.toArray(), delimiter: "\n\n").trimAscii(),
-                shownArticles: shownArticles(messages, notices.toArray())))
+                shownArticles: articleAllowlist(turn, messages, notices.toArray())))
             if (let Some(view) <- plan.navView) {
                 reply.offerNav = view.descriptor(plan.navId)
                 tags.add(view.tag(plan.navId))
@@ -872,7 +874,7 @@ public class Maxibot {
         notices.add(all: footers)
         reply.text = sanitizeClientText(String.join(notices.toArray() |> map { part: String => part.trimAscii() } |>
             filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"),
-            shownArticles: shownArticles(messages, ours.toArray()))
+            shownArticles: articleAllowlist(turn, messages, ours.toArray()))
         plan.morePartsPending = morePartsPending
         addPlanTags(tags, plan, carVin, turn)
         tags.add(buildPhotoPartTag(photo.partName, photo.confidence))
@@ -1081,8 +1083,8 @@ public class Maxibot {
                 }
         }
         let reply = MaxibotReply(sanitizeClientText(String.join(notices.toArray() |> map { part: String => part.trimAscii() } |>
-            filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"), shownArticles: shownArticles(
-            ArrayList<JsonObject>(), notices.toArray())))
+            filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"), shownArticles: articleAllowlist(
+            turn, ArrayList<JsonObject>(), notices.toArray())))
         reply.rendered = true
         reply.autoContinue = autoContinue
         if (let Some(tag) <- readOfferNavTag(ready.text)) {
@@ -1886,6 +1888,10 @@ class CartToolOutcome {
     var morePartsPending = false
     var orderLines: ?Array<OrderLine> = None
     var cartId: ?Int64 = None
+}
+
+func articleAllowlist(turn: MaxibotTurn, messages: ArrayList<JsonObject>, rendered: Array<String>): ?HashSet<String> {
+    if (turn.viewerIsAdmin) { shownArticles(messages, rendered) } else { None }
 }
 
 func shownArticles(messages: ArrayList<JsonObject>, rendered: Array<String>): HashSet<String> {

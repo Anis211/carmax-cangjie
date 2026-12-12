@@ -127,7 +127,7 @@ class ClarifyTest {
         let searched = if (jobs.isEmpty()) { maxibot.answer(MaxibotTurn(chat, ["нет"], [], userId: 1)) } else { answered }
         @Expect(jobs.size, 1)
         @Expect(jobs[0].contains("лев"), true)
-        @Expect(searched.text.contains("OEM-номер: OEM1"), true)
+        @Expect(searched.text.contains("OEM-номер"), false)
         let rows = parseOfferChoices(searched.text).getOrThrow().entries
         @Expect(rows.size, 4)
         @Expect(rows.map { row: OfferChoice => row.title }.contains("DENSO"), true)

@@ -107,7 +107,9 @@ class PartSearchTest {
         @Expect(jobs.size, 1)
         @Expect(jobs[0].car.vin, "JT2BF22K1W0123456")
         @Expect(jobs[0].car.kind, "owned_car")
-        for (expected in ["OEM-номер: 0446533471", " Артикул: ", "📍 Наличие: Астана",
+        @Expect(found.text.contains("0446533471"), false)
+        @Expect(found.text.contains("Артикул"), false)
+        for (expected in ["📍 Наличие: Астана",
             "Подскажите, какой вариант подходит", "Это все доступные варианты."]) {
             @Expect(found.text.contains(expected), true)
         }

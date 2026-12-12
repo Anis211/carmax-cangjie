@@ -15,11 +15,10 @@ const ADD_ERRORS: Map<string, string> = new Map<string, string>([
   ['not_enough_stock', 'На складе меньше, чем вы хотите добавить.']
 ]);
 
+const PARTS_SHOP_STREET = 'ул. Петрова 23';
+
 function stockText(stock: OfferStock): string {
-  const parts: string[] = [];
-  if (stock.city !== '') {
-    parts.push(stock.city);
-  }
+  const parts: string[] = [PARTS_SHOP_STREET];
   if (stock.delivery !== '') {
     parts.push(stock.delivery);
   }

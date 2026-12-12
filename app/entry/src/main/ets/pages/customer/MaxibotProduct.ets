@@ -19,10 +19,10 @@ const ERRORS: Map<string, string> = new Map<string, string>([
   ['no_row', 'Этого варианта больше нет в списке.'],
   ['no_offer', 'Этого варианта больше нет в списке.']
 ]);
-const OTHER_SOURCE_SPECS = 'Для этого предложения поставщик не передаёт характеристики — они есть только у товаров из каталога Rossko.';
-const NO_SPECS = 'Rossko не указал характеристики этой детали.';
-const RELATED_NOTE = 'Связь указана в каталоге Rossko; это не означает, что деталь обязательна.';
-const FIT_NOTE = 'Общая применимость по каталогу Rossko. Совместимость с конкретным автомобилем проверяется по VIN.';
+const OTHER_SOURCE_SPECS = 'Для этого предложения характеристики не передаются — они есть только у товаров из каталога.';
+const NO_SPECS = 'Характеристики этой детали не указаны.';
+const RELATED_NOTE = 'Связь указана в каталоге; это не означает, что деталь обязательна.';
+const FIT_NOTE = 'Общая применимость по каталогу. Совместимость с конкретным автомобилем проверяется по VIN.';
 
 function monthYear(value: string): string {
   return /^\d{4}-\d{2}/.test(value) ? `${value.slice(5, 7)}.${value.slice(0, 4)}` : '';
@@ -212,7 +212,7 @@ export struct MaxibotProduct {
       if (this.source === 'other') {
         EmptyState({ title: 'Применимость недоступна', text: 'Для этого предложения поставщик не передаёт список автомобилей.' })
       } else if (sheet.applicability.length === 0) {
-        EmptyState({ title: 'Применимость не указана', text: 'Rossko не передал список автомобилей для этой детали.' })
+        EmptyState({ title: 'Применимость не указана', text: 'Список автомобилей для этой детали не передан.' })
       } else {
         if (sheet.applicability.length > 1) {
           Flex({ wrap: FlexWrap.Wrap }) {
