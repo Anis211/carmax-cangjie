@@ -304,13 +304,18 @@ public func orderAccountFor(db: Db, phone: String, chatId: String): Int64 {
     }
 }
 
-public func orderSuccessResult(orderId: Int64, lineCount: Int64, summary: RepairDiscountSummary, afterOtp: Bool): JsonObject {
+public func orderSuccessResult(orderId: Int64, lineCount: Int64, summary: RepairDiscountSummary, afterOtp: Bool,
+    visit!: ?VisitOffer = None): JsonObject {
     let head = if (afterOtp) {
         "Order ${orderId} created for ${lineCount} part(s). Confirm it to the customer with the order id. "
     } else {
         "Successfully ordered ${lineCount} part(s) and OrderId ${orderId}! "
     }
-    let tail = if (summary.applied) {
+    let tail = if (visit.isSome()) {
+        "The customer ALREADY has a booked visit this part can be fitted at, and the question offering it is already printed " +
+            "below your reply. Do NOT ask them to book an appointment, do not name a date or a time, and do not repeat the " +
+            "question. Reply with at most one short line confirming the order."
+    } else if (summary.applied) {
         "The customer confirmed the repair will be done in our service, so this order was quoted with the discount. Confirm " +
             "it using the `quote` block verbatim -- never retype the numbers -- and then ask (in Russian) to book the " +
             "appointment. Booking it is the next step, not an optional extra: ask for the day and time now. Do NOT promise " +
@@ -325,6 +330,10 @@ public func orderSuccessResult(orderId: Int64, lineCount: Int64, summary: Repair
     if (summary.applied) {
         result.put("repairDiscountPercent", JsonFloat(summary.percent))
         result.put("quote", JsonString(formatRepairDiscountBlock(summary)))
+    }
+    if (let Some(offer) <- visit) {
+        result.put("visitProposal", JsonString(offer.proposal))
+        result.put("visitTag", JsonString(offer.tag))
     }
     result
 }

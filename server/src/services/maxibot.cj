@@ -541,6 +541,12 @@ public class Maxibot {
         let lastAssistant = lastAssistantText(stored) ?? ""
         let chatRow = chatRowIdOf(turn.chatId)
         let settled = chatRow.flatMap { row: Int64 => settleRepairDiscountReply(db, row, lastText) }
+        if (settled.isNone()) {
+            if (let Some(answered) <- settleVisitAttachReply(db, events, turn.userId, lastAssistant, lastText)) {
+                saveTurn(turn.chatId, userText, withTags(answered, [activeCarTag(readActiveCarVin(stored) ?? "")]))
+                return MaxibotReply(answered)
+            }
+        }
         let resumedQuery = settled.flatMap { answer: (String, ?String) => answer[1] }
         let repairOpen = if (settled.isNone()) {
             chatRow.map { row: Int64 => readRepairDiscountPrompt(db, row) }.flatMap { prompt: RepairDiscountPrompt =>
@@ -797,7 +803,7 @@ public class Maxibot {
                     morePartsPending = morePartsPending || outcome.morePartsPending
                     if (let Some(lines) <- outcome.orderLines) {
                         orderedReply(turn, client, messages, routed, call, orderParts(turn, lines, stored, loyalty,
-                            tags, cartId: outcome.cartId), footers)
+                            tags, cartId: outcome.cartId), footers, tags)
                     } else {
                         MaxibotReply(match (outcome.result) {
                             case Some(result) => phraseToolResult(client, messages, routed, call, result)
@@ -815,7 +821,7 @@ public class Maxibot {
                         line
                     } |> collectArray
                     orderedReply(turn, client, messages, routed, call, orderParts(turn, lines, stored, loyalty, tags),
-                        footers)
+                        footers, tags)
                 case "submit_contact_phone" =>
                     MaxibotReply(phraseToolResult(client, messages, routed, call, submitPhone(turn, jsonText(arguments, "phone"))))
                 case "make_reservation" =>
@@ -836,10 +842,8 @@ public class Maxibot {
                     booked.orderStatus = booking.result.map { result: JsonObject => jsonText(result, "status") } ?? ""
                     booked
                 case "verify_contact_code" =>
-                    let verified = verifyCode(turn, jsonText(arguments, "code"), stored, loyalty, tags)
-                    let placed = MaxibotReply(phraseToolResult(client, messages, routed, call, verified))
-                    placed.orderStatus = jsonText(verified, "status")
-                    placed
+                    orderedReply(turn, client, messages, routed, call, verifyCode(turn, jsonText(arguments, "code"), stored,
+                        loyalty, tags), footers, tags)
                 case _ => MaxibotReply("")
             }
         }
@@ -1534,7 +1538,8 @@ public class Maxibot {
             if (placed.created) {
                 announceOrder(placed.orderId)
             }
-            orderSuccessResult(placed.orderId, enriched.size, placed.summary, false)
+            orderSuccessResult(placed.orderId, enriched.size, placed.summary, false,
+                visit: offerVisitAttachment(db, userId, placed.orderId))
         } catch (e: PgError) {
             println("[Order] persistence failed: ${e.message}")
             cartResult("error", "Failed to place order")
@@ -1542,11 +1547,15 @@ public class Maxibot {
     }
 
     func orderedReply(turn: MaxibotTurn, client: ChatAgent, messages: ArrayList<JsonObject>, routed: JsonObject,
-        call: JsonObject, ordered: JsonObject, footers: ArrayList<String>): MaxibotReply {
+        call: JsonObject, ordered: JsonObject, footers: ArrayList<String>, tags: ArrayList<String>): MaxibotReply {
         if (jsonText(ordered, "status") == "pending") {
             let asked = MaxibotReply(CONTACT_REQUEST_TEXT)
             asked.contactRequested = true
             return asked
+        }
+        if (jsonText(ordered, "visitProposal") != "") {
+            footers.add(jsonText(ordered, "visitProposal"))
+            tags.add(jsonText(ordered, "visitTag"))
         }
         if (jsonText(ordered, "status") == "success" && ordered.get("repairDiscountPercent").isNone() && turn.telegram) {
             footers.add(ORDER_ACCOUNT_LINK_TEXT)
@@ -1603,13 +1612,14 @@ public class Maxibot {
                 "These parts could no longer be matched to the search results. Ask the customer to search for them again."
             })
         }
-        let placed = placePartOrder(db, orderAccountFor(db, order.phone, turn.chatId), row, enriched, orderVin(stored),
-            submissionKey: "hold:${order.id}")
+        let owner = orderAccountFor(db, order.phone, turn.chatId)
+        let placed = placePartOrder(db, owner, row, enriched, orderVin(stored), submissionKey: "hold:${order.id}")
         if (placed.created) {
             announceOrder(placed.orderId)
         }
         tags.add("[SYSTEM_META: order_id=\"${placed.orderId}\"]")
-        orderSuccessResult(placed.orderId, enriched.size, placed.summary, true)
+        orderSuccessResult(placed.orderId, enriched.size, placed.summary, true, visit: offerVisitAttachment(db, owner,
+            placed.orderId))
     }
 
     public func placeContactOrder(chatId: String, phone: String, name: String, telegramUserId: Int64): (String, Array<String>) {
@@ -1626,22 +1636,33 @@ public class Maxibot {
         }
         let vin = orderVin(loadChatMessages(chatId))
         let repairAccepted = readChatRepairDiscount(db, row) > 0.0
-        let placed = placePartOrder(db, telegramOrderAccount(db, phone, name, telegramUserId), row, enriched, vin,
-            submissionKey: "hold:${pending.id}")
+        let owner = telegramOrderAccount(db, phone, name, telegramUserId)
+        let placed = placePartOrder(db, owner, row, enriched, vin, submissionKey: "hold:${pending.id}")
         if (placed.created) {
             announceOrder(placed.orderId)
         }
-        let confirmation = orderConfirmationText(placed.orderId, repairAccepted, repairAccepted && !carHasPlateOnFile(db, vin))
-        let invitation = repairInvitation(describeBusinessNow())
+        let offer = offerVisitAttachment(db, owner, placed.orderId)
+        let confirmation = orderConfirmationText(placed.orderId, repairAccepted && offer.isNone(),
+            repairAccepted && !carHasPlateOnFile(db, vin))
+        let invitation = offer.map { found: VisitOffer => found.proposal } ?? repairInvitation(describeBusinessNow())
         let saved = ArrayList<String>([withTags(confirmation, ["[SYSTEM_META: order_id=\"${placed.orderId}\"]"])])
-        if (!repairAccepted) {
+        if (let Some(found) <- offer) {
+            saved.add(withTags(found.proposal, [found.tag]))
+        } else if (!repairAccepted) {
             saved.add(invitation)
         }
         for (text in saved) {
             db.query("insert into chat_messages (chat_id, text, role) values ($1::int, $2, 'assistant')", [row.toString(),
                 clip(text, MAX_STORED_TEXT) ?? ""])
         }
-        (confirmation, if (repairAccepted) { [] } else { [ORDER_ACCOUNT_LINK_TEXT, invitation] })
+        let followUps = ArrayList<String>()
+        if (!repairAccepted) {
+            followUps.add(ORDER_ACCOUNT_LINK_TEXT)
+        }
+        if (offer.isSome() || !repairAccepted) {
+            followUps.add(invitation)
+        }
+        (confirmation, followUps.toArray())
     }
 
     func savedSearches(chatRow: Int64): Array<SavedSearch> {
