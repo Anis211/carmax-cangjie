@@ -153,7 +153,7 @@ public class ClientOfferView {
     public ClientOfferView(public let offers: Array<VendorOffer>, public let locationMatched: Bool, public let preferredCount: Int64) {}
 }
 
-func clientStock(stock: Stock, loyaltyPercent: Float64): Stock {
+func clientStock(stock: Stock, loyaltyPercent: Float64, factor: Float64): Stock {
     let priced = Stock()
     priced.place = stock.place
     priced.city = stock.city
@@ -169,10 +169,10 @@ func clientStock(stock: Stock, loyaltyPercent: Float64): Stock {
         priced.partPrice = stock.partPrice
         return priced
     }
-    let retail = applyRetailMargin(cost)
+    let (retail, recordedCost) = factoredRetail(cost, factor)
     let charged = discountedPrice(retail, loyaltyPercent)
     priced.partPrice = JsonFloat(charged)
-    priced.vendorPartPrice = cost
+    priced.vendorPartPrice = recordedCost
     priced.listPartPrice = if (charged == retail) { None } else { retail }
     priced
 }
@@ -188,14 +188,16 @@ public func buildClientOfferView(offers: Iterable<VendorOffer>, loyaltyPercent: 
     let all = ArrayList<VendorOffer>()
     for (offer in offers) {
         let local = offer.stocks.toArray() |> filter { stock: Stock => stockInClientCity(stock) } |> collectArray
+        let factor = sourcePriceFactor(offer.source)
         let priced = copyOffer(offer)
-        priced.stocks = ArrayList<Stock>(offer.stocks.toArray() |> map { s: Stock => clientStock(s, loyaltyPercent) } |> collectArray)
+        priced.stocks = ArrayList<Stock>(offer.stocks.toArray() |> map { s: Stock => clientStock(s, loyaltyPercent, factor) } |>
+            collectArray)
         all.add(priced)
         if (local.isEmpty()) {
             elsewhere.add(priced)
         } else {
             let narrowed = copyOffer(offer)
-            narrowed.stocks = ArrayList<Stock>(local |> map { s: Stock => clientStock(s, loyaltyPercent) } |> collectArray)
+            narrowed.stocks = ArrayList<Stock>(local |> map { s: Stock => clientStock(s, loyaltyPercent, factor) } |> collectArray)
             matching.add(narrowed)
         }
     }

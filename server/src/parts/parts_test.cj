@@ -75,6 +75,12 @@ class RetailMarginTest {
         @Expect(reverseRetailMargin(3700.0).getOrThrow() > 2453.0, true)
         @Expect(reverseRetailMargin(3625.65).isNone(), true)
         @Expect(reverseRetailMargin(0.0).isNone(), true)
+        @Expect(sourcePriceFactor(" Autotrade "), 0.93)
+        @Expect(sourcePriceFactor("rossko"), 1.0)
+        @Expect(factoredRetail(12000.0, 1.0)[0], 16800.0)
+        @Expect(factoredRetail(12000.0, 0.93)[0], 15700.0)
+        @Expect(factoredRetail(12000.0, 0.93)[1], 11160.0)
+        @Expect(factoredRetail(0.0, 0.93)[0], 0.0)
     }
 }
 

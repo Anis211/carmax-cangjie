@@ -22,6 +22,9 @@ public struct MarginBand {
     MarginBand(public let multiplier: Float64, public let addend: Float64) {}
 }
 
+const AUTOTRADE_SOURCE = "autotrade"
+const AUTOTRADE_PRICE_FACTOR = 0.93
+
 func roundCents(value: Float64): Float64 {
     floor(value * CENTS + 0.5) / CENTS
 }
@@ -57,6 +60,18 @@ public func applyRetailMargin(cost: Float64): Float64 {
     }
     let band = marginBandFor(cost)
     ceil(roundCents((cost * band.multiplier + band.addend) * (1.0 + MARGIN_RATE)) / PRICE_ROUNDING) * PRICE_ROUNDING
+}
+
+public func sourcePriceFactor(source: String): Float64 {
+    if (source.trimAscii().toAsciiLower() == AUTOTRADE_SOURCE) { AUTOTRADE_PRICE_FACTOR } else { 1.0 }
+}
+
+public func factoredRetail(cost: Float64, factor: Float64): (Float64, Float64) {
+    let retail = applyRetailMargin(cost)
+    if (!isPriceable(cost) || factor == 1.0) {
+        return (retail, cost)
+    }
+    (ceil(roundCents(retail * factor) / PRICE_ROUNDING) * PRICE_ROUNDING, roundCents(cost * factor))
 }
 
 public func reverseRetailMargin(retail: Float64): ?Float64 {
