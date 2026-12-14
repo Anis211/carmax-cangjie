@@ -3,6 +3,7 @@ package carmax_server.services
 import std.collection.*
 import std.convert.*
 import std.sort.*
+import std.time.*
 import std.unicode.*
 import stdx.encoding.json.*
 import carmax_server.util.*
@@ -85,7 +86,7 @@ let MODEL_ALIASES: Array<(String, String, Array<String>)> = [
     ("Lexus", "RX", ["лексус rx", "рх"]),
     ("Hyundai", "Solaris", ["солярис", "solaris"]),
     ("Hyundai", "Accent", ["акцент", "accent"]),
-    ("Hyundai", "Elantra", ["элантра", "elantra"]),
+    ("Hyundai", "Elantra", ["элантра", "елантра", "elantra"]),
     ("Hyundai", "Sonata", ["соната", "sonata"]),
     ("Hyundai", "Tucson", ["туксон", "тусон", "туссан", "tucson"]),
     ("Hyundai", "Santa Fe", ["санта фе", "санта-фе", "santa fe", "santafe"]),
@@ -108,7 +109,11 @@ let MODEL_ALIASES: Array<(String, String, Array<String>)> = [
     ("Mitsubishi", "Pajero", ["паджеро", "pajero"]),
     ("Mitsubishi", "Outlander", ["аутлендер", "outlander"]),
     ("Mazda", "CX-5", ["cx-5", "cx5", "сх-5", "сх5"]),
-    ("Mazda", "Mazda6", ["мазда 6", "mazda 6", "mazda6"]),
+    ("Mazda", "Mazda6", ["мазда 6", "мазда6", "mazda 6", "mazda6"]),
+    ("Toyota", "Hilux", ["хайлюкс", "хайлакс", "хайлукс", "hilux"]),
+    ("SsangYong", "Kyron", ["кайрон", "kyron"]),
+    ("Honda", "Accord", ["аккорд", "accord"]),
+    ("Mitsubishi", "Galant", ["галант", "galant"]),
     ("Chevrolet", "Cobalt", ["кобальт", "cobalt"]),
     ("Chevrolet", "Lacetti", ["лачетти", "лачети", "lacetti"]),
     ("Chevrolet", "Niva", ["нива шевроле", "шнива"]),
@@ -134,7 +139,7 @@ let PART_STEMS: Array<String> = ["стойк", "стоек", "колодк", "к
     "привод", "кулак", "рейк", "подушк", "сцепл", "маховик", "корзин", "бачок", "бачк", "клапан", "тормоз", "шаров",
     "отбойник", "сайлентблок", "успокоител", "поршн", "кольц", "вкладыш", "компрессор", "кондиционер", "испаритель",
     "вентилятор", "мотор", "рулев", "редуктор", "кардан", "решетк", "молдинг", "подкрылок", "брызговик", "лампа", "лампочк",
-    "реле", "предохранител"]
+    "реле", "предохранител", "провод", "зонд", "выжимн", "ламп", "кнопк", "хомут"]
 
 let ALIAS_SUFFIXES = ["а", "у", "е", "о", "ы", "ом", "ой"]
 let SPAN_SUFFIXES = ["а", "у", "е", "о", "ы", "ом"]
@@ -186,7 +191,10 @@ func phrases(specs: Array<String>): Array<Array<PhraseWord>> {
 }
 
 let FILLER = phrases(["здравствуйте", "привет", "салам", "добрый день", "пожалуйста", "пж", "плиз", "найдите", "найди",
-    "найти", "подберите", "подбери", "подобрать", "нужн*", "надо", "ищу", "интересует", "есть ли", "есть", "покажите",
+    "найти", "подберите", "подбери", "подобрать", "поберите", "побери", "давайте~-~ка", "давай~-~ка", "давайте ка", "давай ка",
+    "давайте", "давай", "нужн*", "надо", "ищу", "интересует", "есть ли", "есть", "ест", "у вас", "в продаже", "в наличии",
+    "наличи*", "такие", "такой", "такая", "такое", "такую", "ли", "пикап", "седан", "хэтчбек", "хетчбек", "хэтчбэк", "хетчбэк",
+    "универсал", "кроссовер", "минивэн", "минивен", "покажите",
     "покажи", "хочу", "купить", "заказать", "мне", "у меня", "машина", "машину", "авто", "автомобиль", "автомобиля", "на",
     "для", "от", "и", "с", "двигатель", "двигателем", "мотор", "объем*", "объём*", "года", "год", "г", "гв", "л", "литр*"])
 let POSITION_FRONT = phrases(["передн*"])
@@ -199,8 +207,17 @@ let SIDE_WORDS = phrases(["лев*"].concat(RIGHT_FORMS).concat(["обе", "об
 let BOTH_SIDES_SPELLED = phrases(["лев*? и прав*?"])
 let STARTS_WITH_PAIR = phrases(["пар"])
 let QUANTITY_UNITS = phrases(["шт.", "шт", "штук*", "pcs"])
-let NO_VIN = phrases(["vin~нет", "нет~vin", "нет~вин", "без~vin", "без~вин", "не знаю", "нет под рукой", "не помню",
-    "подбер* по сво* баз*", "подбер* по ваш* баз*", "по сво* баз*", "по ваш* баз*", "из баз*"])
+let VIN_WORD_SPECS = ["vin", "вин", "вина", "вины"] |> flatMap { word: String => [word, "${word}~код*", "${word}~-~код*"] } |>
+    collectArray
+let NO_VIN = phrases((VIN_WORD_SPECS |> map { word: String => "${word}~нет" } |> collectArray).concat(["нет~vin", "нет~вин",
+    "нету~vin", "нету~вин", "без~vin", "без~вин"]).concat(VIN_WORD_SPECS |> map { word: String => "не имею ${word}" } |>
+    collectArray).concat(["не знаю", "нет под рукой", "не помню", "подбер* по сво* баз*", "подбер* по ваш* баз*", "по сво* баз*",
+    "по ваш* баз*", "из баз*"]))
+let GENERATION_PRE = phrases(["дорест*", "до рест*"])
+let GENERATION_POST = phrases(["рестайл*", "рест"])
+let SHORT_YEAR_SUFFIXES = ["года", "год", "гв", "г.", "г"]
+let SHORT_YEAR_DIGITS = 2
+let SHORT_YEAR_CENTURY_CUTOFF = 60
 let CANCEL = phrases(["отмена", "отменить", "стоп", "не надо искать", "забудь"])
 let WANTS_VIN = phrases(["введу vin", "ввести vin", "напишу vin", "есть vin", "скину vin"])
 let WANTS_PHOTO = phrases(["отправ* фото", "скину фото", "пришлю фото", "фото техпаспорт*"])
@@ -216,6 +233,92 @@ public class VehicleMention {
     public var engine = ""
     public var ambiguous = ""
     public var span = ""
+    public var chassis = ""
+    public var generation = ""
+}
+
+class ChassisEntry {
+    ChassisEntry(let make: String, let model: String, let letter: String, let brands: Array<Array<PhraseWord>>,
+        let codeLetters: Array<String>, let letterAfterBrandOptional: Bool, let codes: Array<String>) {}
+}
+
+let MERCEDES_BRANDS = phrases(["mercedes~-~benz", "mercedes", "мерс*", "mb", "мб"])
+let BMW_BRANDS = phrases(["бмв", "bmw"])
+let HONDA_BRANDS = phrases(["хонда", "honda"])
+let CHASSIS_TABLE = [
+    ChassisEntry("Mercedes-Benz", "C-Class", "W", MERCEDES_BRANDS, ["w", "в"], true, ["202", "203", "204", "205"]),
+    ChassisEntry("Mercedes-Benz", "E-Class", "W", MERCEDES_BRANDS, ["w", "в"], true, ["124", "210", "211", "212", "213"]),
+    ChassisEntry("Mercedes-Benz", "S-Class", "W", MERCEDES_BRANDS, ["w", "в"], true, ["140", "220", "221", "222"]),
+    ChassisEntry("Mercedes-Benz", "M-Class", "W", MERCEDES_BRANDS, ["w", "в"], true, ["163", "164", "166"]),
+    ChassisEntry("BMW", "3 Series", "E", BMW_BRANDS, ["e", "е"], false, ["30", "36", "46", "90"]),
+    ChassisEntry("BMW", "5 Series", "E", BMW_BRANDS, ["e", "е"], false, ["34", "39", "60"]),
+    ChassisEntry("BMW", "X5", "E", BMW_BRANDS, ["e", "е"], false, ["53", "70"]),
+    ChassisEntry("Honda", "Accord", "CL", HONDA_BRANDS, ["cl", "сл"], false, ["7", "9"])
+]
+
+func chassisCodeEnd(runes: Array<Rune>, at: Int64, entry: ChassisEntry): ?(Int64, String) {
+    for (code in entry.codes) {
+        if (runesAt(runes, at, code.toRuneArray()) && wordEnd(runes, at + code.size)) {
+            return (at + code.size, code)
+        }
+    }
+    None
+}
+
+func chassisLetterEnd(runes: Array<Rune>, at: Int64, entry: ChassisEntry, letterOptional: Bool): ?(Int64, String) {
+    for (letter in entry.codeLetters) {
+        let word = letter.toRuneArray()
+        if (runesAt(runes, at, word)) {
+            if (let Some(found) <- chassisCodeEnd(runes, at + word.size, entry)) {
+                return found
+            }
+        }
+    }
+    if (letterOptional) { chassisCodeEnd(runes, at, entry) } else { None }
+}
+
+func chassisAt(runes: Array<Rune>, start: Int64, entry: ChassisEntry): ?(Int64, String) {
+    for (brand in entry.brands) {
+        let brandEnd = matchPhrase(runes, start, brand)
+        if (brandEnd <= start) {
+            continue
+        }
+        let after = if (brandEnd < runes.size && (runes[brandEnd].isWhiteSpace() || runes[brandEnd] == r'-')) {
+            [brandEnd + 1, brandEnd]
+        } else {
+            [brandEnd]
+        }
+        for (at in after) {
+            if (let Some(found) <- chassisLetterEnd(runes, at, entry, entry.letterAfterBrandOptional)) {
+                return found
+            }
+        }
+    }
+    chassisLetterEnd(runes, start, entry, false)
+}
+
+func readChassis(source: String): ?(ChassisEntry, String, String) {
+    let runes = lowerRunes(source)
+    for (entry in CHASSIS_TABLE) {
+        for (start in 0..runes.size where wordStart(runes, start)) {
+            if (let Some((end, code)) <- chassisAt(runes, start, entry)) {
+                return (entry, "${entry.letter}${code}", String(runes[start..end]))
+            }
+        }
+    }
+    None
+}
+
+func readGeneration(source: String): String {
+    let runes = lowerRunes(source)
+    let pre = findPhrase(runes, GENERATION_PRE)
+    let post = findPhrase(runes, GENERATION_POST)
+    match ((pre, post)) {
+        case (Some(a), Some(b)) => if (a[0] <= b[0]) { "дорестайлинг" } else { "рестайлинг" }
+        case (Some(_), None) => "дорестайлинг"
+        case (None, Some(_)) => "рестайлинг"
+        case _ => ""
+    }
 }
 
 public class VehiclePart {
@@ -541,9 +644,36 @@ public func readDisplacement(text: String): ?String {
     litresSpan(lowerRunes(text), 0).map { span: (Int64, Int64) => "${runes[span[0]]}.0" }
 }
 
+func shortYearSpan(runes: Array<Rune>, from: Int64): ?(Int64, Int64) {
+    for (start in from..runes.size) {
+        let digitsEnd = start + SHORT_YEAR_DIGITS
+        if (!wordStart(runes, start) || digitsEnd > runes.size ||
+            !(runes[start..digitsEnd] |> all { rune: Rune => isDigitRune(rune) }) ||
+            (digitsEnd < runes.size && isDigitRune(runes[digitsEnd]))) {
+            continue
+        }
+        if (let Some(end) <- tailMatch(runes, digitsEnd, SHORT_YEAR_SUFFIXES, { r: Array<Rune>, at: Int64 =>
+            at >= r.size || !r[at].isLetter() })) {
+            return (start, end)
+        }
+    }
+    None
+}
+
 public func readYear(text: String): ?Int64 {
     let runes = text.toRuneArray()
-    yearSpan(runes, 0).map { span: (Int64, Int64) => Int64.parse(String(runes[span[0]..span[0] + YEAR_DIGITS])) }
+    if (let Some(span) <- yearSpan(runes, 0)) {
+        return Int64.parse(String(runes[span[0]..span[0] + YEAR_DIGITS]))
+    }
+    let (start, _) = shortYearSpan(lowerRunes(text), 0) ?? return None
+    let value = Int64.parse(String(runes[start..start + SHORT_YEAR_DIGITS]))
+    if (value <= DateTime.now().year % 100) {
+        2000 + value
+    } else if (value >= SHORT_YEAR_CENTURY_CUTOFF) {
+        1900 + value
+    } else {
+        None
+    }
 }
 
 public func readVin(text: String): ?String {
@@ -579,6 +709,20 @@ public func readMalformedVin(text: String): ?String {
     None
 }
 
+let DECLINED_ENDINGS = ["а", "я", "ы", "и", "е", "у", "ю", "ой", "ей", "ою"]
+let MIN_DECLINED_WORD = 4
+
+func declinableAt(alias: Array<Rune>, index: Int64): Bool {
+    if ((alias[index] != r'а' && alias[index] != r'я') || (index + 1 < alias.size && alias[index + 1] != r' ')) {
+        return false
+    }
+    var start = index
+    while (start > 0 && alias[start - 1] != r' ') {
+        start--
+    }
+    index - start + 1 >= MIN_DECLINED_WORD
+}
+
 func aliasMatchAt(runes: Array<Rune>, at: Int64, alias: Array<Rune>, index: Int64, suffixes: Array<String>): ?Int64 {
     if (index == alias.size) {
         for (suffix in suffixes) {
@@ -588,6 +732,17 @@ func aliasMatchAt(runes: Array<Rune>, at: Int64, alias: Array<Rune>, index: Int6
             }
         }
         return if (wordEnd(runes, at)) { at } else { None }
+    }
+    if (declinableAt(alias, index)) {
+        for (ending in DECLINED_ENDINGS) {
+            let word = ending.toRuneArray()
+            if (runesAt(runes, at, word)) {
+                if (let Some(end) <- aliasMatchAt(runes, at + word.size, alias, index + 1, suffixes)) {
+                    return end
+                }
+            }
+        }
+        return None
     }
     if (alias[index] == r' ') {
         if (at < runes.size && (runes[at].isWhiteSpace() || runes[at] == r'-')) {
@@ -666,7 +821,14 @@ public func parseVehicleMention(text: String): ?VehicleMention {
     let haystack = lowerRunes(source)
     let mention = VehicleMention()
     let spans = ArrayList<String>()
-    for (entry in MODEL_TABLE) {
+    let chassis = readChassis(source)
+    if (let Some((entry, code, span)) <- chassis) {
+        mention.make = entry.make
+        mention.model = entry.model
+        mention.chassis = code
+        spans.add(span)
+    }
+    for (entry in (if (chassis.isSome()) { Array<AliasEntry>() } else { MODEL_TABLE })) {
         if (let Some((start, end)) <- findAlias(haystack, entry.alias)) {
             mention.make = entry.make
             mention.model = entry.model
@@ -674,7 +836,7 @@ public func parseVehicleMention(text: String): ?VehicleMention {
             break
         }
     }
-    for (entry in MAKE_TABLE) {
+    for (entry in (if (chassis.isSome()) { Array<AliasEntry>() } else { MAKE_TABLE })) {
         if (let Some((start, end)) <- findAlias(haystack, entry.alias)) {
             if (mention.make != "" && mention.make != entry.make) {
                 mention.model = ""
@@ -716,6 +878,7 @@ public func parseVehicleMention(text: String): ?VehicleMention {
     mention.engine = readDisplacement(source) ?? ""
     mention.ambiguous = if (mention.make != "" && mention.model == "") { "make_only" } else { "" }
     mention.span = String.join(spans.toArray(), delimiter: " ")
+    mention.generation = readGeneration(source)
     mention
 }
 
@@ -832,8 +995,32 @@ func splitChunks(body: String): Array<String> {
     chunks.toArray() |> map { chunk: String => squeezeSpaces(chunk) } |> filter { chunk: String => chunk != "" } |> collectArray
 }
 
+func squeezeKeepingLines(text: String): String {
+    String.join(text.split("\n") |> map { line: String => squeezeSpaces(line) } |> collectArray, delimiter: "\n").trimAscii()
+}
+
+func withListScope(parts: Array<VehiclePart>, text: String): Array<VehiclePart> {
+    if (parts.size < 2) {
+        return parts
+    }
+    let scope = readListScope(text) ?? return parts
+    parts |> map { part: VehiclePart =>
+        let next = part.copy()
+        next.name = stripScopeQuantifier(part.name)
+        if (scope.position != "" && (part.position == "" || part.position == scope.position)) {
+            next.position = scope.position
+            next.positionWord = scopeAdjective(scope.position, next.name)
+        }
+        if (scope.side != "" && (part.side == "" || part.side == scope.side)) {
+            next.side = scope.side
+            next.sideWord = scopeAdjective(scope.side, next.name)
+        }
+        next
+    } |> collectArray
+}
+
 public func parsePartRequests(text: String, vehicleSpan!: String = ""): Array<VehiclePart> {
-    var body = squeezeSpaces(text)
+    var body = squeezeKeepingLines(text)
     if (body == "") {
         return []
     }
@@ -846,6 +1033,9 @@ public func parsePartRequests(text: String, vehicleSpan!: String = ""): Array<Ve
         }
     }
     body = removeSpans(body, yearSpan)
+    body = removeSpans(body, shortYearSpan)
+    body = removePhrases(body, GENERATION_PRE)
+    body = removePhrases(body, GENERATION_POST)
     body = removeSpans(body, displacementSpan)
     body = removeSpans(body, litresSpan)
     body = removePhrases(body, BOTH_SIDES_SPELLED, replacement: " обе ")
@@ -878,7 +1068,7 @@ public func parsePartRequests(text: String, vehicleSpan!: String = ""): Array<Ve
         part.quantity = modifiers.quantity
         parts.add(part)
     }
-    parts.toArray()
+    withListScope(parts.toArray(), text)
 }
 
 public func readReplyIntent(text: String): String {

@@ -429,7 +429,7 @@ public class CartPlanner {
         let queueHop = queueHasQuery(queue, text)
         let readsNewParts = !plan.ambiguous && !consumed && !queueHop && !answeredCarQuestion
         if (readsNewParts && !isAwaitingReservationSlot(turn.lastAssistant)) {
-            let listText = stripVinTokens(text)
+            let listText = applyPartSlang(prepareRequestText(stripVinTokens(text)).text)
             let (parts, _) = parsePartList(listText)
             let readByModel = { => readParts(listText).flatMap { found: PartExtraction =>
                 if (found.source != "regex" && !found.items.isEmpty()) { found.items } else { None<Array<ExtractedPart>> } } }
@@ -440,7 +440,7 @@ public class CartPlanner {
             } else {
                 Array<ExtractedPart>()
             }
-            if (commitProposedList(plan, turn, items, queue.isSome())) {
+            if (commitProposedList(plan, turn, applyListScope(listText, items), queue.isSome())) {
                 return keepState(plan, queue, cart)
             }
         }

@@ -72,8 +72,8 @@ class CartPlannerTest {
             Some(PartExtraction([item], [], "gemini_search", "ok"))
         }
         let planner = CartPlanner(db, None, { id: String => plannerRow(db, id) }, extractParts: reader)
-        let plan = planner.plan(plannerTurn(None, "граната", "", fresh: true))
-        @Expect(plan.notices[0].startsWith("Правильно понял, нужна деталь:\n1) ШРУС наружный (вы написали: «граната»)"), true)
+        let plan = planner.plan(plannerTurn(None, "лимонка", "", fresh: true))
+        @Expect(plan.notices[0].startsWith("Правильно понял, нужна деталь:\n1) ШРУС наружный (вы написали: «лимонка»)"), true)
         let article = planner.plan(plannerTurn(None, "04465-33450", "", fresh: true))
         @Expect(article.answered, false)
         let regex = CartPlanner(db, None, { id: String => plannerRow(db, id) }, extractParts: { text: String =>
