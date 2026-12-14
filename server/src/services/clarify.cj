@@ -1,6 +1,7 @@
 package carmax_server.services
 
 import std.collection.*
+import std.convert.*
 import std.regex.*
 import stdx.encoding.json.*
 import carmax_server.parts.*
@@ -110,8 +111,17 @@ public func resolveSideAnswer(query: String, axis: String, answerText: String): 
     if (queries.isEmpty()) { None } else { queries }
 }
 
-public func sideClarifyTag(query: String, axis: String): String {
-    metaTag("part_side", jsonObjectOf([("q", JsonString(query)), ("x", JsonString(axis))]))
+public func sideClarifyTag(query: String, axis: String, queueItemId!: ?Int64 = None): String {
+    let payload = jsonObjectOf([("q", JsonString(query)), ("x", JsonString(axis))])
+    if (let Some(id) <- queueItemId) {
+        payload.put("i", JsonInt(id))
+    }
+    metaTag("part_side", payload)
+}
+
+public func readSideClarifyItem(message: String): ?Int64 {
+    let payload = tagJson(message, SIDE_TAG).flatMap { value: JsonValue => value as JsonObject } ?? return None
+    Int64.tryParse(jsonScalar(payload.get("i")))
 }
 
 public func readSideClarifyState(message: String): ?(String, String) {

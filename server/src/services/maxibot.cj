@@ -733,6 +733,7 @@ public class Maxibot {
         var autoContinue: ?(String, String) = None
         var morePartsPending = plan.morePartsPending
         var searchedThisTurn = false
+        var lastSearch: ?PartSearchReply = None
         if (let Some(call) <- (jsonObjects(routed.get("tool_calls")) |> first)) {
             let function = (call.get("function") ?? JsonObject()) as JsonObject ?? JsonObject()
             let arguments = try { JsonValue.fromStr(jsonText(function, "arguments")).asObject() } catch (_: Exception) {
@@ -758,6 +759,7 @@ public class Maxibot {
                     let searched = PartSearch(db, client, offers: partOffers).run(turn, chatRowFor(turn.chatId), arguments,
                         forcedQuery, stored, messages, inferred: if (expansionAsked) { saved } else { None },
                         substituteAllowed: substitutionResume.isNone())
+                    lastSearch = searched
                     carVin = searched.activeVin ?? carried
                     tags.add(searched.navTag)
                     tags.add(vendorTierTag(searched.vendorTierArticle))
@@ -775,6 +777,9 @@ public class Maxibot {
                     if (searched.searchAttempted) {
                         if (let Some(item) <- plan.activeQueueItem) {
                             autoContinue = advanceQueue(plan, item, searched, notices) ?? autoContinue
+                            if (searched.searchedArticle.isNone() && !searched.outage && searched.detailQuestion != "") {
+                                plan.partDetailPending = item.id
+                            }
                             if (searched.searchedArticle.isSome()) {
                                 prepareRestOfList(turn, plan, item, searched.activeVin ?? "", stored, messages, lastText, client)
                             }
@@ -849,7 +854,11 @@ public class Maxibot {
                 case _ => MaxibotReply("")
             }
         }
+        if (let Some(tracked) <- plan.trackedQueueItem && plan.activeQueueItem.isNone()) {
+            recordTrackedPart(plan, tracked, lastSearch)
+        }
         turn.progress("preparing_response")
+        var listStatusShown = false
         if (let Some(items) <- plan.listProposal && plan.listProposalKeptOpen) {
             footers.add(buildListProposalReminder(items))
         } else if (let Some(part) <- plan.partUnavailableOpen && !searchedThisTurn) {
@@ -858,6 +867,7 @@ public class Maxibot {
             footers.add(repairDiscountQuestion(parked))
         } else if (plan.sideTurn && !searchedThisTurn) {
             if (let Some(status) <- sideTurnStatus(turn, plan, stored, messages, lastText, client)) {
+                listStatusShown = true
                 let (line, hop) = describeListWhileAnswering(status)
                 footers.add(line)
                 if (hop) {
@@ -875,6 +885,14 @@ public class Maxibot {
         reply.text = sanitizeClientText(String.join(notices.toArray() |> map { part: String => part.trimAscii() } |>
             filter { part: String => part != "" } |> collectArray, delimiter: "\n\n"),
             shownArticles: articleAllowlist(turn, messages, ours.toArray()))
+        if (!listStatusShown && (plan.queue.isSome() || plan.trackedQueueItem.isSome() || plan.activeQueueItem.isSome())) {
+            if (let Some(chatRowId) <- plan.chatRowId) {
+                let openLine = formatOpenItemsLine(getPartQueue(db, chatRowId))
+                if (openLine != "") {
+                    footers.add(openLine)
+                }
+            }
+        }
         plan.morePartsPending = morePartsPending
         addPlanTags(tags, plan, carVin, turn)
         tags.add(buildPhotoPartTag(photo.partName, photo.confidence))
@@ -1176,12 +1194,33 @@ public class Maxibot {
         }
     }
 
+    func recordTrackedPart(plan: CartPlan, tracked: QueueItem, searched: ?PartSearchReply): Unit {
+        try {
+            match (searched) {
+                case Some(found) where found.searchedArticle.isSome() =>
+                    setQueueItemStatus(db, tracked.id, "searched", searchedArticle: found.searchedArticle)
+                case Some(found) where found.detailQuestion != "" =>
+                    parkQueueItem(db, tracked.id, found.detailQuestion)
+                    plan.partDetailPending = tracked.id
+                case Some(found) where found.substitution.isSome() =>
+                    renameQueueItem(db, tracked.id, found.substitution.getOrThrow().to)
+                case _ => setQueueItemStatus(db, tracked.id, "skipped")
+            }
+        } catch (e: Exception) {
+            println("[UserQuestion] backlog record failed (${e.message})")
+        }
+    }
+
     func advanceQueue(plan: CartPlan, item: QueueItem, searched: PartSearchReply, notices: ArrayList<String>): ?(String, String) {
         if (let Some(article) <- searched.searchedArticle) {
             setQueueItemStatus(db, item.id, "searched", searchedArticle: article)
             return None
         }
         if (searched.outage) {
+            return None
+        }
+        if (searched.detailQuestion != "") {
+            parkQueueItem(db, item.id, searched.detailQuestion)
             return None
         }
         if (let Some(found) <- searched.substitution) {
@@ -1226,8 +1265,11 @@ public class Maxibot {
         if (plan.morePartsPending) {
             tags.add(MORE_PARTS_TAG)
         }
+        if (let Some(itemId) <- plan.partDetailPending) {
+            tags.add(partDetailTag(itemId))
+        }
         if (let Some((query, axis)) <- plan.sideClarify) {
-            tags.add(sideClarifyTag(query, axis))
+            tags.add(sideClarifyTag(query, axis, queueItemId: plan.sideClarifyQueueItemId))
         }
         if (let Some(items) <- plan.listProposal) {
             tags.add(buildListProposalTag(items))

@@ -3,6 +3,7 @@ package carmax_server.services
 import std.collection.*
 import std.convert.*
 import std.regex.*
+import std.unicode.*
 import stdx.encoding.hex.*
 import stdx.encoding.json.*
 import carmax_server.http.*
@@ -18,7 +19,7 @@ const MAX_SHORT_ANSWER = 40
 const MAX_COMPANIONS_OFFERED = 5
 const COMPANIONS_OFFERED_SECONDS = 7 * 24 * 60 * 60
 public let MORE_PARTS_TAG = "[SYSTEM_META: more_parts_prompt]"
-public let MORE_PARTS_QUESTION = "Нужны ещё запчасти? Напишите, какие, — или ответьте «это всё», и я оформлю заказ."
+public let MORE_PARTS_QUESTION = "Нужно что-то ещё? Если нет — напишите «это всё», и я оформлю заказ."
 public let CART_CONFIRM_QUESTION = "Подтверждаете оформление заказа?"
 let SET_QUANTITY_QUESTION = "Сколько штук положить в заказ?"
 let COMPANIONS_QUESTION = "Подобрать и добавить их в заказ?"
@@ -31,7 +32,7 @@ let KIT_ACK_TAG = "[SYSTEM_META: part_kit_ack=\"1\"]"
 let SET_QUANTITY_TAG = Regex("\\[SYSTEM_META:\\s*part_set_quantity=\"[0-9a-f]*\"\\]")
 let COMPANIONS_TAG = Regex("\\[SYSTEM_META:\\s*part_companions=\"[0-9a-f]*\"\\]")
 let SUBSTITUTION_TAG = Regex("\\[SYSTEM_META:\\s*part_substitution=\"[0-9a-f]*\"\\]")
-let OPEN_QUEUE_STATUSES = ["pending", "searched"]
+let OPEN_QUEUE_STATUSES = ["pending", "searched", "awaiting_detail"]
 let SAFETY_AXLE_PAIR = Regex("амортиз|пружин|тормозн${LETTER}*\\s+диск|диск${LETTER}*\\s+тормоз|барабан|колодк")
 let LEFT_SIDE = Regex("(?:^|\\s)(?:лев${LETTER}*|слева|left)(?:$|\\s)")
 let RIGHT_SIDE = Regex("(?:^|\\s)(?:прав${LETTER}*|справа|right)(?:$|\\s)")
@@ -58,10 +59,33 @@ let ACKNOWLEDGED = Regex("^(?:понятно|ясно|ок(?:ей)?|ok|хоро�
 
 public class QueueItem {
     public QueueItem(public let id: Int64, public let position: Int64, public let query: String, public let status: String) {}
+
+    public var searchedArticle = ""
+    public var detailQuestion = ""
+    public var detailAsks = 0
 }
 
 public class PartQueue {
     public PartQueue(public let id: Int64, public let items: Array<QueueItem>) {}
+
+    public var listed = true
+
+    public func nextPending(): ?QueueItem {
+        items |> filter { item: QueueItem => item.status == "pending" } |> first
+    }
+
+    public func parked(): Array<QueueItem> {
+        items |> filter { item: QueueItem => item.status == "awaiting_detail" } |> collectArray
+    }
+
+    public func findOpen(query: String): ?QueueItem {
+        let key = normalizeQueueQuery(query)
+        if (key == "") {
+            return None
+        }
+        items |> filter { item: QueueItem => OPEN_QUEUE_STATUSES.contains(item.status) && normalizeQueueQuery(item.query) == key } |>
+            first
+    }
 
     public prop total: Int64 {
         get() { items.size }
@@ -118,15 +142,86 @@ func optionalNumber(value: ?JsonValue): ?Float64 {
     if (price.isNaN()) { None } else { price }
 }
 
+public func normalizeQueueQuery(query: String): String {
+    String.join(String(lowerRunes(query) |> map { rune: Rune => if (rune.isLetter() || rune.isNumber()) { rune } else { r' ' } } |>
+        collectArray).split(" ", removeEmpty: true), delimiter: " ")
+}
+
 public func getPartQueue(db: Db, chatRowId: Int64): ?PartQueue {
-    let found = db.json("select jsonb_build_object('id', q.id, 'items', coalesce((select jsonb_agg(jsonb_build_object('id', i.id, " +
-        "'position', i.position, 'query', i.query, 'status', i.status) order by i.position) from part_search_queue_items i " +
-        "where i.queue_id = q.id), '[]'))::text from part_search_queues q where q.chat_id = $1::int and q.status = 'active'",
-        [chatRowId.toString()])
+    let found = db.json("select jsonb_build_object('id', q.id, 'listed', q.listed, 'items', coalesce((select jsonb_agg(" +
+        "jsonb_build_object('id', i.id, 'position', i.position, 'query', i.query, 'status', i.status, 'searchedArticle', " +
+        "i.searched_article, 'detailQuestion', i.detail_question, 'detailAsks', i.detail_asks) order by i.position) " +
+        "from part_search_queue_items i where i.queue_id = q.id), '[]'))::text from part_search_queues q " +
+        "where q.chat_id = $1::int and q.status = 'active'", [chatRowId.toString()])
     let row = found as JsonObject ?? return None
-    Some(PartQueue(Int64.parse(jsonScalar(row.get("id"))), jsonObjects(row.get("items")) |> map { item: JsonObject =>
-        QueueItem(Int64.parse(jsonScalar(item.get("id"))), Int64.parse(jsonScalar(item.get("position"))), jsonText(item, "query"),
-            jsonText(item, "status")) } |> collectArray))
+    let queue = PartQueue(Int64.parse(jsonScalar(row.get("id"))), jsonObjects(row.get("items")) |> map { item: JsonObject =>
+        let entry = QueueItem(Int64.parse(jsonScalar(item.get("id"))), Int64.parse(jsonScalar(item.get("position"))),
+            jsonText(item, "query"), jsonText(item, "status"))
+        entry.searchedArticle = jsonText(item, "searchedArticle")
+        entry.detailQuestion = jsonText(item, "detailQuestion")
+        entry.detailAsks = Int64.tryParse(jsonScalar(item.get("detailAsks"))) ?? 0
+        entry
+    } |> collectArray)
+    queue.listed = jsonTruthy(row.get("listed"))
+    queue
+}
+
+public class QueueEntry {
+    public QueueEntry(public let query: String, public let question!: String = "") {}
+}
+
+public func addPartQueueItems(db: Db, chatRowId: Int64, entries: Array<QueueEntry>, listed!: Bool = true): ?PartQueue {
+    let wanted = entries |> filter { entry: QueueEntry => entry.query.trimAscii() != "" } |> collectArray
+    if (wanted.isEmpty()) {
+        return getPartQueue(db, chatRowId)
+    }
+    let queue = match (getPartQueue(db, chatRowId)) {
+        case Some(found) => found
+        case None =>
+            db.query("delete from part_search_queues where chat_id = $1::int", [chatRowId.toString()])
+            let id = db.query("insert into part_search_queues (chat_id, listed) values ($1::int, $2::boolean) returning id::text",
+                [chatRowId.toString(), listed.toString()])[0] ?? ""
+            let fresh = PartQueue(Int64.parse(id), [])
+            fresh.listed = listed
+            fresh
+    }
+    let open = HashSet<String>(queue.open() |> map { item: QueueItem => normalizeQueueQuery(item.query) } |> collectArray)
+    let accepted = ArrayList<QueueEntry>()
+    for (entry in wanted where accepted.size < max(0, MAX_QUEUED_PARTS - queue.total)) {
+        let key = normalizeQueueQuery(entry.query)
+        if (key != "" && open.add(key)) {
+            accepted.add(entry)
+        }
+    }
+    let start = (queue.items |> fold(-1) { top: Int64, item: QueueItem => max(top, item.position) }) + 1
+    for (i in 0..accepted.size) {
+        let parked = accepted[i].question.trimAscii() != ""
+        db.query("insert into part_search_queue_items (queue_id, position, query, status, detail_question, detail_asks) " +
+            "values ($1::int, $2::int, $3, $4, $5, $6::int)", [queue.id.toString(), (start + i).toString(),
+            accepted[i].query.trimAscii(), if (parked) { "awaiting_detail" } else { "pending" },
+            if (parked) { Some(accepted[i].question.trimAscii()) } else { None<String> }, if (parked) { "1" } else { "0" }])
+    }
+    if (queue.total + accepted.size >= 2 && !queue.listed) {
+        db.query("update part_search_queues set listed = true, updated_at = now() where id = $1::int", [queue.id.toString()])
+    }
+    getPartQueue(db, chatRowId)
+}
+
+public func parkQueueItem(db: Db, itemId: Int64, question: String): Unit {
+    db.query("update part_search_queue_items set status = 'awaiting_detail', detail_question = nullif($2, ''), detail_asks = 1, " +
+        "updated_at = now() where id = $1::int", [itemId.toString(), question.trimAscii()])
+    ()
+}
+
+public func markQueueItemReasked(db: Db, itemId: Int64): Unit {
+    db.query("update part_search_queue_items set detail_asks = 2, updated_at = now() where id = $1::int", [itemId.toString()])
+    ()
+}
+
+public func cancelPartQueue(db: Db, chatRowId: Int64): Unit {
+    db.query("update part_search_queues set status = 'cancelled', updated_at = now() where chat_id = $1::int and status = 'active'",
+        [chatRowId.toString()])
+    ()
 }
 
 public func startPartQueue(db: Db, chatRowId: Int64, queries: Array<String>): ?PartQueue {
@@ -148,22 +243,9 @@ public func startPartQueue(db: Db, chatRowId: Int64, queries: Array<String>): ?P
 
 public func appendToPartQueue(db: Db, chatRowId: Int64, queries: Array<String>): ?PartQueue {
     let queue = getPartQueue(db, chatRowId) ?? return startPartQueue(db, chatRowId, queries)
-    let known = HashSet<String>(queue.items |> map { item: QueueItem => lower(item.query) } |> collectArray)
-    let fresh = ArrayList<String>()
-    for (value in queries) {
-        let query = value.trimAscii()
-        if (query != "" && known.add(lower(query))) {
-            fresh.add(query)
-        }
-    }
-    if (fresh.isEmpty()) {
-        return queue
-    }
-    let next = (queue.items |> fold(-1) { top: Int64, item: QueueItem => max(top, item.position) }) + 1
-    db.query("insert into part_search_queue_items (queue_id, position, query) select $1::int, $2::int + q.ordinality - 1, q.value " +
-        "from jsonb_array_elements_text($3::jsonb) with ordinality as q", [queue.id.toString(), next.toString(),
-        JsonArray(fresh |> map { query: String => (JsonString(query) as JsonValue).getOrThrow() } |> collectArrayList).toString()])
-    getPartQueue(db, chatRowId)
+    let known = HashSet<String>(queue.items |> map { item: QueueItem => normalizeQueueQuery(item.query) } |> collectArray)
+    addPartQueueItems(db, chatRowId, queries |> filter { query: String => !known.contains(normalizeQueueQuery(query)) } |>
+        map { query: String => QueueEntry(query) } |> collectArray)
 }
 
 public func setQueueItemStatus(db: Db, itemId: Int64, status: String, searchedArticle!: ?String = None): Unit {
@@ -173,7 +255,8 @@ public func setQueueItemStatus(db: Db, itemId: Int64, status: String, searchedAr
 }
 
 public func renameQueueItem(db: Db, itemId: Int64, query: String): Unit {
-    db.query("update part_search_queue_items set query = $2, status = 'pending', updated_at = now() where id = $1::int",
+    db.query("update part_search_queue_items set query = $2, status = 'pending', detail_question = null, detail_asks = 0, " +
+        "updated_at = now() where id = $1::int",
         [itemId.toString(), query])
     ()
 }

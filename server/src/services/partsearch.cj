@@ -135,6 +135,7 @@ public class PartSearchReply {
     public var searchAttempted = false
     public var unavailable: ?(String, String) = None
     public var questionTag = ""
+    public var detailQuestion = ""
 }
 
 public class ExpansionTarget {
@@ -562,6 +563,9 @@ func failSearch(reply: PartSearchReply, code: String, explanation: String): Unit
     println("[Catalog] scrape pipeline failed (code=${if (code == "") { "scrape_failed" } else { code }})")
     reply.outage = code == "catalog_unavailable"
     reply.text = searchFailureText(code, explanation)
+    if (code == "needs_part_details") {
+        reply.detailQuestion = reply.text
+    }
     if (reply.text == "") {
         reply.toolResult = jsonOf([("status", JsonString("error")), ("message", JsonString("Part search temporarily unavailable")),
             ("partNumber", JsonNull())])

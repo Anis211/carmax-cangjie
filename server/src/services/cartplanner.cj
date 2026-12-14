@@ -38,6 +38,9 @@ public class CartPlan {
     public var prepareQueue = false
     public var listAppended = false
     public var partUnavailableOpen: ?UnavailablePart = None
+    public var trackedQueueItem: ?QueueItem = None
+    public var partDetailPending: ?Int64 = None
+    public var sideClarifyQueueItemId: ?Int64 = None
 
     public prop answered: Bool {
         get() {
@@ -80,6 +83,29 @@ func queueHasQuery(queue: ?PartQueue, name: String): Bool {
     queue.map { q: PartQueue => q.items |> any { item: QueueItem => sameQuery(item.query, name) } } ?? false
 }
 
+func listedOnly(backlog: ?PartQueue): ?PartQueue {
+    backlog.flatMap { found: PartQueue => if (found.listed) { found } else { None } }
+}
+
+func itemShowingOffers(queue: ?PartQueue, oemNumber: String): ?QueueItem {
+    let searched = (queue.map { q: PartQueue => q.items } ?? []) |> filter { item: QueueItem => item.status == "searched" } |>
+        collectArray
+    if (searched.isEmpty()) {
+        return None
+    }
+    if (oemNumber == "") {
+        return searched[0]
+    }
+    firstSome(searched |> filter { item: QueueItem => item.searchedArticle == oemNumber } |> first) { =>
+        searched |> filter { item: QueueItem => item.searchedArticle == "" } |> first
+    }
+}
+
+func parkedItem(backlog: ?PartQueue, itemId: ?Int64): ?QueueItem {
+    let id = itemId ?? return None
+    backlog.flatMap { q: PartQueue => q.parked() |> filter { item: QueueItem => item.id == id } |> first }
+}
+
 func keepState(plan: CartPlan, queue: ?PartQueue, cart: ?Cart): CartPlan {
     plan.queue = queue
     plan.cart = cart
@@ -87,7 +113,7 @@ func keepState(plan: CartPlan, queue: ?PartQueue, cart: ?Cart): CartPlan {
 }
 
 class NavPick {
-    NavPick(let offer: VendorOffer, let oemNumber: String, let reference: String) {}
+    NavPick(let offer: VendorOffer, let oemNumber: String, let reference: String, let explicit: Bool) {}
 }
 
 public class CartPlanner {
@@ -101,10 +127,18 @@ public class CartPlanner {
         let plan = CartPlan()
         plan.chatRowId = turn.chatRowId
         let text = turn.text.trimAscii()
-        var queue = turn.chatRowId.flatMap { row: Int64 => getPartQueue(db, row) }
+        var backlog = turn.chatRowId.flatMap { row: Int64 => getPartQueue(db, row) }
+        var queue = listedOnly(backlog)
         var cart = turn.chatRowId.flatMap { row: Int64 => getCart(db, row) }
+        func reloadBacklog(): Unit {
+            backlog = firstSome(plan.chatRowId) { => turn.chatRowId }.flatMap { row: Int64 => getPartQueue(db, row) }
+            queue = listedOnly(backlog)
+        }
         var consumed = false
         var justPicked = false
+        var pickedOlderList = false
+        var appendedThisTurn = false
+        var resumeItem: ?QueueItem = None
         var navPick: ?NavPick = None
         if (!turn.hasImages) {
             let tag = readOfferNavTag(turn.lastAssistant)
@@ -127,7 +161,8 @@ public class CartPlanner {
                     }
                 }
                 if (let Some(index) <- action.flatMap { a: NavAction => a.pick }) {
-                    navPick = NavPick(snapshot.offers[index], snapshot.oemNumber, "${snapshot.id}:${index}")
+                    navPick = NavPick(snapshot.offers[index], snapshot.oemNumber, "${snapshot.id}:${index}",
+                        turn.navRequest.isSome())
                 }
             }
         }
@@ -157,7 +192,8 @@ public class CartPlanner {
             match (decision.map { edit: ListEdit => edit.action }) {
                 case Some("confirm") =>
                     commitConfirmedList(plan, turn, names)
-                    queue = plan.queue
+                    reloadBacklog()
+                    appendedThisTurn = true
                     cart = plan.cart
                     consumed = true
                 case Some("update") where proposeList(plan, proposalNames(decision.getOrThrow().items), queue.isSome()) =>
@@ -204,7 +240,7 @@ public class CartPlanner {
                 case "skip" =>
                     if (let Some(found) <- item) {
                         setQueueItemStatus(db, found.id, "skipped")
-                        queue = row.flatMap { chatRow: Int64 => getPartQueue(db, chatRow) }
+                        reloadBacklog()
                     }
                     plan.notices.add("Хорошо, «${part.name}» не берём.")
                     consumed = true
@@ -214,7 +250,7 @@ public class CartPlanner {
                     cart = addCartItems(db, chatRow, [specialOrderCartItem(part.name, part.oem, item.map { q: QueueItem => q.id })])
                     if (let Some(found) <- item) {
                         setQueueItemStatus(db, found.id, "selected")
-                        queue = getPartQueue(db, chatRow)
+                        reloadBacklog()
                     }
                     plan.notices.add("✅ Записал под заказ: «${part.name}», оригинал — ${SPECIAL_ORDER_PRICE_NOTE}.")
                     consumed = true
@@ -246,7 +282,7 @@ public class CartPlanner {
                     cart = addCartItems(db, chatRow, [item])
                     if (let Some(itemId) <- state.queueItemId) {
                         setQueueItemStatus(db, itemId, "selected")
-                        queue = getPartQueue(db, chatRow)
+                        reloadBacklog()
                     }
                     plan.notices.add("✅ Добавлено в заказ: ${describeCartItem(item)}")
                     consumed = true
@@ -261,7 +297,8 @@ public class CartPlanner {
                         [("yes", "Подобрать предложенные детали"), ("no", "Эти детали не нужны"),
                         ("done", "Эти детали не нужны, и больше ничего не нужно — оформлять заказ")]) }
                     if (answer == Some("yes")) {
-                        queue = appendToPartQueue(db, chatRow, names)
+                        appendToPartQueue(db, chatRow, names)
+                        reloadBacklog()
                         plan.prepareQueue = queue.isSome()
                         plan.notices.add("Подбираю комплектующие:\n${numbered(names)}")
                         consumed = true
@@ -287,14 +324,24 @@ public class CartPlanner {
                 if (let Some(queries) <- resolveSideAnswer(query, axis, text)) {
                     let chatRow = row ?? chatRowFor(turn.chatId)
                     plan.chatRowId = chatRow
+                    let parked = parkedItem(backlog, readSideClarifyItem(turn.lastAssistant))
+                    if (let Some(item) <- parked) {
+                        renameQueueItem(db, item.id, queries[0])
+                    }
                     if (queries.size == 1) {
+                        if (parked.isSome()) {
+                            reloadBacklog()
+                            plan.trackedQueueItem = backlog.flatMap { q: PartQueue => q.findOpen(queries[0]) }
+                        }
                         plan.forcedTool = SCRAPE_TOOL
                         plan.forcedArgs = jsonOf([("partName1", JsonString(queries[0])), ("rawSearchQuery", JsonString(queries[0]))])
                         plan.queue = queue
                         plan.cart = cart
                         return plan
                     }
-                    queue = startPartQueue(db, chatRow, queries)
+                    addPartQueueItems(db, chatRow, (if (parked.isSome()) { queries[1..] } else { queries }) |>
+                        map { query: String => QueueEntry(query) } |> collectArray)
+                    reloadBacklog()
                     cart = getCart(db, chatRow)
                     plan.notices.add("Понял, ищу ${queries.size} позиции:\n${numbered(queries)}\n\nИщу по очереди.")
                     consumed = true
@@ -311,6 +358,25 @@ public class CartPlanner {
                         return keepState(plan, queue, cart)
                     }
                     consumed = true
+                }
+            }
+        }
+        if (!consumed && !turn.hasImages) {
+            if (let Some(item) <- parkedItem(backlog, readPartDetailTag(turn.lastAssistant))) {
+                if (let Some(answer) <- readDetailAnswer(text)) {
+                    let query = squeezeSpaces("${item.query} ${answer}")
+                    renameQueueItem(db, item.id, query)
+                    reloadBacklog()
+                    consumed = true
+                    let renamed = backlog.flatMap { q: PartQueue => q.items |> filter { entry: QueueItem => entry.id == item.id } |>
+                        first }
+                    if (queue.isNone()) {
+                        plan.trackedQueueItem = renamed
+                        plan.forcedTool = SCRAPE_TOOL
+                        plan.forcedArgs = jsonOf([("partName1", JsonString(query)), ("rawSearchQuery", JsonString(query))])
+                        return keepState(plan, None, cart)
+                    }
+                    resumeItem = renamed
                 }
             }
         }
@@ -355,7 +421,10 @@ public class CartPlanner {
                 }
             }
         }
-        let awaitingItem = queue.flatMap { q: PartQueue => q.current() }
+        let shownOem = row.map { chatRow: Int64 => latestArticle(chatRow) } ?? ""
+        let queueNow = queue
+        let awaitingItem = firstSome(itemShowingOffers(queueNow, shownOem)) { =>
+            queueNow.flatMap { q: PartQueue => q.nextPending() } }
         let awaitingSelection = awaitingItem.map { item: QueueItem => item.status == "searched" } ?? false
         let renderedChoice = readBrandChoiceState(turn.lastAssistant)
         let shownGroupOffers = countryExpandedOffers
@@ -368,16 +437,29 @@ public class CartPlanner {
                     let skipped = awaitingItem.getOrThrow()
                     setQueueItemStatus(db, skipped.id, "skipped")
                     plan.notices.add("Пропускаю: ${skipped.query}.")
-                    queue = getPartQueue(db, chatRow)
+                    reloadBacklog()
                     consumed = true
                 } else {
                     let latestOem = latestArticle(chatRow)
                     let pickOem = navPick.map { p: NavPick => p.oemNumber } ?? latestOem
-                    let pickItem = if (navPick.map { p: NavPick => p.oemNumber != "" && p.oemNumber != latestOem } ?? false) {
-                        None<QueueItem>
+                    let olderListPick = navPick.map { p: NavPick => p.oemNumber != "" && p.oemNumber != latestOem } ?? false
+                    let pickItem = if (olderListPick) {
+                        queue.flatMap { q: PartQueue => q.items |> filter { item: QueueItem =>
+                            item.status == "searched" && item.searchedArticle == pickOem } |> first }
                     } else {
                         awaitingItem
                     }
+                    let explicitOlderPick = olderListPick && (navPick.map { p: NavPick => p.explicit } ?? false)
+                    if (explicitOlderPick && pickItem.isNone()) {
+                        let settled = queue.flatMap { q: PartQueue => q.items |> filter { item: QueueItem =>
+                            (item.status == "selected" || item.status == "skipped") && item.searchedArticle == pickOem } |> first }
+                        if (let Some(item) <- settled) {
+                            plan.notices.add("По позиции «${item.query}» выбор уже сделан.")
+                            plan.answeredByPlanner = true
+                            return keepState(plan, queue, cart)
+                        }
+                    }
+                    pickedOlderList = explicitOlderPick
                     let selection = match (navPick) {
                         case Some(pick) => OfferSelection(pick.offer, "offer_nav", false)
                         case None =>
@@ -415,7 +497,7 @@ public class CartPlanner {
                         cart = addCartItems(db, chatRow, [item])
                         if (let Some(picked) <- pickItem) {
                             setQueueItemStatus(db, picked.id, "selected")
-                            queue = getPartQueue(db, chatRow)
+                            reloadBacklog()
                         }
                         plan.notices.add("✅ Добавлено в заказ: ${describeCartItem(item)}")
                         consumed = true
@@ -427,21 +509,70 @@ public class CartPlanner {
             }
         }
         let queueHop = queueHasQuery(queue, text)
-        let readsNewParts = !plan.ambiguous && !consumed && !queueHop && !answeredCarQuestion
-        if (readsNewParts && !isAwaitingReservationSlot(turn.lastAssistant)) {
-            let listText = applyPartSlang(prepareRequestText(stripVinTokens(text)).text)
-            let (parts, _) = parsePartList(listText)
-            let readByModel = { => readParts(listText).flatMap { found: PartExtraction =>
-                if (found.source != "regex" && !found.items.isEmpty()) { found.items } else { None<Array<ExtractedPart>> } } }
-            let items = if (parts.size >= 2) {
-                readByModel() ?? (parts |> map { part: String => ExtractedPart(part, part, "high", "", []) } |> collectArray)
-            } else if (turn.freshPartRequest && !turn.hasImages && !looksLikeArticle(text)) {
-                readByModel() ?? Array<ExtractedPart>()
-            } else {
-                Array<ExtractedPart>()
+        if (!plan.ambiguous && !consumed && !queueHop && !answeredCarQuestion) {
+            let reservationReply = isAwaitingReservationSlot(turn.lastAssistant)
+            var listText = applyPartSlang(prepareRequestText(stripVinTokens(text)).text)
+            let signal = if (reservationReply) { None<QueueSignal> } else { readQueueSignal(listText, backlog) }
+            let signalKind = signal.map { found: QueueSignal => found.kind } ?? ""
+            if (let Some(dropped) <- signal.flatMap { found: QueueSignal => found.item }) {
+                setQueueItemStatus(db, dropped.id, "skipped")
+                plan.notices.add("Хорошо, «${dropped.query}» убираю из списка.")
+                reloadBacklog()
+                consumed = true
+            } else if (signalKind == "reset") {
+                listText = stripResetSignal(listText, backlog)
+                if (let Some(chatRow) <- plan.chatRowId && backlog.isSome()) {
+                    cancelPartQueue(db, chatRow)
+                    reloadBacklog()
+                }
             }
-            if (commitProposedList(plan, turn, applyListScope(listText, items), queue.isSome())) {
-                return keepState(plan, queue, cart)
+            if (!consumed && signalKind != "edit" && !reservationReply) {
+                let readText = listText
+                let (parts, _) = parsePartList(readText)
+                let readByModel = { => readParts(readText).flatMap { found: PartExtraction =>
+                    if (found.source != "regex" && !found.items.isEmpty()) { found.items } else { None<Array<ExtractedPart>> } } }
+                let items = if (parts.size >= 2) {
+                    readByModel() ?? (parts |> map { part: String => ExtractedPart(part, part, "high", "", []) } |> collectArray)
+                } else if (turn.freshPartRequest && !turn.hasImages && !looksLikeArticle(text)) {
+                    readByModel() ?? Array<ExtractedPart>()
+                } else {
+                    Array<ExtractedPart>()
+                }
+                if (commitProposedList(plan, turn, applyListScope(listText, items), queue.isSome())) {
+                    return keepState(plan, queue, cart)
+                }
+                let lonePart = if (parts.size < 2 && !turn.hasImages && !isVendorExpansionIntent(text) && !isCheckoutIntent(text) &&
+                    !isCartReviewIntent(text) && !isAffirmative(text) && !isNegative(text)) {
+                    singlePartQuery(listText)
+                } else {
+                    None<String>
+                }
+                if (let Some(query) <- lonePart) {
+                    let chatRow = plan.chatRowId ?? chatRowFor(turn.chatId)
+                    plan.chatRowId = chatRow
+                    let routedAsList = queue.isSome()
+                    if (settleSearchedItems(backlog, cart)) {
+                        reloadBacklog()
+                    }
+                    let ambiguity = if (routedAsList) { None<(String, String)> } else { detectAmbiguousPart(text) }
+                    if (let Some((ambiguousQuery, axis)) <- ambiguity) {
+                        let question = buildSideClarificationQuestion(ambiguousQuery, axis)
+                        addPartQueueItems(db, chatRow, [QueueEntry(ambiguousQuery, question: question)], listed: false)
+                        reloadBacklog()
+                        plan.sideClarifyQueueItemId = backlog.flatMap { q: PartQueue => q.findOpen(ambiguousQuery) }.map {
+                            item: QueueItem => item.id }
+                        plan.forcedTool = ASK_PART_SIDE_TOOL
+                        plan.sideClarify = (ambiguousQuery, axis)
+                        plan.notices.add(question)
+                        return keepState(plan, queue, cart)
+                    }
+                    addPartQueueItems(db, chatRow, [QueueEntry(query)], listed: false)
+                    reloadBacklog()
+                    if (let Some(item) <- backlog.flatMap { q: PartQueue => q.findOpen(query) } && item.status == "pending") {
+                        plan.trackedQueueItem = item
+                        return keepState(plan, if (routedAsList) { queue } else { None }, cart)
+                    }
+                }
             }
         }
         plan.queue = queue
@@ -457,33 +588,65 @@ public class CartPlanner {
                 return plan
             }
         }
-        let pending = queue.flatMap { q: PartQueue => q.current() }
+        let latestShown = firstSome(plan.chatRowId) { => row }.map { chatRow: Int64 => latestArticle(chatRow) } ?? ""
+        let showingOffers: ?QueueItem = if (appendedThisTurn) { None<QueueItem> } else { itemShowingOffers(queue, latestShown) }
+        let nextSearch: ?QueueItem = if (showingOffers.isSome()) {
+            None<QueueItem>
+        } else {
+            let listedNow = queue
+            firstSome(resumeItem) { => listedNow.flatMap { q: PartQueue => q.nextPending() } }
+        }
         let movesList = consumed || justPicked || queueHop || answeredCarQuestion || plan.prepareQueue || isQueueNudge(text)
-        if (let Some(item) <- pending) {
-            if (item.status == "pending" && !movesList) {
-                plan.sideTurn = true
-                return plan
+        if (nextSearch.isSome() && !movesList) {
+            plan.sideTurn = true
+            return plan
+        }
+        if (showingOffers.isSome() && !consumed && !turn.hasImages && !isQueueNudge(text)) {
+            plan.sideTurn = true
+        }
+        if (let Some(item) <- nextSearch) {
+            plan.sideTurn = false
+            plan.activeQueueItem = item
+            plan.forcedTool = SCRAPE_TOOL
+            plan.forcedArgs = jsonOf([("partName1", JsonString(item.query)), ("rawSearchQuery", JsonString(item.query))])
+            if (queue.getOrThrow().total >= 2) {
+                plan.notices.add("🔎 Позиция ${item.position + 1} из ${queue.getOrThrow().total}: ${item.query}")
             }
-            if (item.status == "searched" && !consumed && !turn.hasImages && !isQueueNudge(text)) {
-                plan.sideTurn = true
-            }
-            if (item.status == "pending") {
-                plan.sideTurn = false
-                plan.activeQueueItem = item
-                plan.forcedTool = SCRAPE_TOOL
-                plan.forcedArgs = jsonOf([("partName1", JsonString(item.query)), ("rawSearchQuery", JsonString(item.query))])
-                if (queue.getOrThrow().total >= 2) {
-                    plan.notices.add("🔎 Позиция ${item.position + 1} из ${queue.getOrThrow().total}: ${item.query}")
+            return plan
+        }
+        if (let Some(open) <- queue && showingOffers.isNone()) {
+            var skippedParked = false
+            for (item in open.parked()) {
+                if (item.detailAsks < 2) {
+                    markQueueItemReasked(db, item.id)
+                    plan.notices.add(formatDetailReask(item))
+                    plan.partDetailPending = item.id
+                    plan.answeredByPlanner = true
+                    reloadBacklog()
+                    plan.queue = queue
+                    return plan
                 }
-                return plan
+                setQueueItemStatus(db, item.id, "skipped")
+                plan.notices.add(formatParkedSkip(item))
+                skippedParked = true
             }
+            if (skippedParked) {
+                reloadBacklog()
+                plan.queue = queue
+            }
+        }
+        let openItem = queue.flatMap { q: PartQueue => q.current() }
+        if (let Some(showing) <- showingOffers && justPicked && pickedOlderList) {
+            plan.notices.add("Жду ваш выбор по позиции «${showing.query}».")
+            plan.answeredByPlanner = true
+            return plan
         }
         let chatRow = plan.chatRowId ?? return plan
         let itemCount = cart.map { c: Cart => c.itemCount } ?? 0
-        if (queue.isSome() && pending.isNone()) {
+        if (queue.isSome() && openItem.isNone()) {
             completeQueueIfExhausted(db, chatRow)
         }
-        if (((queue.isSome() && pending.isNone()) || justPicked) && itemCount > 0) {
+        if (((queue.isSome() && openItem.isNone()) || justPicked) && itemCount > 0) {
             let companions = kitCheck(chatRow, companionsForCart(db, turn.vin, chatRow, cart.getOrThrow(), queue))
             if (!companions.isEmpty()) {
                 let message = buildCompanionsMessage(companions, readRepairDiscountPrompt(db, chatRow).status == "accepted")
@@ -539,10 +702,27 @@ public class CartPlanner {
     func commitConfirmedList(plan: CartPlan, turn: CartTurn, names: Array<String>): Unit {
         let chatRow = plan.chatRowId ?? chatRowFor(turn.chatId)
         plan.chatRowId = chatRow
-        plan.listAppended = getPartQueue(db, chatRow).isSome()
+        let before = getPartQueue(db, chatRow)
+        settleSearchedItems(before, getCart(db, chatRow))
+        plan.listAppended = before.isSome()
         plan.queue = appendToPartQueue(db, chatRow, names)
         plan.cart = getCart(db, chatRow)
         plan.prepareQueue = plan.queue.isSome()
+    }
+
+    func settleSearchedItems(backlog: ?PartQueue, cart: ?Cart): Bool {
+        let lines = cart.map { c: Cart => c.items } ?? []
+        let articles = HashSet<String>(lines |> flatMap { line: CartItem => [line.oemNumber, line.article] } |>
+            filter { value: String => value != "" } |> collectArray)
+        let ids = HashSet<Int64>(lines |> filterMap { line: CartItem => line.queueItemId } |> collectArray)
+        var changed = false
+        for (item in (backlog.map { q: PartQueue => q.items } ?? []) where item.status == "searched") {
+            if (ids.contains(item.id) || (item.searchedArticle != "" && articles.contains(item.searchedArticle))) {
+                setQueueItemStatus(db, item.id, "selected")
+                changed = true
+            }
+        }
+        changed
     }
 
     func readParts(text: String): ?PartExtraction {
@@ -626,7 +806,7 @@ func checkout(plan: CartPlan, confirmed: Bool): CartPlan {
 }
 
 func askForMoreParts(plan: CartPlan, itemCount: Int64): CartPlan {
-    plan.notices.add("🛒 В заказе: ${itemCount} поз.\n\n${MORE_PARTS_QUESTION}")
+    plan.notices.add("В заказе ${itemCount} поз. ${MORE_PARTS_QUESTION}")
     plan.forcedTool = ASK_MORE_PARTS_TOOL
     plan.morePartsPending = true
     plan
