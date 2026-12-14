@@ -850,7 +850,8 @@ public func parsePartRequests(text: String, vehicleSpan!: String = ""): Array<Ve
     body = removeSpans(body, litresSpan)
     body = removePhrases(body, BOTH_SIDES_SPELLED, replacement: " обе ")
     let parts = ArrayList<VehiclePart>()
-    for (chunk in splitChunks(body)) {
+    for (rawChunk in splitChunks(body)) {
+        let chunk = applyPartSlang(rawChunk)
         if (!namesPart(chunk)) {
             continue
         }

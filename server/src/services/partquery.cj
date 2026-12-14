@@ -614,6 +614,9 @@ public func resolveSearchPartName(db: Db, modelPartName: String, imagePartName: 
             result.partName = stripVinTokens(result.partName)
         }
     }
+    if (result.partName != "") {
+        result.partName = normalizePartTerms(result.partName)
+    }
     if (result.partName != "" && !activeQueueItem) {
         result.partName = refinePartName(result.partName, task)[0]
     }
