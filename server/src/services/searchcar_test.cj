@@ -215,6 +215,13 @@ class SearchCarTest {
             pickSaved: noPick)
         @Expect(ask.status, "prompt")
         @Expect(ask.prompt.isSome(), true)
+        let listed = ArrayList<JsonObject>([storedTurn("assistant", ask.reply)])
+        let unread = chooseSearchCar(db, user, "1000000078", "колодки", "", "", "", listed, empty, "нету вина", None, "m",
+            pickSaved: noPick)
+        @Expect("${unread.status}|${unread.reply}|${unread.prompt.isSome()}", "prompt|${CAR_CHOICE_UNREAD_MESSAGE}|false")
+        let onTelegram = chooseSearchCar(db, user, "1000000078", "колодки", "", "", "", listed, empty, "нету вина", None, "m",
+            pickSaved: noPick, telegram: true)
+        @Expect(onTelegram.prompt.isSome(), true)
         let picked = chooseSearchCar(db, user, "1000000078", "колодки", "", "", "", empty, empty, "колодки на рио", None, "m",
             pickSaved: { _: Array<JsonObject>, _: Array<String> => Some(1) })
         @Expect(picked.status, "prompt")

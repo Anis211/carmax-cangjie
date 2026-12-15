@@ -292,6 +292,14 @@ public class CarPrompt {
     }
 }
 
+public let CAR_CHOICE_QUESTION_LEAD = "Уточните, пожалуйста, для какого автомобиля нужна деталь"
+public let CAR_CHOICE_UNREAD_MESSAGE = "Не понял, для какого это автомобиля. Напишите марку и модель (например, «Subaru Forester»), " +
+    "пришлите VIN-код (17 символов) или выберите машину кнопкой выше."
+
+public func askedCarChoiceLast(stored: ArrayList<JsonObject>): Bool {
+    lastAssistantText(stored).map { text: String => text.trimAscii().startsWith(CAR_CHOICE_QUESTION_LEAD) } ?? false
+}
+
 public func promptForCarSelection(db: Db, userId: ?Int64, chatExternalId: String, partQuery: String): CarPrompt {
     let offered = loadClientCars(db, userId) |> filter { car: JsonObject => jsonText(car, "vin").trimAscii() != "" } |>
         take(MAX_OFFERED_CARS) |> collectArray
@@ -306,7 +314,7 @@ public func promptForCarSelection(db: Db, userId: ?Int64, chatExternalId: String
         lines.add("${i + 1}. ${formatCarButtonLabel(offered[i])}")
     }
     let list = String.join(lines.toArray(), delimiter: "\n")
-    CarPrompt("choose_car", "Уточните, пожалуйста, для какого автомобиля нужна деталь:\n${list}\n\n" +
+    CarPrompt("choose_car", "${CAR_CHOICE_QUESTION_LEAD}:\n${list}\n\n" +
         "Напишите номер из списка или пришлите VIN-код нужного автомобиля.", offered, nonce)
 }
 
@@ -547,8 +555,8 @@ public class SearchCarChoice {
 public func chooseSearchCar(db: Db, userId: ?Int64, chatExternalId: String, partName: String, turnVin: String,
     composerCarVin: String, modelVin: String, stored: ArrayList<JsonObject>, messages: ArrayList<JsonObject>, userText: String,
     agent: ?ChatAgent, model: String, pickSaved!: (Array<JsonObject>, Array<String>) -> ?Int64 = {
-        cars: Array<JsonObject>, texts: Array<String> => jevPickSavedCar(cars, texts) }, selection!: ?VehicleOverride = None):
-    SearchCarChoice {
+        cars: Array<JsonObject>, texts: Array<String> => jevPickSavedCar(cars, texts) }, selection!: ?VehicleOverride = None,
+    telegram!: Bool = false): SearchCarChoice {
     let choice = SearchCarChoice()
     let cars = loadClientCars(db, userId)
     let different = wantsDifferentCar(userText)
@@ -597,6 +605,11 @@ public func chooseSearchCar(db: Db, userId: ?Int64, chatExternalId: String, part
     if (describedCarComplete(described, engineAsked: engineAsked)) {
         choice.kind = "described"
         choice.described = context
+        return choice
+    }
+    if (!telegram && askedCarChoiceLast(stored)) {
+        choice.status = "prompt"
+        choice.reply = CAR_CHOICE_UNREAD_MESSAGE
         return choice
     }
     let prompt = promptForCarSelection(db, userId, chatExternalId, partName)

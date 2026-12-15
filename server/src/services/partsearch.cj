@@ -219,7 +219,7 @@ public class PartSearch {
         } else {
             car = chooseSearchCar(db, turn.userId, turn.chatId, partName, resolved.vin, jsonText(supplied, "activeCarVin"),
                 if (isPlaceholderPartName(modelVin)) { "" } else { modelVin }, stored, messages, userText, agent, catalogMatchModel(),
-                selection: turn.vehicle.flatMap { gate: VehicleGate => gate.selection })
+                selection: turn.vehicle.flatMap { gate: VehicleGate => gate.selection }, telegram: turn.telegram)
             if (car.status == "prompt") {
                 reply.text = car.reply
                 reply.prompt = car.prompt
