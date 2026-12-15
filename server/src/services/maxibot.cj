@@ -56,6 +56,13 @@ let maxibotTurnsPerChat = FixedWindowLimiter(20, Duration.minute)
 let SYSTEM_META_TAG = Regex("[ \\t]*\\[SYSTEM_META:[^\\]]*\\]")
 let EXTRA_BLANK_LINES = Regex("\\n{3,}")
 
+public let REFERENCE_VIN_READBACK_REMINDER = "Напоминаю: подбор по справочному VIN, совместимость не гарантирована."
+let ORDER_READBACK_MARK = "🧾 Ваш заказ:"
+
+public func applyReferenceVinCaution(text: String, isReference: Bool): String {
+    if (!isReference || !text.contains(ORDER_READBACK_MARK)) { text } else { "${REFERENCE_VIN_READBACK_REMINDER}\n\n${text}" }
+}
+
 public class VehicleGate {
     public var override = VehicleOverride()
     public var context = JsonObject()
@@ -70,9 +77,8 @@ public class VehicleGate {
         get() { if (override.mode == "selection") { override } else { None } }
     }
 
-    public prop caution: String {
-        get() { if (decision.map { chosen: VehicleDecision => chosen.kind == "reference" } ?? false) {
-            "\n\n${REFERENCE_SEARCH_NOTE}" } else { "" } }
+    public prop isReference: Bool {
+        get() { decision.map { chosen: VehicleDecision => chosen.kind == "reference" } ?? false }
     }
 
     public prop carriedVin: ?String {
@@ -285,7 +291,7 @@ public class Maxibot {
         }
         if (let Some(gate) <- turn.vehicle) {
             if (reply.text != "") {
-                reply.text = "${gate.note}${reply.text}${gate.caution}"
+                reply.text = "${gate.note}${applyReferenceVinCaution(reply.text, gate.isReference)}"
             }
             reply.vehicleContext = gate.context
         }
@@ -533,6 +539,20 @@ public class Maxibot {
         let lastText = if (turn.texts.isEmpty()) { "" } else { turn.texts[turn.texts.size - 1] }
         let photo = readPhotos(turn, client, stored, messages)
         turn.photoPart = photo.partName
+        if (let Some(document) <- photo.document && !photo.identified && photo.parts.size < 2) {
+            let typed = applyPartSlang(prepareRequestText(stripVinTokens(String.join(turn.texts, delimiter: "\n"))).text)
+            if (!namesPart(typed)) {
+                let reply = photoDocumentReply(document)
+                saveTurn(turn.chatId, withPhotoMemory(if (turn.texts.isEmpty()) { PHOTO_ONLY_TEXT } else {
+                    String.join(turn.texts, delimiter: "\n") }, buildPhotoMemoryTag(photo.photos.toArray())),
+                    withTags(reply, [activeCarTag(if (document.vinCertain) { document.vin } else { readActiveCarVin(stored) ?? "" })]))
+                return MaxibotReply(reply)
+            }
+        }
+        if (let Some(document) <- photo.document && document.vinCertain && jsonText(turn.args, "vin") == "" &&
+            extractVin(lastText).isNone()) {
+            turn.args.put("vin", JsonString(document.vin))
+        }
         let userText = withPhotoMemory(if (!turn.texts.isEmpty()) {
             String.join(turn.texts, delimiter: "\n")
         } else if (turn.imageCount > 0) {
@@ -945,7 +965,9 @@ public class Maxibot {
             photo.confidence = ""
             note(buildPhotoListHint(names))
         } else if (photo.identified) {
-            note(buildPhotoPartHint(photo.partName, photo.confidence))
+            note(buildPhotoPartHint(photo.partName, photo.confidence, article: photo.article, brand: photo.brand))
+        } else if (photo.document.isSome()) {
+            note(PHOTO_DOCUMENT_HINT)
         } else {
             note(PHOTO_UNIDENTIFIED_HINT)
         }
@@ -1850,7 +1872,7 @@ public class Maxibot {
                         outcome.cartId = cart.getOrThrow().id
                         outcome.orderLines = cart.getOrThrow().items |> map { item: CartItem => orderLineOf(item) } |> collectArray
                     } else if (let Some(pending) <- requestCartConfirmation(db, chatRow)) {
-                        notices.add("🧾 Ваш заказ:\n\n${formatCartSummary(pending, discount)}")
+                        notices.add("${ORDER_READBACK_MARK}\n\n${formatCartSummary(pending, discount)}")
                         let notice = buildCompatibilityNotice(cautionedCartItems(pending, cautionedOemNumbers(db, chatRow)))
                         if (notice != "") {
                             notices.add(notice)

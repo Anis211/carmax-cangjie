@@ -37,6 +37,28 @@ class VehicleDocumentTest {
     }
 
     @TestCase
+    func answersADocumentPhotoWithWhatItRead(): Unit {
+        let full = documentOf("{\"readable\": true, \"vin\": \"JHMCL96800C000017\", \"vinCertain\": true, " +
+            "\"make\": \"HONDA ACCORD\", \"year\": 2004, \"engineCc\": 2354}")
+        @Expect(photoDocumentReply(full), "По фото документа: HONDA ACCORD 2004, двигатель 2.4, VIN JHMCL96800C000017.\nКакая запчасть нужна?")
+        let blurred = documentOf("{\"readable\": true, \"vin\": \"JHMCL968?0C000017\", \"vinCertain\": false, \"make\": \"HONDA\"}")
+        @Expect(photoDocumentReply(blurred), "По фото документа: HONDA. VIN на фото прочитан не полностью — пришлите его текстом и " +
+            "напишите, какая запчасть нужна.")
+        @Expect(readPrintedArticle("P576918"), "P576918")
+        @Expect(readPrintedArticle("04465-33450"), "04465-33450")
+        @Expect(readPrintedArticle("ABC"), "")
+        @Expect(readPrintedArticle("P57 6918"), "")
+    }
+
+    @TestCase
+    func cautionsOnlyTheOrderReadBackOfAReferenceSearch(): Unit {
+        let readBack = "🧾 Ваш заказ:\n\n1) Колодки — 12 000 ₸\n\nОформить заказ?"
+        @Expect(applyReferenceVinCaution("Нашёл варианты", true), "Нашёл варианты")
+        @Expect(applyReferenceVinCaution(readBack, true), "${REFERENCE_VIN_READBACK_REMINDER}\n\n${readBack}")
+        @Expect(applyReferenceVinCaution(readBack, false), readBack)
+    }
+
+    @TestCase
     func readsEveryNoVinPhrasing(): Unit {
         for (text in ["нету вина", "нету вин", "вина нету", "нет винкода", "винкода нет", "не имею vin", "у меня нет вина",
             "нет вин-кода"]) {
