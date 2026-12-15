@@ -11,6 +11,19 @@ import logging
 # Safe log slice (not printed to stdout, used for internal error handling if needed)
 SLICE = 2000  
 
+
+def _body_text(response):
+    """The body as text. Autotrade serves cp1251 without always saying so, and
+    Scrapy's guess turns its Russian error messages into mojibake: try UTF-8
+    strictly, then cp1251."""
+    body = getattr(response, "body", b"") or b""
+    for encoding in ("utf-8", "cp1251"):
+        try:
+            return body.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return body.decode("utf-8", "replace")
+
 class AutotradeSearchSpider(scrapy.Spider):
     name = "autotrade_search_spider"
     custom_settings = {
@@ -163,10 +176,10 @@ class AutotradeSearchSpider(scrapy.Spider):
                 "status": response.status,
                 "url": response.url,
                 "server": server.decode("utf-8", "replace") if isinstance(server, (bytes, bytearray)) else str(server),
-                "body_snippet": (response.text or "")[:500],
+                "body_snippet": _body_text(response)[:500],
             })
             return
-        text = response.text or ""
+        text = _body_text(response)
         try:
             data = json.loads(text)
         except Exception:

@@ -230,9 +230,28 @@ class AutotradeLoginSpider(scrapy.Spider):
     def parse_login_response(self, response):
         if not (200 <= response.status < 300):
             self._fail_and_exit("login", response=response)
+        # Autotrade answers HTTP 200 either way; the BODY is the verdict:
+        # "1" accepted, anything else ("3" for a wrong login or password)
+        # rejected. Treating every 200 as success let a rejected login cache a
+        # cookie jar for 24h and run a day of unauthenticated searches with no
+        # error anywhere (measured 2026-11-28).
+        verdict = (response.text or "").strip()
+        if verdict != "1":
+            self._output_json_and_exit({
+                "ok": False,
+                "stage": "login",
+                "error": "login_rejected",
+                # A wrong password does not get better on the next attempt.
+                "retryable": False,
+                "status": response.status,
+                # The site's own code ("3"), never more than a few characters.
+                "login_code": verdict[:8],
+            })
+            return
         self._collect_cookies_from_response(response)
         payload = {
             "ok": True,
+            "login_confirmed": True,
             "url": response.url,
             "status_code": response.status,
             "response_text": response.text,

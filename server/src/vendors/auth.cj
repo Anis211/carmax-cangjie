@@ -128,6 +128,10 @@ public func autotradeAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration
         if (let Some(failure) <- pythonFailure(parsed)) {
             throw failure
         }
+        if (!jsonTruthy(parsed.get("login_confirmed"))) {
+            throw VendorError("login_unconfirmed", false, payload: JsonValue.fromStr(
+                "{\"error\": \"login_unconfirmed\", \"retryable\": false}"))
+        }
         match (parsed.get("cookie_jar")) {
             case Some(direct) => Some(direct)
             case None => objectOf(parsed.get("auth_data")?.toString() ?? "").get("cookie_jar")

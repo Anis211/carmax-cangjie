@@ -103,10 +103,23 @@ class VendorAuthTest {
     @TestCase
     func savesTheAutotradeCookieJarForADay(): Unit {
         python.answer("autotrade_auth", stdout: "{\"cookie_jar\": {\"PHPSESSID\": \"abc\"}}")
+        let unconfirmed = try {
+            autotradeAuth(db)
+            ""
+        } catch (e: VendorError) {
+            "${e.code}|${e.retryable}"
+        }
+        @Expect(unconfirmed, "login_unconfirmed|false")
+        @Expect(db.query("select count(*)::text from autotrade_auth", [])[0], Some("0"))
+        @Expect(python.calls().size, 1)
+        synchronized(pausedLock) {
+            pausedLogins.clear()
+        }
+        python.answer("autotrade_auth", stdout: "{\"login_confirmed\": true, \"cookie_jar\": {\"PHPSESSID\": \"abc\"}}")
         @Expect(autotradeAuth(db).toString(), JsonValue.fromStr("{\"PHPSESSID\": \"abc\"}").toString())
         @Expect(db.query("select (cookie_jar_expires < now() + interval '25 hours')::text from autotrade_auth", [])[0],
             Some("true"))
         @Expect(autotradeAuth(db).toString().contains("abc"), true)
-        @Expect(python.calls().size, 1)
+        @Expect(python.calls().size, 2)
     }
 }

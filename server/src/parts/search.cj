@@ -1,6 +1,7 @@
 package carmax_server.parts
 
 import std.collection.*
+import std.env.*
 import std.convert.*
 import std.math.*
 import std.random.*
@@ -11,7 +12,20 @@ import carmax_server.storage.*
 import carmax_server.util.*
 import carmax_server.vendors.*
 
-public const SHATEM_AGREEMENT = "KSAGR00684"
+const LEGACY_SHATEM_AGREEMENT = "KSAGR00684"
+let shatemAgreementWarned = AtomicBool(false)
+
+public func shatemAgreement(): String {
+    let configured = (getVariable("SHATEM_AGREEMENT") ?? "").trimAscii()
+    if (configured != "") {
+        return configured
+    }
+    if (!shatemAgreementWarned.swap(true)) {
+        println("[Shatem] SHATEM_AGREEMENT is not set; using the legacy agreement number. Set it to the agreement of the " +
+            "SHATEM_LOGIN account.")
+    }
+    LEGACY_SHATEM_AGREEMENT
+}
 let VENDOR_TIMEOUT = Duration.minute
 const RETRY_ATTEMPTS = 3
 const SHATEM_ATTEMPTS = 2
@@ -103,7 +117,7 @@ public func fetchVendorOffers(db: Db, vendorQuery: String, query: String, offerC
         },
         settleVendor("shatem") { =>
             fetchVendorWithRetries("shatem", SHATEM_ATTEMPTS, { refresh: Bool => shatemAuth(db, forceRefresh: refresh) }) { auth: ShatemAuth =>
-                withinVendorTimeout { => mapShatemOffers(shatemSearch(auth, vendorQuery, agreement: SHATEM_AGREEMENT), vendorQuery) }
+                withinVendorTimeout { => mapShatemOffers(shatemSearch(auth, vendorQuery, agreement: shatemAgreement()), vendorQuery) }
             }
         },
         settleVendor("autotrade") { =>

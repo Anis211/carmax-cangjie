@@ -114,7 +114,7 @@ func scanVendor(db: Db, vendor: String, article: String, partName: String, timeo
                 mapRosskoOffers(rosskoLink(db, article, partName: partName, session: session), article)
             case "alatrade" => mapAlatradeOffers(alatradeSearch(alatradeAuth(db), article, partName: partName), article)
             case "shatem" =>
-                mapShatemOffers(shatemSearch(shatemAuth(db), article, agreement: SHATEM_AGREEMENT), article)
+                mapShatemOffers(shatemSearch(shatemAuth(db), article, agreement: shatemAgreement()), article)
             case "autotrade" => mapAutotradeOffers(autotradeSearch(autotradeAuth(db), article), article)
             case _ => throw VendorError("unknown_vendor", false)
         }
