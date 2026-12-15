@@ -6,22 +6,25 @@ import { AppButton } from '../../components/AppButton';
 
 const PHONE_DIGITS = 10;
 const CODE_LENGTH = 6;
+const PASSWORD_MIN_LENGTH = 8;
 
 interface ActivateBody {
   phone: string;
   code: string;
+  newPassword: string;
 }
 
 @Component
 export struct WorkerActivate {
   @State phone: string = '';
   @State code: string = '';
+  @State password: string = '';
   @State busy: boolean = false;
   @State error: string = '';
 
   activate(): void {
     this.busy = true;
-    const body: ActivateBody = { phone: `+7${this.phone}`, code: this.code };
+    const body: ActivateBody = { phone: `+7${this.phone}`, code: this.code, newPassword: this.password };
     api<VerifyResult>('POST', '/api/auth/worker-activate', body as Object as Record<string, Object>).then((result: VerifyResult) => {
       AppStorage.setOrCreate('token', result.token);
       enter('Worker', result.user);
@@ -48,9 +51,14 @@ export struct WorkerActivate {
           .onChange((value: string) => {
             this.code = value;
           })
+        TextInput({ placeholder: `Придумайте пароль, не короче ${PASSWORD_MIN_LENGTH} символов`, text: this.password })
+          .type(InputType.NEW_PASSWORD).onChange((value: string) => {
+            this.password = value;
+          })
         errorLine(this.error)
         AppButton({ label: 'Активировать', loading: this.busy,
-          ready: this.phone.length === PHONE_DIGITS && this.code.length === CODE_LENGTH, action: () => this.activate() })
+          ready: this.phone.length === PHONE_DIGITS && this.code.length === CODE_LENGTH &&
+            this.password.length >= PASSWORD_MIN_LENGTH, action: () => this.activate() })
         Text('Код действует несколько минут. Если он истёк, попросите администратора отправить новый.')
           .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       }

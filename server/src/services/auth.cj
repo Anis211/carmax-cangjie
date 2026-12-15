@@ -1,6 +1,7 @@
 package carmax_server.services
 
 import std.collection.*
+import std.convert.*
 import std.math.*
 import stdx.crypto.crypto.*
 import stdx.crypto.digest.*
@@ -46,6 +47,9 @@ const RESEND_COOLDOWN = "Please wait before requesting another verification code
 const RATE_LIMITED = "Too many attempts. Please try again in a few minutes."
 const DELIVERY_FAILED = "We could not send your verification code right now. Please try again shortly."
 const UNAUTHENTICATED = "You need to sign in to access this page."
+const INVALID_CREDENTIALS = "Неверный логин или пароль"
+const PASSWORD_SETUP_REQUIRED = "Придумайте пароль, чтобы завершить вход."
+const PASSWORD_PURPOSE = "password"
 
 public struct QuotaPolicy {
     QuotaPolicy(public let maxRequests: Int64, public let intervalSeconds: Int64) {}
@@ -56,6 +60,7 @@ public func quotaPolicies(action: String): (QuotaPolicy, QuotaPolicy) {
         case "send" => (QuotaPolicy(3, 60), QuotaPolicy(10, 5))
         case "verify" => (QuotaPolicy(10, 0), QuotaPolicy(30, 0))
         case "admin_key" => (QuotaPolicy(5, 0), QuotaPolicy(20, 0))
+        case "sign_in" => (QuotaPolicy(10, 0), QuotaPolicy(30, 0))
         case _ => throw IllegalArgumentException("unknown quota action ${action}")
     }
 }
@@ -115,6 +120,7 @@ public class Auth {
 
     public func register(router: Router): Unit {
         router.post("/api/auth/send-code", sendCode)
+        router.post("/api/auth/sign-in", signIn)
         router.post("/api/auth/verify-code", verifyCode)
         router.post("/api/auth/worker-activate", activateWorker)
         router.get("/api/auth/me", me)
@@ -207,14 +213,56 @@ public class Auth {
             ("expires_at", issued.get("expires_at").getOrThrow())]))
     }
 
-    public func issueCode(identifier: Identifier, ip: String): JsonObject {
+    func signIn(request: Request): Response {
+        let body = request.json()
+        let identifier = try { identifierOf(body) } catch (_: ApiError) { throw ApiError(401, INVALID_CREDENTIALS) }
+        consumeQuota("sign_in", identifier.value, request.ip)
+        let password = text(body, "password")
+        let account = findAccount(identifier)
+        let matched = passwordMatches(password, account.flatMap { user: User => passwordHashOf(user.id) })
+        if (password == "" || !matched) {
+            throw ApiError(401, INVALID_CREDENTIALS)
+        }
+        let issued = issueCode(identifier, request.ip, purpose: PASSWORD_PURPOSE, accountId: account.map { user: User => user.id })
+        ok(jsonOf([("channel", JsonString(identifier.channel)), ("sent_to", JsonString(identifier.masked)),
+            ("expires_at", issued.get("expires_at").getOrThrow())]))
+    }
+
+    func passwordHashOf(userId: Int64): ?String {
+        match (db.json("select to_jsonb(password_hash)::text from user_passwords where user_id = $1::int", [userId.toString()])) {
+            case hash: JsonString => hash.getValue()
+            case _ => None
+        }
+    }
+
+    func setPassword(userId: Int64, password: String): Unit {
+        db.query("insert into user_passwords (user_id, password_hash) values ($1::int, $2) on conflict (user_id) do update " +
+            "set password_hash = excluded.password_hash, updated_at = now()", [userId.toString(), hashPassword(password)])
+        ()
+    }
+
+    func requirePassword(body: JsonObject, phone: String, email: String, hasPassword: Bool): String {
+        let password = text(body, "newPassword")
+        let setup = jsonOf([("field", JsonString("password")), ("code_still_valid", JsonBool(true)),
+            ("password_setup", JsonString(if (hasPassword) { "reset" } else { "create" }))])
+        if (password == "") {
+            throw ApiError(400, PASSWORD_SETUP_REQUIRED, data: setup)
+        }
+        if (let Some(problem) <- validatePassword(password, phone: phone, email: email)) {
+            throw ApiError(400, problem, data: setup)
+        }
+        password
+    }
+
+    public func issueCode(identifier: Identifier, ip: String, purpose!: String = "", accountId!: ?Int64 = None): JsonObject {
         consumeQuota("send", identifier.value, ip)
         let code = (random.nextUInt32() % OTP_RANGE).toString().padStart(OTP_DIGITS, padding: "0")
         let issued = db.transaction<JsonObject> {
             db.query("delete from otp_codes where phone = $1", [identifier.value])
-            db.json("insert into otp_codes (phone, channel, code_hash, expires_at) values ($1, $2, $3, " +
-                "now() + interval '${OTP_TTL}') returning json_build_object('id', id, 'expires_at', expires_at)::text",
-                [identifier.value, identifier.channel, sha256("${identifier.value}:${code}")]).asObject()
+            db.json("insert into otp_codes (phone, channel, code_hash, expires_at, purpose, account_id) values ($1, $2, $3, " +
+                "now() + interval '${OTP_TTL}', nullif($4, ''), $5::int) returning json_build_object('id', id, 'expires_at', " +
+                "expires_at)::text", [identifier.value, identifier.channel, sha256("${identifier.value}:${code}"), purpose,
+                accountId.map { id: Int64 => id.toString() }]).asObject()
         }
         try {
             if (identifier.channel == EMAIL) {
@@ -232,33 +280,38 @@ public class Auth {
     }
 
     func checkCode(identifier: Identifier, code: String, ip: String): String {
+        checkedCode(identifier, code, ip)[0]
+    }
+
+    func checkedCode(identifier: Identifier, code: String, ip: String): (String, String, ?Int64) {
         if (code.size != OTP_DIGITS || !(code.toRuneArray() |> all { c: Rune => c.isAsciiNumber() })) {
             throw ApiError(400, INVALID_CODE)
         }
         consumeQuota("verify", identifier.value, ip)
-        let (otpId, failure, remaining) = db.transaction<(String, String, Int64)> {
+        let (otpId, failure, remaining, granted) = db.transaction<(String, String, Int64, JsonObject)> {
             let latest = db.json("select json_build_object('id', id, 'expired', expires_at <= now(), " +
-                "'attempts', attempts, 'valid', code_hash = $2)::text from otp_codes where phone = $1 " +
-                "order by expires_at desc, id desc limit 1", [identifier.value, sha256("${identifier.value}:${code}")])
+                "'attempts', attempts, 'valid', code_hash = $2, 'purpose', purpose, 'account_id', account_id)::text " +
+                "from otp_codes where phone = $1 order by expires_at desc, id desc limit 1",
+                [identifier.value, sha256("${identifier.value}:${code}")])
             if (latest is JsonNull) {
-                return ("", NO_CODE, 0)
+                return ("", NO_CODE, 0, JsonObject())
             }
             let row = latest.asObject()
             let id = row.get("id").getOrThrow().toString()
             let attempts = row.get("attempts").getOrThrow().asInt().getValue()
             if (row.get("expired").getOrThrow().asBool().getValue() || attempts >= OTP_MAX_ATTEMPTS) {
                 db.query("delete from otp_codes where id = $1", [id])
-                return ("", if (attempts >= OTP_MAX_ATTEMPTS) { TOO_MANY_ATTEMPTS } else { EXPIRED_CODE }, 0)
+                return ("", if (attempts >= OTP_MAX_ATTEMPTS) { TOO_MANY_ATTEMPTS } else { EXPIRED_CODE }, 0, JsonObject())
             }
             if (row.get("valid").getOrThrow().asBool().getValue()) {
-                return (id, "", 0)
+                return (id, "", 0, row)
             }
             if (attempts + 1 >= OTP_MAX_ATTEMPTS) {
                 db.query("delete from otp_codes where id = $1", [id])
-                return ("", TOO_MANY_ATTEMPTS, 0)
+                return ("", TOO_MANY_ATTEMPTS, 0, JsonObject())
             }
             db.query("update otp_codes set attempts = attempts + 1 where id = $1", [id])
-            ("", INVALID_CODE, OTP_MAX_ATTEMPTS - attempts - 1)
+            ("", INVALID_CODE, OTP_MAX_ATTEMPTS - attempts - 1, JsonObject())
         }
         if (failure == INVALID_CODE) {
             throw ApiError(400, INVALID_CODE, data: jsonOf([("attempts_remaining", JsonInt(remaining))]))
@@ -266,7 +319,7 @@ public class Auth {
         if (failure != "") {
             throw ApiError(400, failure)
         }
-        otpId
+        (otpId, jsonText(granted, "purpose"), Int64.tryParse(jsonScalar(granted.get("account_id"))))
     }
 
     func finalize(otpId: String): Unit {
@@ -281,13 +334,28 @@ public class Auth {
     func verifyCode(request: Request): Response {
         let body = request.json()
         let identifier = identifierOf(body)
-        let otpId = checkCode(identifier, text(body, "code"), request.ip)
+        let newPassword = text(body, "newPassword")
+        if (newPassword != "" && body.get("newPasswordConfirm").isSome() && text(body, "newPasswordConfirm") != newPassword) {
+            throw ApiError(400, PASSWORD_MISMATCH, data: jsonOf([("field", JsonString("password")),
+                ("code_still_valid", JsonBool(true))]))
+        }
+        let (otpId, purpose, codeAccount) = checkedCode(identifier, text(body, "code"), request.ip)
         let (user, created) = match (findAccount(identifier)) {
-            case Some(existing) => (existing, false)
+            case Some(existing) =>
+                let hasPassword = passwordHashOf(existing.id).isSome()
+                if (!(hasPassword && purpose == PASSWORD_PURPOSE && codeAccount == Some(existing.id))) {
+                    let password = requirePassword(body, existing.phone ?? "", existing.email ?? "", hasPassword)
+                    setPassword(existing.id, password)
+                }
+                (existing, false)
             case None =>
                 let name = validName(text(body, "name"), message: NAME_REQUIRED,
                     data: jsonOf([("field", JsonString("name")), ("code_still_valid", JsonBool(true))]))
-                (createUser(identifier, name), true)
+                let password = requirePassword(body, if (identifier.channel == PHONE) { identifier.value } else { "" },
+                    if (identifier.channel == EMAIL) { identifier.value } else { "" }, false)
+                let user = createUser(identifier, name)
+                setPassword(user.id, password)
+                (user, true)
         }
         finalize(otpId)
         let token = startSession(user)
@@ -308,12 +376,14 @@ public class Auth {
         let body = request.json()
         let identifier = resolveIdentifier(text(body, "phone"), PHONE)
         let otpId = checkCode(identifier, text(body, "code"), request.ip)
+        let password = requirePassword(body, identifier.value, "", false)
         let user = try {
             User(db.transaction<JsonObject> { activatePendingWorker(db, identifier.value) })
         } catch (e: ApiError) {
             finalize(otpId)
             throw e
         }
+        setPassword(user.id, password)
         finalize(otpId)
         ok(jsonOf([("success", JsonBool(true)), ("token", JsonString(startSession(user))), ("role", JsonString("worker")),
             ("user", publicUser(user)), ("next", JsonString("/repair"))]))

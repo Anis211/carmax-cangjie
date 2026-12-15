@@ -11,6 +11,7 @@ const CODE_LENGTH = 6;
 const PHONE_DIGITS = 10;
 const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const NAME_MIN_LENGTH = 2;
+const PASSWORD_MIN_LENGTH = 8;
 const SUCCESS_DELAY_MS = 900;
 const SIGN_IN = 0;
 const SIGN_UP = 1;
@@ -41,6 +42,10 @@ export struct SignIn {
   @State sentTo: string = '';
   @State resendIn: number = 0;
   @State created: boolean = false;
+  @State password: string = '';
+  @State passwordConfirm: string = '';
+  @State codeOnly: boolean = false;
+  @State passwordSetup: string = 'create';
   private timer: number = -1;
 
   aboutToDisappear(): void {
@@ -64,6 +69,17 @@ export struct SignIn {
       'channel': this.byEmail() ? 'email' : 'phone',
       'identifier': this.byEmail() ? this.email.trim() : `+7${this.phone}`
     };
+  }
+
+  newPasswordOk(): boolean {
+    return this.password.length >= PASSWORD_MIN_LENGTH && this.password === this.passwordConfirm;
+  }
+
+  passwordReady(): boolean {
+    if (this.signingUp()) {
+      return this.newPasswordOk();
+    }
+    return this.codeOnly || this.password.length > 0;
   }
 
   contactReady(): boolean {
@@ -103,7 +119,12 @@ export struct SignIn {
 
   sendCode(): void {
     this.run(async () => {
-      const result = await api<SendCodeResult>('POST', '/api/auth/send-code', this.contact());
+      const withPassword = !this.signingUp() && !this.codeOnly;
+      const body = this.contact();
+      if (withPassword) {
+        body['password'] = this.password;
+      }
+      const result = await api<SendCodeResult>('POST', withPassword ? '/api/auth/sign-in' : '/api/auth/send-code', body);
       this.sentTo = result.sent_to;
       this.code = '';
       this.step = 'verify';
@@ -117,6 +138,10 @@ export struct SignIn {
         const body = this.contact();
         body['code'] = this.code;
         body['name'] = this.name.trim();
+        if ((this.signingUp() || this.step === 'password') && this.password !== '') {
+          body['newPassword'] = this.password;
+          body['newPasswordConfirm'] = this.passwordConfirm;
+        }
         const result = await api<VerifyResult>('POST', '/api/auth/verify-code', body);
         AppStorage.setOrCreate('token', result.token);
         if (result.admin_key_required) {
@@ -132,6 +157,17 @@ export struct SignIn {
         if (failure.data?.['field'] === 'name' && failure.data?.['code_still_valid'] === true) {
           this.mode = [SIGN_UP];
           this.step = 'name';
+          return;
+        }
+        if (failure.data?.['field'] === 'password' && failure.data?.['code_still_valid'] === true) {
+          const wasAsking = this.step === 'password';
+          this.passwordSetup = failure.data?.['password_setup'] === 'reset' ? 'reset' : 'create';
+          this.step = 'password';
+          if (wasAsking) {
+            throw failure;
+          }
+          this.password = '';
+          this.passwordConfirm = '';
           return;
         }
         if (this.step === 'verify') {
@@ -153,6 +189,9 @@ export struct SignIn {
   selectMode(): void {
     this.name = '';
     this.code = '';
+    this.password = '';
+    this.passwordConfirm = '';
+    this.codeOnly = false;
     this.error = '';
     this.step = 'form';
   }
@@ -194,6 +233,27 @@ export struct SignIn {
   }
 
   @Builder
+  newPasswordInputs() {
+    this.field('Пароль')
+    TextInput({ text: this.password, placeholder: `Не короче ${PASSWORD_MIN_LENGTH} символов` })
+      .type(InputType.NEW_PASSWORD)
+      .height(CONTROL_HEIGHT)
+      .borderRadius(CONTROL_RADIUS)
+      .enabled(!this.loading)
+      .onChange((value: string) => this.password = value)
+    this.field('Повторите пароль')
+    TextInput({ text: this.passwordConfirm })
+      .type(InputType.NEW_PASSWORD)
+      .height(CONTROL_HEIGHT)
+      .borderRadius(CONTROL_RADIUS)
+      .enabled(!this.loading)
+      .onChange((value: string) => this.passwordConfirm = value)
+    if (this.passwordConfirm.length > 0 && this.passwordConfirm !== this.password) {
+      Text('Пароли не совпадают.').fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text'))
+    }
+  }
+
+  @Builder
   form() {
     SegmentButton({
       options: this.modes,
@@ -201,7 +261,7 @@ export struct SignIn {
       onItemClicked: () => this.selectMode()
     })
     this.heading(this.signingUp() ? 'Создать аккаунт' : 'Войти в аккаунт',
-      this.signingUp() ? 'Укажите имя и контакт, на который придёт код.' : 'По номеру телефона или email.')
+      this.signingUp() ? 'Нужны имя, контакт для кода и пароль.' : 'По номеру телефона или email.')
     SegmentButton({
       options: this.channels,
       selectedIndexes: $channel,
@@ -233,15 +293,38 @@ export struct SignIn {
           .onSubmit(() => this.sendCode())
       }
     }
+    if (this.signingUp()) {
+      this.newPasswordInputs()
+    } else if (!this.codeOnly) {
+      this.field('Пароль')
+      TextInput({ text: this.password })
+        .type(InputType.Password)
+        .height(CONTROL_HEIGHT)
+        .borderRadius(CONTROL_RADIUS)
+        .enabled(!this.loading)
+        .onChange((value: string) => this.password = value)
+        .onSubmit(() => this.sendCode())
+    }
     this.errorLine()
     AppButton({
-      label: this.loading ? 'Отправляем…' : 'Получить код',
+      label: this.loading ? 'Отправляем…' : (this.signingUp() || this.codeOnly ? 'Получить код' : 'Войти'),
       loading: this.loading,
-      ready: this.contactReady() && (!this.signingUp() || this.nameOk()),
+      ready: this.contactReady() && this.passwordReady() && (!this.signingUp() || this.nameOk()),
       action: () => this.sendCode()
     })
-    Text(`Код придёт ${this.byEmail() ? 'на почту' : 'по SMS'}. Пароль не нужен, а если аккаунта ещё нет, ` +
-      'он будет создан после подтверждения.')
+    if (!this.signingUp()) {
+      Text(this.codeOnly ? 'Войти с паролем' : 'Забыли пароль? Войти по коду')
+        .fontSize(CAPTION_SIZE)
+        .fontColor($r('app.color.accent_text'))
+        .onClick(() => {
+          this.codeOnly = !this.codeOnly;
+          this.password = '';
+          this.error = '';
+        })
+    }
+    Text(this.codeOnly
+      ? `Код придёт ${this.byEmail() ? 'на почту' : 'по SMS'}; после него вы зададите новый пароль.`
+      : `После пароля придёт код ${this.byEmail() ? 'на почту' : 'по SMS'} для подтверждения входа.`)
       .fontSize(CAPTION_SIZE)
       .fontColor($r('app.color.muted'))
   }
@@ -303,6 +386,21 @@ export struct SignIn {
   }
 
   @Builder
+  askPassword() {
+    this.heading(this.passwordSetup === 'reset' ? 'Новый пароль' : 'Придумайте пароль',
+      this.passwordSetup === 'reset' ? `${this.sentTo} подтверждён. Задайте новый пароль для входа.` :
+        'Пароль понадобится при следующем входе вместе с кодом.')
+    this.newPasswordInputs()
+    this.errorLine()
+    AppButton({
+      label: this.loading ? 'Сохраняем…' : 'Сохранить и войти',
+      loading: this.loading,
+      ready: this.newPasswordOk(),
+      action: () => this.verifyCode()
+    })
+  }
+
+  @Builder
   askAdminKey() {
     this.heading('Проверка администратора', 'Введите ключ администратора, чтобы завершить вход.')
     this.field('Ключ администратора')
@@ -350,6 +448,8 @@ export struct SignIn {
               this.verify()
             } else if (this.step === 'name') {
               this.askName()
+            } else if (this.step === 'password') {
+              this.askPassword()
             } else if (this.step === 'admin-key') {
               this.askAdminKey()
             } else {

@@ -68,7 +68,7 @@ function fixture(path: string): string | undefined {
 
 export function mockRequest(method: string, path: string, body: Record<string, Object>, token: string): string {
   const session = token === MOCK_TOKEN ? signedIn : null;
-  if (path === '/api/auth/send-code') {
+  if (path === '/api/auth/sign-in' || path === '/api/auth/send-code') {
     const phone = (body['phone'] as string) ?? '';
     return reply({ success: true, sent_to: `${phone.slice(0, 2)}******${phone.slice(-4)}` });
   }

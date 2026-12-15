@@ -151,8 +151,18 @@ public func notifyOwnerOfOrder(db: Db, orderNumber: String, at!: DateTime = Date
 }
 
 public func announceOrderToOwner(db: Db, orderId: Int64): Unit {
+    let phone = getShopSettings(db).ownerNotifyPhone
+    if (phone == "") {
+        return
+    }
+    let body = buildOwnerOrderSms(orderId.toString())
     spawn {
-        notifyOwnerOfOrder(db, orderId.toString())
+        try {
+            sendNotificationSms(phone, body)
+            ()
+        } catch (e: Exception) {
+            eprintln("[Notifications] owner order sms failed (${e.message})")
+        }
     }
 }
 

@@ -464,6 +464,14 @@ create table if not exists otp_codes (
 );
 alter table otp_codes add column if not exists channel text not null default 'phone';
 alter table otp_codes drop column if exists consumed_at;
+alter table otp_codes add column if not exists purpose text;
+alter table otp_codes add column if not exists account_id integer;
+
+create table if not exists user_passwords (
+    user_id integer primary key references users (id) on delete cascade,
+    password_hash text not null,
+    updated_at timestamptz not null default now()
+);
 alter table part_order_items add column if not exists reference_price numeric(10, 2);
 
 create table if not exists otp_request_limits (
