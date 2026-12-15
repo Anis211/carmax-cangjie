@@ -6,6 +6,7 @@ import stdx.encoding.url.*
 
 const TWILIO_API = "https://api.twilio.com/2010-04-01/Accounts"
 const ENGAGELAB_CODES = "https://otp.api.engagelab.cc/v1/codes"
+const ENGAGELAB_MESSAGES = "https://otp.api.engagelab.cc/v1/custom-messages"
 
 func env(name: String): String {
     (getVariable(name) ?? "").trimAscii()
@@ -52,10 +53,53 @@ public func sendVerificationSms(phone: String, code: String): Unit {
     }
 }
 
-public func sendNotificationSms(phone: String, body: String): Unit {
+public func smsNotificationsSupported(): Bool {
+    try {
+        match (smsProvider()) {
+            case "engagelab" => engagelabReady() && env("ENGAGELAB_NOTIFY_TEMPLATE_ID") != ""
+            case "twilio" => twilioReady()
+            case _ => false
+        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+public func sendNotificationSms(phone: String, body: String): Bool {
     match (smsProvider()) {
         case "twilio" => twilio(phone, body)
-        case _ => println("notification for ${phone}\n    sms: ${body}")
+        case "engagelab" => engagelabNotification(phone, body)
+        case _ =>
+            println("notification NOT delivered: console transport only prints\n    to ${phone}: ${body}")
+            return false
+    }
+    true
+}
+
+func engagelabNotification(to: String, body: String): Unit {
+    if (!engagelabReady()) {
+        throw IllegalStateException("EngageLab is not configured")
+    }
+    if (env("ENGAGELAB_NOTIFY_TEMPLATE_ID") == "") {
+        throw IllegalStateException("EngageLab notifications need ENGAGELAB_NOTIFY_TEMPLATE_ID")
+    }
+    let text = body.trimAscii()
+    if (text == "") {
+        throw IllegalStateException("EngageLab notification requires a body")
+    }
+    let params = JsonObject()
+    params.put("text", JsonString(text))
+    let template = JsonObject()
+    template.put("id", JsonString(env("ENGAGELAB_NOTIFY_TEMPLATE_ID")))
+    template.put("params", params)
+    let payload = JsonObject()
+    payload.put("to", JsonString(to))
+    payload.put("channel", JsonString("sms"))
+    payload.put("template", template)
+    let reply = post(ENGAGELAB_MESSAGES, "application/json", payload.toString(),
+        authorization: basicAuth(env("ENGAGELAB_DEV_KEY"), env("ENGAGELAB_DEV_SECRET")))
+    if (!reply.ok) {
+        throw IllegalStateException("EngageLab notification failed (HTTP ${reply.status}): ${engagelabHint(reply.body)}")
     }
 }
 

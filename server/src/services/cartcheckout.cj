@@ -410,8 +410,11 @@ func placeCheckoutOrder(db: Db, user: User, row: JsonObject): ?JsonObject {
             return None
         }
         let percent = readChatRepairDiscount(db, Int64.parse(chatRow))
-        let (orderId, _) = insertPartOrder(db, user.id, orderable |> map { line: JsonObject => orderLineFrom(line) } |> collectArray, "",
-            percent, "checkout:${jsonScalar(row.get("id"))}", "cart")
+        let (orderId, created) = insertPartOrder(db, user.id, orderable |> map { line: JsonObject => orderLineFrom(line) } |>
+            collectArray, "", percent, "checkout:${jsonScalar(row.get("id"))}", "cart")
+        if (created) {
+            announceOrderToOwner(db, orderId)
+        }
         let ids = JsonArray(orderable |> map { line: JsonObject => line.get("itemId") ?? JsonNull() } |> collectArrayList)
         db.query("delete from part_cart_items where chat_id = $1::int and id in (select (x)::int from jsonb_array_elements_text($2::jsonb) x)",
             [chatRow, ids.toString()])

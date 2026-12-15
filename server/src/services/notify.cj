@@ -2,6 +2,7 @@ package carmax_server.services
 
 import std.collection.*
 import std.convert.*
+import std.time.*
 import stdx.encoding.json.*
 import carmax_server.http.*
 import carmax_server.integrations.*
@@ -103,12 +104,16 @@ public func notifyCustomer(db: Db, events: Events, userId: Int64, message: Custo
     let phone = if (wants("sms")) { jsonText(account, "phone") } else { "" }
     let email = if (wants("sms")) { jsonText(account, "email") } else { "" }
     let messenger = wants("messengers")
+    let smsWithMessenger = telegramChat.isSome() && phone != "" && getShopSettings(db).smsWithMessenger
     spawn {
         try {
             if (let Some(chatId) <- telegramChat) {
                 if (messenger) {
                     TelegramApi(db).call("sendMessage", jsonOf([("chat_id", JsonInt(chatId)),
                         ("text", JsonString(telegramNoticeText(message)))]))
+                }
+                if (smsWithMessenger) {
+                    sendNotificationSms(phone, "${message.title}. ${message.body}")
                 }
             } else if (phone != "") {
                 sendNotificationSms(phone, "${message.title}. ${message.body}")
@@ -120,6 +125,35 @@ public func notifyCustomer(db: Db, events: Events, userId: Int64, message: Custo
         }
     }
     true
+}
+
+public func buildOwnerOrderSms(orderNumber: String, at!: DateTime = DateTime.now()): String {
+    let local = at.inTimeZone(TimeZone.load(businessTimeZone()))
+    "в ${local.hour.toString().padStart(2, padding: "0")}:${local.minute.toString().padStart(2, padding: "0")} был сделан заказ под номером " +
+        orderNumber
+}
+
+public func notifyOwnerOfOrder(db: Db, orderNumber: String, at!: DateTime = DateTime.now(),
+    send!: (String, String) -> Bool = { phone: String, body: String => sendNotificationSms(phone, body) }): String {
+    try {
+        if (orderNumber == "") {
+            return "skipped"
+        }
+        let phone = getShopSettings(db).ownerNotifyPhone
+        if (phone == "") {
+            return "skipped"
+        }
+        if (send(phone, buildOwnerOrderSms(orderNumber, at: at))) { "sent" } else { "not_delivered" }
+    } catch (e: Exception) {
+        eprintln("[Notifications] owner order sms failed (${e.message})")
+        "failed"
+    }
+}
+
+public func announceOrderToOwner(db: Db, orderId: Int64): Unit {
+    spawn {
+        notifyOwnerOfOrder(db, orderId.toString())
+    }
 }
 
 public func notifyPartOrderStatus(db: Db, events: Events, orderId: Int64, status: String): Bool {

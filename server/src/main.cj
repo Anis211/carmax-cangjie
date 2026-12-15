@@ -61,6 +61,7 @@ func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxib
     ProductDetails(db).register(router)
     MaxiChat(db, auth).register(router)
     AdminCustomers(db, auth, events).register(router)
+    ShopSettingsService(db, auth).register(router)
     AdminOrders(db, auth, events).register(router)
     AdminBoard(db, auth, events).register(router)
     AdminWorkers(db, auth, events).register(router)

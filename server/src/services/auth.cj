@@ -149,6 +149,10 @@ public class Auth {
         current
     }
 
+    public func adminLoginPhones(): Array<String> {
+        adminPhones |> filter { phone: String => phone != "" } |> collectArray
+    }
+
     public func isAdminPhone(phone: ?String): Bool {
         match (phone) {
             case Some(value) => value != "" && adminPhones.contains(value)

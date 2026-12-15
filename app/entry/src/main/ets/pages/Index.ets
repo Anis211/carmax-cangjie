@@ -27,6 +27,7 @@ import { AdminBalances, AdminCustomer } from './admin/AdminBalances';
 import { AdminAddCustomer, AdminAddVehicle, AdminCrm } from './admin/AdminCrm';
 import { AdminAddWorker, AdminWorker, AdminWorkers } from './admin/AdminWorkers';
 import { AdminMedia } from './admin/AdminMedia';
+import { AdminShopSettings } from './admin/AdminShopSettings';
 import { AdminReference, AdminStock, AdminSupplierStock, AdminVinHistory } from './admin/AdminLibrary';
 import { WorkerRow } from '../core/AdminModels';
 import { CommandCenter } from './repair/CommandCenter';
@@ -145,6 +146,8 @@ struct Index {
       AdminWorker({ worker: param as WorkerRow })
     } else if (name === 'AdminAddWorker') {
       AdminAddWorker()
+    } else if (name === 'AdminShopSettings') {
+      AdminShopSettings()
     } else if (name === 'AdminMedia') {
       AdminMedia()
     } else if (name === 'AdminReference') {

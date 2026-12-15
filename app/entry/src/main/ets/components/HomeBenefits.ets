@@ -3,6 +3,7 @@ import { promptAction } from '@kit.ArkUI';
 import { LoyaltyTier } from '../core/Models';
 import { formatMoney, pluralRu } from '../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, GAP, HEADING_SIZE, KICKER_SIZE, PAGE_PADDING, PANEL_RADIUS, TITLE_SIZE } from '../core/Theme';
+import { api } from '../core/ApiClient';
 import { AppButton } from './AppButton';
 import { Card } from './Card';
 
@@ -26,19 +27,52 @@ interface Contact {
   tel: string;
 }
 
+interface InstagramLink {
+  handle: string;
+  href: string;
+}
+
+export interface ShopContacts {
+  phones: Contact[];
+  instagram: InstagramLink;
+  email: string | null;
+  workHours: string;
+  address: string | null;
+}
+
+interface ContactsResponse {
+  contacts: ShopContacts;
+}
+
 interface Figure {
   value: string;
   caption: string;
 }
 
-const INSTAGRAM_HANDLE = 'lim_auto_service';
-const INSTAGRAM_URL = 'https://instagram.com/lim_auto_service';
-const PHONE_CONTACTS: Contact[] = [
-  { id: 'parts', label: 'Подбор запчастей', display: '+7 701 300 5755', whatsapp: 'https://wa.me/77013005755',
-    tel: 'tel:+77013005755' },
-  { id: 'app', label: 'Помощь по приложению', display: '+7 771 528 6005', whatsapp: 'https://wa.me/77715286005',
-    tel: 'tel:+77715286005' }
-];
+const CONTACTS_KEY = 'shopContacts';
+const DEFAULT_CONTACTS: ShopContacts = {
+  phones: [
+    { id: 'parts', label: 'Подбор запчастей', display: '+7 701 300 5755', whatsapp: 'https://wa.me/77013005755',
+      tel: 'tel:+77013005755' },
+    { id: 'app', label: 'Помощь по приложению', display: '+7 771 528 6005', whatsapp: 'https://wa.me/77715286005',
+      tel: 'tel:+77715286005' }
+  ],
+  instagram: { handle: 'lim_auto_service', href: 'https://instagram.com/lim_auto_service' },
+  email: null,
+  workHours: 'Пн–Пт: 9:00–18:00',
+  address: null
+};
+
+export async function loadShopContacts(): Promise<void> {
+  try {
+    const reply = await api<ContactsResponse>('GET', '/api/shop/contacts');
+    if (reply.contacts && reply.contacts.phones.length > 0) {
+      AppStorage.setOrCreate<ShopContacts>(CONTACTS_KEY, reply.contacts);
+    }
+  } catch (error) {
+    console.warn(`[ShopContacts] using defaults: ${error}`);
+  }
+}
 const COMPANY_FIGURES: Figure[] = [
   { value: '20 лет', caption: 'снабжаем запчастями жителей Астаны' },
   { value: 'Подбор по VIN', caption: 'находим запчасти по VIN автомобиля или артикулу детали' },
@@ -88,19 +122,21 @@ function openLink(context: common.UIAbilityContext, uri: string): void {
 
 @Component
 export struct ContactLinks {
+  @StorageProp('shopContacts') contacts: ShopContacts = DEFAULT_CONTACTS;
+
   build() {
     Column({ space: GAP }) {
       Row({ space: GAP }) {
         Column() {
           Text('Instagram').fontSize(KICKER_SIZE).fontColor($r('app.color.muted'))
-          Text(INSTAGRAM_HANDLE).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
+          Text(this.contacts.instagram.handle).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
       }
       .width('100%')
-      .onClick(() => openLink(getContext(this) as common.UIAbilityContext, INSTAGRAM_URL))
-      ForEach(PHONE_CONTACTS, (contact: Contact) => {
+      .onClick(() => openLink(getContext(this) as common.UIAbilityContext, this.contacts.instagram.href))
+      ForEach(this.contacts.phones, (contact: Contact) => {
         Row({ space: GAP }) {
           Column() {
             Text(`${contact.label} · WhatsApp`).fontSize(KICKER_SIZE).fontColor($r('app.color.muted'))
@@ -114,8 +150,17 @@ export struct ContactLinks {
         }
         .width('100%')
       }, (contact: Contact) => contact.id)
+      Text(this.contacts.workHours).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      if (this.contacts.email !== null) {
+        Text(this.contacts.email).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+          .onClick(() => openLink(getContext(this) as common.UIAbilityContext, `mailto:${this.contacts.email}`))
+      }
+      if (this.contacts.address !== null) {
+        Text(this.contacts.address).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      }
     }
     .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 }
 
@@ -125,6 +170,11 @@ export struct HomeBenefits {
   askMaxibot: () => void = () => {};
   @State open: Benefit | null = null;
   @State showing: boolean = false;
+  @StorageProp('shopContacts') contacts: ShopContacts = DEFAULT_CONTACTS;
+
+  aboutToAppear(): void {
+    loadShopContacts();
+  }
 
   @Builder
   benefitSheet() {
@@ -198,8 +248,8 @@ export struct HomeBenefits {
         Text('Специалисты CARMAX помогут подобрать подходящие запчасти для вашего автомобиля с учётом марки, модели и бюджета.')
           .fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
         AppButton({ label: 'Обратиться к эксперту', action: () => openLink(getContext(this) as common.UIAbilityContext,
-          PHONE_CONTACTS[0].whatsapp) })
-        Text(`WhatsApp · ${PHONE_CONTACTS[0].label} ${PHONE_CONTACTS[0].display} · или спросите Maxibot`)
+          this.contacts.phones[0].whatsapp) })
+        Text(`WhatsApp · ${this.contacts.phones[0].label} ${this.contacts.phones[0].display} · или спросите Maxibot`)
           .fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.askMaxibot())
       }
       Card() {

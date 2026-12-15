@@ -247,6 +247,9 @@ public func placePartOrder(db: Db, userId: Int64, chatRowId: Int64, lines: Array
         }
         placed
     }
+    if (created) {
+        announceOrderToOwner(db, orderId)
+    }
     PlacedOrder(orderId, percent, summarizeRepairDiscount(lines |> map { line: OrderLine => PriceLine(line.partPrice,
         line.orderQuantity) } |> collectArray, percent: percent), created: created)
 }

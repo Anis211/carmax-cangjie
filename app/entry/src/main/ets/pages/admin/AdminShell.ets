@@ -38,6 +38,7 @@ const MENU: MenuGroup[] = [
     { page: 'AdminWorkers', title: 'Мастера', hint: 'Журнал работ и выплаты', icon: $r('sys.symbol.person_crop_circle') }
   ] },
   { title: 'Система', items: [
+    { page: 'AdminShopSettings', title: 'Настройки магазина', hint: 'Уведомления о заказах и контакты', icon: $r('sys.symbol.bell') },
     { page: 'ServerSettings', title: 'Настройки', hint: 'Адрес сервера', icon: $r('sys.symbol.gearshape') }
   ] }
 ];
