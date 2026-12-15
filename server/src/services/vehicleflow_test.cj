@@ -67,14 +67,31 @@ class VehicleFlowTest {
     }
 
     @TestCase
-    func tiesConsentToTheReferenceAndTheRequest(): Unit {
+    func tiesConsentToTheReferenceAlone(): Unit {
         let card = consentCardFor("колодки на ford focus 2005 2.0")
-        let changed = reduceVehicle(card.state, Message("передние", []), SIGNED_IN).getOrThrow()
-        @Expect((changed.reply?.text ?? "").contains("Найден справочный автомобиль"), true)
-        @Expect(changed.state.pending.getOrThrow().consentKey, consentKeyOf(changed.state))
-        let stalePending = changed.state.copy()
-        stalePending.pending = card.state.pending
-        @Expect(reduceVehicle(stalePending, Choice(OPTION_CONSENT_YES), SIGNED_IN).isNone(), true)
+        let refined = reduceVehicle(card.state, Message("передние", []), SIGNED_IN).getOrThrow()
+        @Expect((refined.reply?.text ?? "").contains("Найден справочный автомобиль"), true)
+        @Expect(consentKeyOf(refined.state), consentKeyOf(card.state))
+        let samePending = refined.state.copy()
+        samePending.pending = card.state.pending
+        @Expect(reduceVehicle(samePending, Choice(OPTION_CONSENT_YES), SIGNED_IN).isSome(), true)
+        let otherCar = samePending.copy()
+        let other = focusCandidate()
+        other.id = 999
+        otherCar.reference = other
+        @Expect(reduceVehicle(otherCar, Choice(OPTION_CONSENT_YES), SIGNED_IN).isNone(), true)
+    }
+
+    @TestCase
+    func answersASecondMissForTheSameCarWithoutLookingAgain(): Unit {
+        let started = startRequest("колодки на ford focus 2005 2.0", VehicleSelection.none()).getOrThrow()
+        var step = openRequest(started.state, started.mention, SIGNED_IN)
+        step = reduceVehicle(step.state, Message("VIN нет", []), SIGNED_IN).getOrThrow()
+        let missed = reduceVehicle(step.state, ReferenceCandidates([]), SIGNED_IN).getOrThrow()
+        @Expect((missed.reply?.text ?? "").contains("В нашей базе нет похожего автомобиля"), true)
+        let again = reduceVehicle(missed.state, Message("VIN нет", []), SIGNED_IN).getOrThrow()
+        @Expect(again.effect.isNone(), true)
+        @Expect((again.reply?.text ?? "").contains("Я уже проверил"), true)
     }
 
     @TestCase

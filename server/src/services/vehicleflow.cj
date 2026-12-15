@@ -280,6 +280,7 @@ public class VehicleState {
     public var garageSaved = false
     public var photo: ?PhotoReading = None
     public var vinConflict: ?ActualVin = None
+    public var referenceMissFor = ""
 
     public prop question: String {
         get() { pending.map { p: PendingQuestion => p.question } ?? "" }
@@ -314,7 +315,8 @@ public class VehicleState {
             ("pending", optionalJson(pending, { question: PendingQuestion => question.toJson() })), ("consent", consent),
             ("garageDecision", JsonString(garageDecision)), ("garage", garage),
             ("photo", optionalJson(photo, { reading: PhotoReading => reading.toJson() })),
-            ("vinConflict", optionalJson(vinConflict, { actual: ActualVin => actual.toJson() }))])
+            ("vinConflict", optionalJson(vinConflict, { actual: ActualVin => actual.toJson() })),
+            ("referenceMissFor", if (referenceMissFor == "") { JsonNull() } else { JsonString(referenceMissFor) })])
     }
 
     public static func fromJson(json: JsonObject): VehicleState {
@@ -333,6 +335,7 @@ public class VehicleState {
             state.consentKey = jsonText(consent, "key")
         }
         state.garageDecision = jsonText(json, "garageDecision")
+        state.referenceMissFor = jsonText(json, "referenceMissFor")
         if (let Some(garage) <- objectAt(json, "garage")) {
             state.garageSaved = true
             state.garageCarId = optInt(garage, "carId")
@@ -424,9 +427,7 @@ func partsArray(state: VehicleState): Array<VehiclePart> {
 }
 
 public func consentKeyOf(state: VehicleState): String {
-    let referenceId = state.reference.map { car: ReferenceCar => car.id.toString() } ?? ""
-    let asked = partsArray(state) |> map { part: VehiclePart => partQueryText(part) } |> collectArray
-    "${referenceId}|${String.join(asked, delimiter: ";")}"
+    state.reference.map { car: ReferenceCar => car.id.toString() } ?? ""
 }
 
 func describedText(state: VehicleState): String {
@@ -496,7 +497,16 @@ func askSpec(state: VehicleState, lead!: String = ""): ?FlowOutcome {
 
 func startNoVinPath(state: VehicleState, lead!: String = ""): FlowOutcome {
     state.identificationSource = ""
-    askSpec(state, lead: lead) ?? lookupReference(state)
+    if (let Some(question) <- askSpec(state, lead: lead)) {
+        return question
+    }
+    if (state.described.isSome() && state.referenceMissFor == describedText(state)) {
+        return ask(state, PendingQuestion("identify"), "${lead}Я уже проверил: ${describedText(state)} в нашей базе нет, а без VIN " +
+            "точно подобрать деталь не получится. Пришлите VIN или фото техпаспорта — или напишите, что ещё известно о машине " +
+            "(двигатель, коробка), и я проверю снова.", [FlowOption(OPTION_ENTER_VIN, "Ввести VIN"),
+            FlowOption(OPTION_SEND_PHOTO, "Отправить фото")])
+    }
+    lookupReference(state)
 }
 
 func lookupReference(state: VehicleState): FlowOutcome {
@@ -646,7 +656,8 @@ public class StartedRequest {
 
 public func startRequest(text: String, selection: VehicleSelection): ?StartedRequest {
     let mention = parseVehicleMention(text)
-    let parts = parsePartRequests(text, vehicleSpan: mention.map { found: VehicleMention => found.span } ?? "")
+    let parts = parsePartRequests(prepareRequestText(text).text, vehicleSpan: mention.map { found: VehicleMention => found.span } ??
+        "")
     if (parts.isEmpty()) {
         return None
     }
@@ -927,7 +938,7 @@ func typed(state: VehicleState, text: String, images: Array<String>, context: Fl
     let trimmed = text.trimAscii()
     let question = state.question
     let intent = readReplyIntent(trimmed)
-    if (!images.isEmpty() && PHOTO_QUESTIONS.contains(question)) {
+    if (!images.isEmpty() && readVin(trimmed).isNone() && PHOTO_QUESTIONS.contains(question)) {
         state.pending = PendingQuestion("reading_photo")
         let outcome = FlowOutcome("pending", state)
         let effect = FlowEffect("extract_photo")
@@ -954,7 +965,8 @@ func typed(state: VehicleState, text: String, images: Array<String>, context: Fl
         }
     }
     let mention = parseVehicleMention(trimmed)
-    let newParts = parsePartRequests(trimmed, vehicleSpan: mention.map { found: VehicleMention => found.span } ?? "")
+    let newParts = parsePartRequests(prepareRequestText(trimmed).text,
+        vehicleSpan: mention.map { found: VehicleMention => found.span } ?? "")
     if (let Some(named) <- mention) {
         if (differsFrom(state.described, named)) {
             let next = VehicleState()
@@ -1090,6 +1102,7 @@ public func reduceVehicle(stateIn: ?VehicleState, event: FlowEvent, context: Flo
         case ReferenceCandidates(candidates) =>
             if (candidates.isEmpty()) {
                 state.candidates = ArrayList<ReferenceCar>()
+                state.referenceMissFor = describedText(state)
                 return ask(state, PendingQuestion("identify"),
                     "В нашей базе нет похожего автомобиля для ${describedText(state)}. Пришлите VIN или фото техпаспорта для точного " +
                     "подбора — или напишите, и менеджер поможет вручную.",

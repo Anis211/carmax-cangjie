@@ -256,6 +256,15 @@ public func consumeAwaitingVinSelection(db: Db, chatExternalId: String): ?String
     }
 }
 
+public func findOpenCarSelection(db: Db, chatExternalId: String): ?String {
+    match (db.json("select to_jsonb(query_text)::text from pending_car_selections where chat_source = 'website' and " +
+        "chat_external_id = $1 and status in ('awaiting_choice', 'awaiting_vin') and expires_at > now() order by id desc limit 1",
+        [chatExternalId])) {
+        case query: JsonString where query.getValue().trimAscii() != "" => query.getValue().trimAscii()
+        case _ => None
+    }
+}
+
 public func clearOpenCarSelection(db: Db, chatExternalId: String): Unit {
     db.query("update pending_car_selections set status = 'expired', updated_at = now() where chat_source = 'website' and " +
         "chat_external_id = $1 and status in ('awaiting_choice', 'awaiting_vin')", [chatExternalId])
