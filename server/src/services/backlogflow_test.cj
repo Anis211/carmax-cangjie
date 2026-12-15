@@ -3,6 +3,7 @@ package carmax_server.services
 import std.collection.*
 import std.unittest.*
 import std.unittest.testmacro.*
+import stdx.encoding.json.*
 import carmax_server.parts.*
 import carmax_server.storage.*
 import carmax_server.util.*
@@ -152,6 +153,18 @@ class BacklogFlowTest {
         planner.plan(plannerTurn(row, "свечи зажигания", ""))
         @Expect(queueRows(db, row), ["масляный фильтр|selected", "свечи зажигания|pending"])
         @Expect(formatOpenItemsLine(getPartQueue(db, row)), "")
+        db.close()
+    }
+
+    @TestCase
+    func refusesAClickOnAListThatExpired(): Unit {
+        let db = plannerDb()
+        let row = plannerRow(db, "chat-1")
+        let click = jsonObjectOf([("id", JsonString("abcdef0123456789")), ("level", JsonString("p0")), ("n", JsonInt(2))])
+        let plan = backlogPlanner(db).plan(CartTurn(row, "chat-1", "Вариант 2", false, "", 0.0, "", click, ""))
+        @Expect(plan.notices.toArray(), ["Этот список вариантов устарел. Попросите показать варианты по этой позиции ещё раз."])
+        @Expect(plan.answered, true)
+        @Expect(getCart(db, row).isNone(), true)
         db.close()
     }
 

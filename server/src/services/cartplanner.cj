@@ -140,6 +140,7 @@ public class CartPlanner {
         var appendedThisTurn = false
         var resumeItem: ?QueueItem = None
         var navPick: ?NavPick = None
+        var singleGroupPick: ?VendorOffer = None
         if (!turn.hasImages) {
             let tag = readOfferNavTag(turn.lastAssistant)
             let navId = turn.navRequest.map { r: JsonObject => jsonText(r, "id") } ?? tag.map { t: OfferNavTag => t.id } ?? ""
@@ -164,6 +165,13 @@ public class CartPlanner {
                     navPick = NavPick(snapshot.offers[index], snapshot.oemNumber, "${snapshot.id}:${index}",
                         turn.navRequest.isSome())
                 }
+            }
+            let clickedEntry = turn.navRequest.flatMap { request: JsonObject => request.get("n") }.flatMap { n: JsonValue =>
+                n as JsonInt }.isSome()
+            if (clickedEntry && navPick.isNone()) {
+                plan.notices.add("Этот список вариантов устарел. Попросите показать варианты по этой позиции ещё раз.")
+                plan.answeredByPlanner = true
+                return keepState(plan, queue, cart)
             }
         }
         let row = turn.chatRowId
@@ -408,7 +416,10 @@ public class CartPlanner {
                         consumed = true
                     }
                 } else if (let Some(group) <- matchCountryGroupPick(state, text, pendingChoice.isNone() && state.expanded.isNone())) {
-                    if (let Some(resolved) <- resolveCountryGroupOffers(group, offers)) {
+                    if (let Some(resolved) <- resolveCountryGroupOffers(group, offers) && resolved.size == 1 &&
+                        !text.contains("?")) {
+                        singleGroupPick = resolved[0]
+                    } else if (let Some(resolved) <- resolveCountryGroupOffers(group, offers)) {
                         plan.notices.add(formatCountryGroupExpansion(CountryGroup(group.key, group.label,
                             ArrayList<VendorOffer>(resolved)), readChatRepairDiscount(db, chatRow)))
                         if (resolved.size >= 2) {
@@ -431,9 +442,10 @@ public class CartPlanner {
         let answeringRendered = awaitingItem.isNone() &&
             (renderedChoice.isSome() || (shownGroupOffers.map { o: Array<VendorOffer> => o.size } ?? 0) > 0)
         if (let Some(chatRow) <- row) {
-            if ((navPick.isSome() || awaitingSelection || answeringRendered) && !turn.hasImages && !consumed &&
-                (navPick.isSome() || !isVendorExpansionIntent(text))) {
-                if (navPick.isNone() && awaitingItem.isSome() && isSkipIntent(text)) {
+            let directPick = navPick.isSome() || singleGroupPick.isSome()
+            if ((directPick || awaitingSelection || answeringRendered) && !turn.hasImages && !consumed &&
+                (directPick || !isVendorExpansionIntent(text))) {
+                if (!directPick && awaitingItem.isSome() && isSkipIntent(text)) {
                     let skipped = awaitingItem.getOrThrow()
                     setQueueItemStatus(db, skipped.id, "skipped")
                     plan.notices.add("Пропускаю: ${skipped.query}.")
@@ -460,9 +472,10 @@ public class CartPlanner {
                         }
                     }
                     pickedOlderList = explicitOlderPick
-                    let selection = match (navPick) {
-                        case Some(pick) => OfferSelection(pick.offer, "offer_nav", false)
-                        case None =>
+                    let selection = match ((navPick, singleGroupPick)) {
+                        case (Some(pick), _) => OfferSelection(pick.offer, "offer_nav", false)
+                        case (None, Some(only)) => OfferSelection(only, "single_offer_group", false)
+                        case (None, None) =>
                             let offers = offersInPlay(db, chatRow, turn.loyaltyPercent)
                             let choice = firstSome(renderedChoice.flatMap { articles: Array<String> =>
                                 matchBrandChoiceCandidates(articles, offers) }) { => shownGroupOffers } ?? []

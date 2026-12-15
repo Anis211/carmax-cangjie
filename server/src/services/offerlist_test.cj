@@ -114,4 +114,17 @@ class OfferListTest {
         @Expect(parseOfferNavLevel("p1g12").isSome(), true)
         @Expect(parseOfferNavLevel("p123").isNone(), true)
     }
+
+    @TestCase
+    func picksTheOneOfferABrandNames(): Unit {
+        let snapshot = OfferNavSnapshot()
+        snapshot.offers = [stockedOffer("TRW", "A0", 1000), stockedOffer("CTR", "A1", 1100), stockedOffer("CTR", "A2", 1200),
+            stockedOffer("Sangsin", "A3", 1300)]
+        let tag = readOfferNavTag(renderOfferNavLevel(snapshot, "p0").getOrThrow().tag(snapshot.id)).getOrThrow()
+        let pick = { text: String => typedOfferNavAction(snapshot, tag, text).flatMap { a: NavAction => a.pick } }
+        @Expect(pick("Sangsin"), Some(3))
+        @Expect(pick("trw"), Some(0))
+        @Expect(pick("Sangsin хорошая?"), None<Int64>)
+        @Expect(pick("CTR"), None<Int64>)
+    }
 }

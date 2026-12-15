@@ -638,6 +638,8 @@ public func offerNavEntry(snapshot: OfferNavSnapshot, level: String, entry: ?Int
     }
 }
 
+const MAX_TYPED_PICK = 40
+
 public func typedOfferNavAction(snapshot: OfferNavSnapshot, tag: OfferNavTag, text: String): ?NavAction {
     let value = lower(text.trimAscii())
     if (value == "") {
@@ -654,7 +656,16 @@ public func typedOfferNavAction(snapshot: OfferNavSnapshot, tag: OfferNavTag, te
         }
     }
     let rendered = renderOfferNavLevel(snapshot, tag.level) ?? return None
-    findOrdinalValue(value, rendered.offerIndexes.size).flatMap { ordinal: Int64 => offerNavEntry(snapshot, tag.level, ordinal) }
+    if (let Some(ordinal) <- findOrdinalValue(value, rendered.offerIndexes.size)) {
+        return offerNavEntry(snapshot, tag.level, ordinal)
+    }
+    if (value.toRuneArray().size > MAX_TYPED_PICK || value.contains("?") || isBrandRevealIntent(value)) {
+        return None
+    }
+    let shown = rendered.offerIndexes |> filter { index: Int64 => index >= 0 } |> collectArray
+    let picked = matchOfferSelection(value, shown |> map { index: Int64 => snapshot.offers[index] } |> collectArray, shown.size).offer ??
+        return None
+    (shown |> filter { index: Int64 => refEq(snapshot.offers[index], picked) } |> first).map { index: Int64 => NavAction(None, index) }
 }
 
 public class SavedSearch {
