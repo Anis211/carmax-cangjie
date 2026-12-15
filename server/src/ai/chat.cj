@@ -178,7 +178,7 @@ public class ChatAgent {
         }
         let json = JsonValue.fromStr(reply.body).asObject()
         let completion = if (responses) { fromResponses(json) } else { json }
-        recordAiCost("chat", usageCost(model, completion.get("usage")))
+        recordAiCost("chat", usageCost(model, completion.get("usage")), estimated: usageCostIsEstimate(completion.get("usage")))
         completion
     }
 }

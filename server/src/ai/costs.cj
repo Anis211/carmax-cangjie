@@ -45,24 +45,30 @@ public func estimateTokenCost(model: String, inputTokens: Int64, outputTokens: I
 class CostBucket {
     var calls = 0
     var cost = 0.0
+    var estimates = 0
 }
 
 public class AiCostSnapshot {
-    AiCostSnapshot(public let cost: Float64, public let calls: Int64, public let byKind: Array<(String, Int64, Float64)>) {}
+    AiCostSnapshot(public let cost: Float64, public let calls: Int64, public let byKind: Array<(String, Int64, Float64)>,
+        public let estimates!: Int64 = 0) {}
+
+    public prop estimated: Bool {
+        get() { estimates > 0 }
+    }
 
     public func minus(earlier: AiCostSnapshot): AiCostSnapshot {
         let kinds = byKind |> map { entry: (String, Int64, Float64) =>
             let before = (earlier.byKind |> filter { e: (String, Int64, Float64) => e[0] == entry[0] } |> first) ?? (entry[0], 0, 0.0)
             (entry[0], entry[1] - before[1], entry[2] - before[2])
         } |> filter { entry: (String, Int64, Float64) => entry[1] > 0 } |> collectArray
-        AiCostSnapshot(cost - earlier.cost, calls - earlier.calls, kinds)
+        AiCostSnapshot(cost - earlier.cost, calls - earlier.calls, kinds, estimates: estimates - earlier.estimates)
     }
 
     public func format(scope: String): String {
         let parts = byKind |> map { entry: (String, Int64, Float64) => "${entry[0]}=${entry[1]}/$${fixed(entry[2], KIND_DIGITS)}" } |>
             collectArray
         let suffix = if (parts.isEmpty()) { "" } else { " ${String.join(parts, delimiter: " ")}" }
-        "[COST][${scope}] $${fixed(cost, COST_DIGITS)} calls=${calls}${suffix}"
+        "[COST][${scope}] $${fixed(cost, COST_DIGITS)}${if (estimated) { " (incl. estimate)" } else { "" }} calls=${calls}${suffix}"
     }
 }
 
@@ -77,7 +83,7 @@ let costLock = Mutex()
 let costKinds = HashMap<String, CostBucket>()
 let costOrder = ArrayList<String>()
 
-public func recordAiCost(kind: String, cost: ?Float64): Unit {
+public func recordAiCost(kind: String, cost: ?Float64, estimated!: Bool = false): Unit {
     synchronized(costLock) {
         if (!costKinds.contains(kind)) {
             costKinds[kind] = CostBucket()
@@ -85,6 +91,9 @@ public func recordAiCost(kind: String, cost: ?Float64): Unit {
         }
         costKinds[kind].calls++
         costKinds[kind].cost += cost ?? 0.0
+        if (estimated) {
+            costKinds[kind].estimates++
+        }
     }
 }
 
@@ -92,7 +101,18 @@ public func aiCostSnapshot(): AiCostSnapshot {
     synchronized(costLock) {
         let kinds = costOrder.toArray() |> map { kind: String => (kind, costKinds[kind].calls, costKinds[kind].cost) } |> collectArray
         AiCostSnapshot(kinds |> fold(0.0) { sum: Float64, e: (String, Int64, Float64) => sum + e[2] },
-            kinds |> fold(0) { sum: Int64, e: (String, Int64, Float64) => sum + e[1] }, kinds)
+            kinds |> fold(0) { sum: Int64, e: (String, Int64, Float64) => sum + e[1] }, kinds,
+            estimates: costOrder |> fold(0) { sum: Int64, kind: String => sum + costKinds[kind].estimates })
+    }
+}
+
+public func usageCostIsEstimate(usage: ?JsonValue): Bool {
+    match (usage) {
+        case Some(found: JsonObject) => match (found.get("cost")) {
+            case Some(_: JsonFloat) | Some(_: JsonInt) => false
+            case _ => true
+        }
+        case _ => true
     }
 }
 

@@ -71,7 +71,7 @@ public class Embedder {
                     writeMemo(texts[chunk[slot]], vector)
                 }
             }
-            recordAiCost("embedding", usageCost(model, reply.get("usage")))
+            recordAiCost("embedding", usageCost(model, reply.get("usage")), estimated: usageCostIsEstimate(reply.get("usage")))
             tokens += match (reply.get("usage")) {
                 case Some(usage: JsonObject) => Int64.tryParse(jsonScalar(usage.get("total_tokens"))) ?? 0
                 case _ => 0

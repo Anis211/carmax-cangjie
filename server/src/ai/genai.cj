@@ -208,7 +208,7 @@ public class GeminiClient <: GenAI {
             cachedTokens: response.cachedTokens)
         let searches = Float64(response.searchQueries.size) * GROUNDING_QUERY_USD
         response.costUsd = if (tokens.isNone() && searches == 0.0) { None } else { Some((tokens ?? 0.0) + searches) }
-        recordAiCost(if (request.googleSearch) { "web_search" } else { "chat" }, response.costUsd)
+        recordAiCost(if (request.googleSearch) { "web_search" } else { "chat" }, response.costUsd, estimated: true)
         response
     }
 }
@@ -231,7 +231,7 @@ public class QwenClient <: GenAI {
                 "${provider}: ${if (message == "") { error.toString() } else { message }}")
         }
         let response = fromChatCompletion(json)
-        recordAiCost(if (request.googleSearch) { "web_search" } else { "chat" }, response.costUsd)
+        recordAiCost(if (request.googleSearch) { "web_search" } else { "chat" }, response.costUsd, estimated: true)
         response
     }
 }

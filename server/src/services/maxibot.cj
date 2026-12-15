@@ -107,6 +107,8 @@ public class MaxibotTurn {
     public var prepared: ?PreparedSearch = None
     public var clientTurnId = ""
     public var viewerIsAdmin = false
+    public var costTool = ""
+    public var listActive = false
     public let submissionId = toHexString(SecureRandom().nextBytes(SUBMISSION_ID_BYTES))
 
     public MaxibotTurn(chatId: String, texts: Array<String>, images: Array<String>, userId!: ?Int64 = None,
@@ -272,10 +274,16 @@ public class Maxibot {
 
     public func settle(turn: MaxibotTurn): Response {
         let spentBefore = aiCostSnapshot()
+        let started = MonoTime.now()
         try {
             settleTurn(turn)
         } finally {
-            println(aiCostSnapshot().minus(spentBefore).format("user-question"))
+            let spent = aiCostSnapshot().minus(spentBefore)
+            println(spent.format("user-question"))
+            persistAiTurnCost(db, spent, AiTurnLabels(newAiTurnId(), "user-question",
+                channel: if (turn.telegram) { "telegram" } else { "website" }, chatKey: turn.chatId,
+                intent: classifyTurnIntent(turn.costTool, turn.listActive), tool: turn.costTool,
+                durationMs: (MonoTime.now() - started).toMilliseconds()))
         }
     }
 
@@ -609,6 +617,7 @@ public class Maxibot {
                 turn.args.get("offerNav").flatMap { value: JsonValue => value as JsonObject }, carried,
                 freshPartRequest: freshPartRequest, tappedReadBack: tappedReadBack))
         }
+        turn.listActive = (plan.queue.map { queue: PartQueue => queue.total } ?? 0) >= 2
         if (let Some(query) <- resumedQuery) {
             if (let Some(row) <- chatRow) {
                 resumeQueueHead(plan, row, query)
@@ -760,6 +769,7 @@ public class Maxibot {
                 JsonObject()
             }
             let name = jsonText(function, "name")
+            turn.costTool = name
             turn.progress(progressStageFor(name))
             reply = match (name) {
                 case "check_customer_status" => MaxibotReply(customerStatus(normalizeStatusCategories(arguments.get("categories")),

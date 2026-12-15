@@ -37,7 +37,7 @@ class AiCostTest {
         @Expect(near(response.costUsd, (1000.0 * 0.75 + 1000.0 * 3.75) / 1e6 + 2.0 * GROUNDING_QUERY_USD), true)
         let spent = aiCostSnapshot().minus(before)
         @Expect(spent.calls, 1)
-        @Expect(spent.format("t").startsWith("[COST][t] $0.032500 calls=1 web_search=1/$0.03250"), true)
+        @Expect(spent.format("t").startsWith("[COST][t] $0.032500 (incl. estimate) calls=1 web_search=1/$0.03250"), true)
     }
 
     @TestCase
