@@ -11,7 +11,7 @@ import carmax_server.parts.*
 import carmax_server.storage.*
 import carmax_server.util.*
 
-public let CART_TOOLS = ["add_to_cart", "review_cart", "remove_from_cart", "checkout_cart"]
+public let CART_TOOLS = ["add_to_cart", "review_cart", "remove_from_cart", "restore_to_cart", "checkout_cart"]
 public const ASK_MORE_PARTS_TOOL = "ask_more_parts"
 let CONFIRMATION_TTL = Duration.minute * 30
 const MAX_PICK_QUANTITY = 99
@@ -32,6 +32,7 @@ let KIT_ACK_TAG = "[SYSTEM_META: part_kit_ack=\"1\"]"
 let SET_QUANTITY_TAG = Regex("\\[SYSTEM_META:\\s*part_set_quantity=\"[0-9a-f]*\"\\]")
 let COMPANIONS_TAG = Regex("\\[SYSTEM_META:\\s*part_companions=\"[0-9a-f]*\"\\]")
 let SUBSTITUTION_TAG = Regex("\\[SYSTEM_META:\\s*part_substitution=\"[0-9a-f]*\"\\]")
+const MAX_REMEMBERED_REMOVALS = 10
 let OPEN_QUEUE_STATUSES = ["pending", "searched", "awaiting_detail"]
 let SAFETY_AXLE_PAIR = Regex("амортиз|пружин|тормозн${LETTER}*\\s+диск|диск${LETTER}*\\s+тормоз|барабан|колодк")
 let LEFT_SIDE = Regex("(?:^|\\s)(?:лев${LETTER}*|слева|left)(?:$|\\s)")
@@ -276,24 +277,26 @@ public func getCart(db: Db, chatRowId: Int64): ?Cart {
         "coalesce((select jsonb_agg(to_jsonb(i) order by i.id) from part_cart_items i where i.chat_id = c.chat_id), '[]'))::text " +
         "from part_carts c where c.chat_id = $1::int", [chatRowId.toString()])
     let row = found as JsonObject ?? return None
-    let items = jsonObjects(row.get("items")) |> map { item: JsonObject =>
-        let line = CartItem()
-        line.id = Int64.parse(jsonScalar(item.get("id")))
-        line.queueItemId = Int64.tryParse(jsonScalar(item.get("queue_item_id")))
-        line.partName = jsonText(item, "part_name")
-        line.brand = jsonText(item, "brand")
-        line.article = jsonText(item, "article")
-        line.oemNumber = jsonText(item, "oem_number")
-        line.orderQuantity = Int64.tryParse(jsonScalar(item.get("order_quantity"))) ?? 1
-        line.partPrice = optionalNumber(item.get("part_price")) ?? 0.0
-        line.vendorPartPrice = optionalNumber(item.get("vendor_price")) ?? line.partPrice
-        line.listPartPrice = optionalNumber(item.get("list_price"))
-        line.source = jsonText(item, "source")
-        line.deliveryLabel = jsonText(item, "delivery_label")
-        line
-    } |> collectArray
+    let items = jsonObjects(row.get("items")) |> map { item: JsonObject => cartItemFromRow(item) } |> collectArray
     Some(Cart(Int64.parse(jsonScalar(row.get("id"))), jsonText(row, "status"), items, jsonScalar(row.get("created_at")),
         Int64.tryParse(jsonScalar(row.get("confirmation_age")))))
+}
+
+func cartItemFromRow(item: JsonObject): CartItem {
+    let line = CartItem()
+    line.id = Int64.tryParse(jsonScalar(item.get("id"))) ?? 0
+    line.queueItemId = Int64.tryParse(jsonScalar(item.get("queue_item_id")))
+    line.partName = jsonText(item, "part_name")
+    line.brand = jsonText(item, "brand")
+    line.article = jsonText(item, "article")
+    line.oemNumber = jsonText(item, "oem_number")
+    line.orderQuantity = Int64.tryParse(jsonScalar(item.get("order_quantity"))) ?? 1
+    line.partPrice = optionalNumber(item.get("part_price")) ?? 0.0
+    line.vendorPartPrice = optionalNumber(item.get("vendor_price")) ?? line.partPrice
+    line.listPartPrice = optionalNumber(item.get("list_price"))
+    line.source = jsonText(item, "source")
+    line.deliveryLabel = jsonText(item, "delivery_label")
+    line
 }
 
 func setCartStatus(db: Db, chatRowId: Int64, status: String): Unit {
@@ -329,9 +332,79 @@ public func addCartItems(db: Db, chatRowId: Int64, items: Array<CartItem>): ?Car
 }
 
 public func removeCartItem(db: Db, chatRowId: Int64, itemId: Int64): ?Cart {
+    try {
+        db.query("insert into part_cart_removals (cart_id, part_name, brand, article, snapshot) select c.id, i.part_name, " +
+            "i.brand, i.article, to_jsonb(i) - 'id' from part_cart_items i join part_carts c on c.chat_id = i.chat_id " +
+            "where i.chat_id = $1::int and i.id = $2::int", [chatRowId.toString(), itemId.toString()])
+        db.query("delete from part_cart_removals where id in (select r.id from part_cart_removals r join part_carts c " +
+            "on c.id = r.cart_id where c.chat_id = $1::int order by r.removed_at desc, r.id desc offset $2::int)",
+            [chatRowId.toString(), MAX_REMEMBERED_REMOVALS.toString()])
+    } catch (e: Exception) {
+        println("[PartCart] removal snapshot failed (${e.message})")
+    }
     db.query("delete from part_cart_items where chat_id = $1::int and id = $2::int", [chatRowId.toString(), itemId.toString()])
     setCartStatus(db, chatRowId, "open")
     getCart(db, chatRowId)
+}
+
+
+public class CartRemoval {
+    public CartRemoval(public let id: Int64, public let partName: String, public let brand: String, public let article: String,
+        public let item: CartItem) {}
+
+    public func label(): String {
+        "${brand} ${partName}".trimAscii()
+    }
+}
+
+public func getCartRemovals(db: Db, chatRowId: Int64): Array<CartRemoval> {
+    let rows = db.json("select coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'part_name', r.part_name, 'brand', r.brand, " +
+        "'article', r.article, 'snapshot', r.snapshot) order by r.removed_at desc, r.id desc), '[]')::text from " +
+        "(select r.* from part_cart_removals r join part_carts c on c.id = r.cart_id where c.chat_id = $1::int " +
+        "order by r.removed_at desc, r.id desc limit $2::int) r", [chatRowId.toString(), MAX_REMEMBERED_REMOVALS.toString()])
+    jsonObjects(rows) |> map { row: JsonObject =>
+        CartRemoval(Int64.parse(jsonScalar(row.get("id"))), jsonText(row, "part_name"), jsonText(row, "brand"),
+            jsonText(row, "article"), cartItemFromRow((row.get("snapshot") ?? JsonObject()) as JsonObject ?? JsonObject()))
+    } |> collectArray
+}
+
+let RESTORE_REQUEST_WORDS = HashSet<String>(["обратно", "назад", "верни", "верните", "вернуть", "восстанови", "восстановите",
+    "добавь", "добавьте", "добавить", "положи", "положите", "корзину", "корзина", "корзине", "корзины", "заказ", "список",
+    "пожалуйста", "back", "restore", "add", "put", "the", "cart", "please"])
+let MIN_RESTORE_WORD = 3
+let RESTORE_STEM = 4
+
+public func matchCartRemoval(removals: Array<CartRemoval>, query: String): ?CartRemoval {
+    let text = normalizeQueueQuery(query)
+    if (text == "" || removals.isEmpty()) {
+        return None
+    }
+    let exact = removals |> filter { row: CartRemoval => row.article != "" && normalizeQueueQuery(row.article) == text } |>
+        collectArray
+    if (exact.size == 1) {
+        return exact[0]
+    }
+    let words = text.split(" ") |> filter { word: String => word.toRuneArray().size >= MIN_RESTORE_WORD &&
+        !RESTORE_REQUEST_WORDS.contains(word) } |> collectArray
+    if (words.isEmpty()) {
+        return None
+    }
+    let hits = removals |> filter { row: CartRemoval =>
+        let stems = normalizeQueueQuery("${row.partName} ${row.brand} ${row.article}").split(" ", removeEmpty: true)
+        words |> any { word: String => stems |> any { stem: String =>
+            let a = word.toRuneArray()
+            let b = stem.toRuneArray()
+            let n = min(RESTORE_STEM, min(a.size, b.size))
+            n >= MIN_RESTORE_WORD && a[..n] == b[..n]
+        } }
+    } |> collectArray
+    if (hits.size == 1) { hits[0] } else { None }
+}
+
+public func restoreCartItem(db: Db, chatRowId: Int64, removal: CartRemoval): ?Cart {
+    let cart = addCartItems(db, chatRowId, [removal.item])
+    db.query("delete from part_cart_removals where id = $1::int", [removal.id.toString()])
+    cart
 }
 
 public func requestCartConfirmation(db: Db, chatRowId: Int64): ?Cart {
@@ -412,6 +485,52 @@ func leadingDigits(text: String): ?Int64 {
 
 public func isCartEditIntent(text: String): Bool {
     CART_EDIT.find(lower(text)).isSome()
+}
+
+let RESTORE_VERBS = phrases(["обратно", "верни", "верните", "вернуть", "вернись", "вернесь", "назад", "восстанови", "восстановите",
+    "восстановить", "put back", "put it back", "put them back", "add back", "add it back", "add them back", "restore"])
+let KEEP_VERBS = phrases(["оставь", "оставьте", "оставим", "оставить", "не убирай", "не убирайте", "не удаляй", "не удаляйте",
+    "не трогай", "не трогайте", "keep", "leave it", "leave them"])
+let ONLY_ONE = Regex("(?:только|лишь|оставь(?:те)?|хватит|достаточно)\\s+(?:и\\s+)?(?:один|одну|одно|одного|одной|1)(?:$|[^a-zа-яё0-9])")
+let MIN_KEPT_WORD = 4
+
+public func isCartRestoreIntent(text: String): Bool {
+    findPhrase(lowerRunes(text), RESTORE_VERBS).isSome()
+}
+
+public func namesKeptPart(text: String, partName: String): Bool {
+    let words = lower(partName).split(" ") |> map { word: String => normalizeQueueQuery(word) } |>
+        filter { word: String => word.toRuneArray().size >= MIN_KEPT_WORD } |> collectArray
+    if (words.isEmpty()) {
+        return false
+    }
+    for (clause in keepClauses(text)) {
+        if (findPhrase(lowerRunes(clause), KEEP_VERBS).isNone() || ONLY_ONE.find(lower(clause)).isSome()) {
+            continue
+        }
+        let haystack = lower(clause)
+        if (words |> any { word: String => haystack.contains(String(word.toRuneArray()[..MIN_KEPT_WORD])) }) {
+            return true
+        }
+    }
+    false
+}
+
+func keepClauses(text: String): Array<String> {
+    let clauses = ArrayList<String>()
+    for (piece in text.split(",") |> flatMap { part: String => part.split(";") }) {
+        let current = ArrayList<String>()
+        for (word in piece.split(" ")) {
+            if (["а", "но", "but"].contains(lower(word).trimAscii())) {
+                clauses.add(String.join(current.toArray(), delimiter: " "))
+                current.clear()
+            } else {
+                current.add(word)
+            }
+        }
+        clauses.add(String.join(current.toArray(), delimiter: " "))
+    }
+    clauses.toArray()
 }
 
 public func isDoneAddingParts(text: String): Bool {
@@ -771,6 +890,9 @@ public func cartTools(): Array<JsonObject> {
  {"type": "function", "function": {"name": "remove_from_cart",
   "description": "Remove one line from the saved list before checkout, by its position in the last list shown to the customer (1-based).",
   "parameters": {"type": "object", "properties": {"position": {"type": "number", "minimum": 1, "description": "1-based position of the line to remove."}}, "required": ["position"]}}},
+ {"type": "function", "function": {"name": "restore_to_cart",
+  "description": "Put a line BACK that was removed earlier, at the price it was already quoted at. Use when the customer asks to return a part to the list — «верни радиатор», «радиатор обратно в корзину добавь», «put it back». Never search again for a part that was removed: this is how it comes back.",
+  "parameters": {"type": "object", "properties": {"partName": {"type": "string", "description": "The part the customer named, in their own words. The backend matches it against the lines it removed from this cart."}}, "required": ["partName"]}}},
  {"type": "function", "function": {"name": "checkout_cart",
   "description": "Finish a multi-part order. Call with confirmed=false to read the full list and total back to the customer for approval. Call with confirmed=true ONLY after they have explicitly approved that exact list. This is what turns the saved list into a real order.",
   "parameters": {"type": "object", "properties": {"confirmed": {"type": "boolean", "description": "true only when the customer has just approved the list you read back to them."}}, "required": ["confirmed"]}}}]

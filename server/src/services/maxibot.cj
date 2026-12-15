@@ -805,7 +805,7 @@ public class Maxibot {
                     shown.images = urls
                     shown
                 case _ where CART_TOOLS.contains(name) =>
-                    let outcome = cartTool(name, arguments, chatRowFor(turn.chatId), loyalty, notices)
+                    let outcome = cartTool(name, arguments, chatRowFor(turn.chatId), loyalty, notices, lastText)
                     autoContinue = outcome.autoContinue ?? autoContinue
                     morePartsPending = morePartsPending || outcome.morePartsPending
                     if (let Some(lines) <- outcome.orderLines) {
@@ -1726,7 +1726,8 @@ public class Maxibot {
         }
     }
 
-    func cartTool(name: String, arguments: JsonObject, chatRow: Int64, loyalty: Float64, notices: ArrayList<String>): CartToolOutcome {
+    func cartTool(name: String, arguments: JsonObject, chatRow: Int64, loyalty: Float64, notices: ArrayList<String>,
+        turnText: String): CartToolOutcome {
         let outcome = CartToolOutcome()
         let discount = readChatRepairDiscount(db, chatRow)
         try {
@@ -1788,13 +1789,49 @@ public class Maxibot {
                             "review_cart.")
                         return outcome
                     }
-                    let updated = removeCartItem(db, chatRow, items[position - 1].id)
+                    let target = items[position - 1]
+                    if (namesKeptPart(turnText, target.partName)) {
+                        let kept = cartResult("kept", "The customer asked for THIS line to stay. Nothing was removed. If they " +
+                            "also asked to remove a different line, call remove_from_cart again with that one.")
+                        kept.put("kept", JsonString("${target.brand} ${target.partName}".trimAscii()))
+                        outcome.result = kept
+                        return outcome
+                    }
+                    let updated = removeCartItem(db, chatRow, target.id)
                     let summary = updated.map { c: Cart => formatCartSummary(c, discount) } ?? ""
                     let removed = cartResult("removed", "Line removed. Relay the updated list summary exactly as given.")
                     removed.put("summary", JsonString(summary))
                     outcome.result = removed
                     if (summary != "") {
                         notices.add(summary)
+                    }
+                case "restore_to_cart" =>
+                    let named = if (jsonText(arguments, "partName") != "") { jsonText(arguments, "partName") } else { turnText }
+                    let removals = getCartRemovals(db, chatRow)
+                    match (matchCartRemoval(removals, named)) {
+                        case Some(removal) =>
+                            let cart = restoreCartItem(db, chatRow, removal)
+                            let summary = cart.map { c: Cart => formatCartSummary(c, discount) } ?? ""
+                            let restored = cartResult("restored", "Line restored at its original price. Confirm it in one short " +
+                                "sentence and relay the updated list summary exactly as given. Do not re-quote the price.")
+                            restored.put("restored", JsonString(removal.label()))
+                            restored.put("summary", JsonString(summary))
+                            outcome.result = restored
+                            if ((cart.map { c: Cart => c.itemCount } ?? 0) > 0) {
+                                notices.add(summary)
+                            }
+                        case None =>
+                            let unmatched = cartResult(if (removals.isEmpty()) { "nothing_removed" } else { "ambiguous" },
+                                if (removals.isEmpty()) {
+                                    "Nothing has been removed from this cart, so there is nothing to put back. Say so in one " +
+                                        "short sentence and offer to search for the part instead."
+                                } else {
+                                    "Could not tell which removed line the customer means. Name the removed lines back to them " +
+                                        "in one short sentence and ask which one."
+                                })
+                            unmatched.put("removedLines", JsonArray(removals |> map { row: CartRemoval =>
+                                (JsonString(row.label()) as JsonValue).getOrThrow() } |> collectArrayList))
+                            outcome.result = unmatched
                     }
                 case "review_cart" =>
                     match (getCart(db, chatRow)) {
@@ -2209,6 +2246,8 @@ You are a helpful auto-parts assistant with 13 functions:
 7. add_to_cart – save a chosen analog while working through a list of parts.
 8. review_cart – show everything saved so far.
 9. remove_from_cart – drop one saved line before checkout.
+9a. restore_to_cart – put a line you removed earlier back, at the price it was
+    already quoted at. Never search again for a part that was removed.
 10. checkout_cart – read the full list back, then place one order for all of it.
 11. check_customer_status — show the customer's existing part orders, repair
     reservations, and live repair sessions.
@@ -2255,6 +2294,9 @@ queues those parts and searches them ONE AT A TIME.
 - Only after an explicit approval of that exact list, call checkout_cart with
   confirmed=true. If they want to change something, use remove_from_cart or
   search the replacement part again — then re-run checkout_cart confirmed=false.
+- If they ask for a line you removed to come BACK («верни радиатор», «обратно в
+  корзину»), call restore_to_cart. Do not search for it again: it was already
+  priced, and a fresh search can quote a different number for the same part.
 - order_parts stays for the simple case: one part, chosen and ordered directly.
 
 🔧 scrape_website rules (CRITICAL):

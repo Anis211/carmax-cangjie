@@ -542,7 +542,7 @@ public class CartPlanner {
                     return keepState(plan, queue, cart)
                 }
                 let lonePart = if (parts.size < 2 && !turn.hasImages && !isVendorExpansionIntent(text) && !isCheckoutIntent(text) &&
-                    !isCartReviewIntent(text) && !isAffirmative(text) && !isNegative(text)) {
+                    !isCartReviewIntent(text) && !isCartRestoreIntent(text) && !isAffirmative(text) && !isNegative(text)) {
                     singlePartQuery(listText)
                 } else {
                     None<String>
@@ -670,6 +670,11 @@ public class CartPlanner {
             }
         }
         let current = cart ?? return plan
+        if (isCartRestoreIntent(text)) {
+            plan.forcedTool = "restore_to_cart"
+            plan.forcedArgs = jsonOf([("partName", JsonString(text))])
+            return plan
+        }
         if ((isAffirmative(text) || isCheckoutIntent(text)) && current.confirmable()) {
             return checkout(plan, true)
         }

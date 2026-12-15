@@ -362,7 +362,7 @@ public func isCheckoutIntent(text: String): Bool {
 }
 
 public func isCartReviewIntent(text: String): Bool {
-    CART_REVIEW_INTENT.find(lower(text)).isSome()
+    !isCartRestoreIntent(text) && CART_REVIEW_INTENT.find(lower(text)).isSome()
 }
 
 public func isSkipIntent(text: String): Bool {
