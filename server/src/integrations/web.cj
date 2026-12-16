@@ -1,6 +1,8 @@
 package carmax_server.integrations
 
 import std.collection.*
+import std.convert.*
+import std.env.*
 import std.io.*
 import std.net.*
 import stdx.encoding.base64.*
@@ -19,13 +21,59 @@ public struct WebReply {
     }
 }
 
+let LOCAL_HOSTS = ["localhost", "127.0.0.1", "::1"]
+const HTTPS_PORT: UInt16 = 443
+const HTTP_PORT: UInt16 = 80
+const TUNNEL_HEADER_END = "\r\n\r\n"
+
+func outboundProxy(host: String): ?String {
+    let proxy = (getVariable("HTTPS_PROXY") ?? getVariable("https_proxy") ?? "").trimAscii()
+    if (proxy == "" || LOCAL_HOSTS.contains(host)) { None } else { proxy }
+}
+
+func tunnel(proxy: String, host: String, port: UInt16, timeout: Duration): TcpSocket {
+    let proxyUrl = URL.parse(proxy)
+    let socket = TcpSocket(proxyUrl.hostName, UInt16.parse(proxyUrl.port))
+    socket.connect(timeout: timeout)
+    socket.write("CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}${TUNNEL_HEADER_END}".toArray())
+    let reply = ArrayList<Byte>()
+    let next = Array<Byte>(1, repeat: 0)
+    while (!String.fromUtf8(reply.toArray()).endsWith(TUNNEL_HEADER_END)) {
+        if (socket.read(next) <= 0) {
+            socket.close()
+            throw IOException("proxy closed the tunnel to ${host}")
+        }
+        reply.add(next[0])
+    }
+    let status = String.fromUtf8(reply.toArray())
+    if (!status.startsWith("HTTP/1.1 200") && !status.startsWith("HTTP/1.0 200")) {
+        socket.close()
+        throw IOException("proxy refused the tunnel to ${host}")
+    }
+    socket
+}
+
 func boundedClient(url: String, timeout: Duration): Client {
+    let target = URL.parse(url)
+    let host = target.hostName
+    let port = if (target.port != "") {
+        UInt16.parse(target.port)
+    } else if (target.scheme == "https") {
+        HTTPS_PORT
+    } else {
+        HTTP_PORT
+    }
     var tls = TlsClientConfig()
-    tls.domain = URL.parse(url).hostName
-    ClientBuilder().tlsConfig(tls).readTimeout(timeout).writeTimeout(timeout).connector({ address: SocketAddress =>
-        let socket = TcpSocket(address)
-        socket.connect(timeout: timeout)
-        socket
+    tls.domain = host
+    let proxy = outboundProxy(host)
+    ClientBuilder().noProxy().tlsConfig(tls).readTimeout(timeout).writeTimeout(timeout).connector({ address: SocketAddress =>
+        match (proxy) {
+            case Some(through) => tunnel(through, host, port, timeout)
+            case None =>
+                let socket = TcpSocket(address)
+                socket.connect(timeout: timeout)
+                socket
+        }
     }).build()
 }
 
