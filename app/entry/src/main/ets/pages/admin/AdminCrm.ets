@@ -21,7 +21,7 @@ export struct AdminCrm {
   @State page: CustomerPage | null = null;
   @State filter: string = 'all';
   @State query: string = '';
-  @State offset: number = 0;
+  @State pageOffset: number = 0;
   @State error: string = '';
   @State loading: boolean = false;
 
@@ -34,7 +34,7 @@ export struct AdminCrm {
     try {
       this.page = await api<CustomerPage>('GET', withQuery('/api/admin/workspace/crm',
         [['filter', this.filter], ['q', this.query], ['offset', `${offset}`]]));
-      this.offset = offset;
+      this.pageOffset = offset;
       this.error = '';
     } catch (e) {
       this.error = errorText(e);
@@ -87,10 +87,10 @@ export struct AdminCrm {
             }, (customer: CustomerRow) => `${customer.id}`)
             if (this.page !== null) {
               Row({ space: GAP }) {
-                AppButton({ label: 'Назад', secondary: true, ready: this.offset > 0,
-                  action: () => this.load(Math.max(0, this.offset - PAGE_SIZE)) }).layoutWeight(1)
-                AppButton({ label: 'Дальше', secondary: true, ready: this.offset + PAGE_SIZE < this.page.total,
-                  action: () => this.load(this.offset + PAGE_SIZE) }).layoutWeight(1)
+                AppButton({ label: 'Назад', secondary: true, ready: this.pageOffset > 0,
+                  action: () => this.load(Math.max(0, this.pageOffset - PAGE_SIZE)) }).layoutWeight(1)
+                AppButton({ label: 'Дальше', secondary: true, ready: this.pageOffset + PAGE_SIZE < this.page.total,
+                  action: () => this.load(this.pageOffset + PAGE_SIZE) }).layoutWeight(1)
               }
               .width('100%')
             }
@@ -101,7 +101,7 @@ export struct AdminCrm {
         .align(Alignment.Top)
         .height('100%')
       }
-      .onRefreshing(() => this.load(this.offset))
+      .onRefreshing(() => this.load(this.pageOffset))
     }
     .title('Клиенты CRM')
     .backgroundColor($r('app.color.ground'))
@@ -189,7 +189,7 @@ export struct AdminAddCustomer {
   @State acknowledged: boolean = false;
   @State error: string = '';
   @State busy: boolean = false;
-  key: string = submissionKey();
+  submission: string = submissionKey();
 
   async check(): Promise<void> {
     try {
@@ -206,7 +206,7 @@ export struct AdminAddCustomer {
     try {
       const vehicles: NewVehicle[] = this.vin === '' ? [] :
         [{ vin: this.vin, make: this.make, model: this.model, year: this.year, plate: this.plate }];
-      const body: NewCustomer = { submissionKey: this.key, name: this.name, phone: this.phone, email: this.email,
+      const body: NewCustomer = { submissionKey: this.submission, name: this.name, phone: this.phone, email: this.email,
         notes: this.notes, vehicles: vehicles, acknowledgeConflicts: this.acknowledged };
       await api<Object>('POST', '/api/admin/workspace/crm', body as Object as Record<string, Object>);
       promptAction.showToast({ message: 'Клиент добавлен' });
@@ -214,7 +214,7 @@ export struct AdminAddCustomer {
     } catch (e) {
       this.error = errorText(e);
       this.conflicts = conflictsOf(e);
-      this.key = submissionKey();
+      this.submission = submissionKey();
     } finally {
       this.busy = false;
     }
@@ -290,12 +290,12 @@ export struct AdminAddVehicle {
   @State acknowledged: boolean = false;
   @State error: string = '';
   @State busy: boolean = false;
-  key: string = submissionKey();
+  submission: string = submissionKey();
 
   async save(): Promise<void> {
     this.busy = true;
     try {
-      const body: VehicleBody = { submissionKey: this.key, vehicle: { vin: this.vin, make: this.make, model: this.model,
+      const body: VehicleBody = { submissionKey: this.submission, vehicle: { vin: this.vin, make: this.make, model: this.model,
         year: this.year, plate: this.plate, acknowledgeConflicts: this.acknowledged } };
       await api<Object>('POST', `/api/admin/workspace/crm/${this.customerId}/vehicles`, body as Object as Record<string, Object>);
       promptAction.showToast({ message: 'Автомобиль добавлен' });
@@ -303,7 +303,7 @@ export struct AdminAddVehicle {
     } catch (e) {
       this.error = errorText(e);
       this.conflicts = conflictsOf(e);
-      this.key = submissionKey();
+      this.submission = submissionKey();
     } finally {
       this.busy = false;
     }

@@ -911,7 +911,7 @@ export struct Maxibot {
             ListItem() {
               Row({ space: 8 }) {
                 if (!item.mine) {
-                  MaxibotFace({ face: item.face, size: FACE_SIZE })
+                  MaxibotFace({ face: item.face, faceSize: FACE_SIZE })
                 }
                 this.bubbleView(item)
               }
@@ -925,7 +925,7 @@ export struct Maxibot {
         .width('100%')
         if (this.busy) {
           Row({ space: 8 }) {
-            MaxibotFace({ face: faceForSeed(`process-${this.sequence}`, this.lastFace()), size: FACE_SIZE })
+            MaxibotFace({ face: faceForSeed(`process-${this.sequence}`, this.lastFace()), faceSize: FACE_SIZE })
             LoadingProgress().width(24).height(24).color($r('app.color.accent_text'))
             Text(this.progressText()).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
           }

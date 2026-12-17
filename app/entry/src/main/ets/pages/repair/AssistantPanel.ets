@@ -326,7 +326,7 @@ export struct AssistantPanel {
     try {
       this.messages = (await api<ChatHistory>('GET', '/api/chat/admin-question')).messages;
       this.error = '';
-      setTimeout(() => this.scroller.scrollEdge(Edge.Bottom), 0);
+      setTimeout(() => { this.scroller.scrollEdge(Edge.Bottom); }, 0);
     } catch (e) {
       this.error = errorText(e);
     }
@@ -351,7 +351,7 @@ export struct AssistantPanel {
       promptAction.showToast({ message: this.error });
     } finally {
       this.busy = false;
-      setTimeout(() => this.scroller.scrollEdge(Edge.Bottom), 0);
+      setTimeout(() => { this.scroller.scrollEdge(Edge.Bottom); }, 0);
     }
   }
 

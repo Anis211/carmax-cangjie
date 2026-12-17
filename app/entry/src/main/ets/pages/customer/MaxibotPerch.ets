@@ -194,7 +194,7 @@ export struct MaxibotPerch {
           .fill($r('app.color.danger_wash'))
           .scale({ x: this.auraScale, y: this.auraScale })
       }
-      MaxibotFace({ face: this.face, size: PERCH_SIZE })
+      MaxibotFace({ face: this.face, faceSize: PERCH_SIZE })
         .translate({ x: this.shake, y: this.bob + this.lift })
         .scale({ x: this.bounce, y: this.bounce })
       Row({ space: 4 }) {

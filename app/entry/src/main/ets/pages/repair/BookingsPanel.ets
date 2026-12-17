@@ -51,7 +51,7 @@ export struct BookingsPanel {
   @State search: string = '';
   @State status: string = 'all';
   @State hasMore: boolean = false;
-  @State offset: number = 0;
+  @State pageOffset: number = 0;
   @State showArchive: boolean = false;
   @State error: string = '';
 
@@ -70,12 +70,12 @@ export struct BookingsPanel {
 
   async loadArchive(reset: boolean): Promise<void> {
     try {
-      const from = reset ? 0 : this.offset;
+      const from = reset ? 0 : this.pageOffset;
       const page = await api<BookingPage>('GET', withQuery('/api/admin/bookings', [['scope', 'all'], ['offset', `${from}`],
         ['limit', `${PAGE_SIZE}`], ['search', this.search], ['status', this.status]]));
       this.archive = reset ? page.bookings : this.archive.concat(page.bookings);
       this.hasMore = page.hasMore;
-      this.offset = page.nextOffset;
+      this.pageOffset = page.nextOffset;
       this.showArchive = true;
       this.error = '';
     } catch (e) {

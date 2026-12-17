@@ -123,19 +123,19 @@ export struct AdminAddWorker {
   @State email: string = '';
   @State error: string = '';
   @State busy: boolean = false;
-  key: string = submissionKey();
+  submission: string = submissionKey();
 
   async save(): Promise<void> {
     this.busy = true;
     try {
-      const body: WorkerBody = { submissionKey: this.key, worker: { name: this.name, phone: this.phone,
+      const body: WorkerBody = { submissionKey: this.submission, worker: { name: this.name, phone: this.phone,
         speciality: this.speciality, iin: this.iin, email: this.email } };
       await api<Object>('POST', '/api/admin/workspace/workers', body as Object as Record<string, Object>);
       promptAction.showToast({ message: 'Мастер добавлен, приглашение отправлено' });
       this.nav.pop();
     } catch (e) {
       this.error = errorText(e);
-      this.key = submissionKey();
+      this.submission = submissionKey();
     } finally {
       this.busy = false;
     }

@@ -56,7 +56,7 @@ export struct SessionParts {
   @State status: RequestStatus | null = null;
   @State name: string = '';
   @State quantity: string = '';
-  @State position: string = '';
+  @State partPosition: string = '';
   @State busy: boolean = false;
   @State error: string = '';
 
@@ -95,8 +95,8 @@ export struct SessionParts {
     this.run(async () => {
       const count = Number(this.quantity);
       const item: NewItem = { name: this.name.trim(), quantity: count >= 1 ? count : 1 };
-      if (this.position.trim() !== '') {
-        item.position = this.position.trim();
+      if (this.partPosition.trim() !== '') {
+        item.position = this.partPosition.trim();
       }
       if (!(count >= 1)) {
         item.quantityUnspecified = true;
@@ -106,7 +106,7 @@ export struct SessionParts {
         body as Object as Record<string, Object>)).draft;
       this.name = '';
       this.quantity = '';
-      this.position = '';
+      this.partPosition = '';
     });
   }
 
@@ -172,8 +172,8 @@ export struct SessionParts {
               .onChange((value: string) => {
                 this.quantity = value;
               })
-            TextInput({ placeholder: 'Сторона, место', text: this.position }).layoutWeight(2).onChange((value: string) => {
-              this.position = value;
+            TextInput({ placeholder: 'Сторона, место', text: this.partPosition }).layoutWeight(2).onChange((value: string) => {
+              this.partPosition = value;
             })
           }
           AppButton({ label: 'Добавить в список', secondary: true, loading: this.busy, ready: this.name.trim() !== '',

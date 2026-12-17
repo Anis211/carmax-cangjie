@@ -66,10 +66,10 @@ export function faceForSeed(seed: string, avoidId: string = ''): string {
 @Component
 export struct MaxibotFace {
   @Prop face: string = NEUTRAL_FACE;
-  @Prop size: number = 28;
+  @Prop faceSize: number = 28;
 
   units(value: number): number {
-    return value * this.size / VIEW_SPAN;
+    return value * this.faceSize / VIEW_SPAN;
   }
 
   build() {
@@ -90,8 +90,8 @@ export struct MaxibotFace {
           .animation({ duration: 160, curve: Curve.EaseOut })
       }, (eye: MaxibotEye, index: number) => `${index}`)
     }
-    .width(this.size)
-    .height(this.size)
+    .width(this.faceSize)
+    .height(this.faceSize)
     .accessibilityLevel('no')
   }
 }

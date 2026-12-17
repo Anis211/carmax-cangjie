@@ -78,7 +78,7 @@ export struct AdminShopSettings {
   @State savedAt: string = '';
   @State error: string = '';
   @State busy: boolean = false;
-  key: string = submissionKey();
+  submission: string = submissionKey();
 
   aboutToAppear(): void {
     this.load();
@@ -113,7 +113,7 @@ export struct AdminShopSettings {
     this.busy = true;
     this.error = '';
     try {
-      const body: SettingsBody = { submissionKey: this.key, ownerNotifyPhone: this.ownerNotifyPhone.trim(),
+      const body: SettingsBody = { submissionKey: this.submission, ownerNotifyPhone: this.ownerNotifyPhone.trim(),
         ownerNotifyEmail: this.ownerNotifyEmail.trim(), smsWithMessenger: this.smsWithMessenger,
         contactPartsPhone: this.contactPartsPhone.trim(), contactAppPhone: this.contactAppPhone.trim(),
         contactEmail: this.contactEmail.trim(), workHours: this.workHours.trim(), instagramHandle: this.instagramHandle.trim(),
@@ -123,7 +123,7 @@ export struct AdminShopSettings {
     } catch (e) {
       this.error = errorText(e);
     } finally {
-      this.key = submissionKey();
+      this.submission = submissionKey();
       this.busy = false;
     }
   }

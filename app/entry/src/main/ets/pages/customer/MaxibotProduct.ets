@@ -102,7 +102,7 @@ export struct MaxibotProduct {
   }
 
   offers(sheet: ProductSheet): void {
-    const part: PartQuery = { article: sheet.article, name: sheet.name };
+    const part: PartQuery = { guid: sheet.guid, name: sheet.name, vin: '', label: '' };
     this.nav.pushPath({ name: 'PartPage', param: part });
   }
 

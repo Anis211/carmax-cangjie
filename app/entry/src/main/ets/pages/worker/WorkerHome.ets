@@ -117,12 +117,14 @@ export struct WorkerHome {
         }
         .width('100%')
         ForEach(this.data?.repairs ?? [], (row: WorkerRepairRow) => {
-          Card() {
-            Text(vehicleLine(row)).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-            caption(`${row.customerName ?? 'Клиент'}${row.boxNumber !== null ? ` · бокс ${row.boxNumber}` : ''} · ` +
-              `${row.role === 'lead' ? 'ведущий мастер' : 'в помощь'} · ${statusLabel(row.status)}`)
-            if (row.stage !== null) {
-              Text(row.stage.label).fontSize(CAPTION_SIZE).fontColor(toneText('info'))
+          Column() {
+            Card() {
+              Text(vehicleLine(row)).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+              caption(`${row.customerName ?? 'Клиент'}${row.boxNumber !== null ? ` · бокс ${row.boxNumber}` : ''} · ` +
+                `${row.role === 'lead' ? 'ведущий мастер' : 'в помощь'} · ${statusLabel(row.status)}`)
+              if (row.stage !== null) {
+                Text(row.stage.label).fontSize(CAPTION_SIZE).fontColor(toneText('info'))
+              }
             }
           }
           .onClick(() => this.nav.pushPath({ name: 'WorkerRepair', param: row.id }))

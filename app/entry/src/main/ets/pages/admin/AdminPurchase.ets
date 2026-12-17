@@ -55,7 +55,7 @@ export struct AdminPurchase {
   @State quantity: number = 1;
   @State error: string = '';
   @State busy: boolean = false;
-  key: string = submissionKey();
+  submission: string = submissionKey();
 
   async findCustomers(q: string): Promise<void> {
     try {
@@ -119,7 +119,7 @@ export struct AdminPurchase {
     }
     this.busy = true;
     try {
-      const body: PurchaseBody = { submissionKey: this.key, customerId: customer.id, vin: this.vin,
+      const body: PurchaseBody = { submissionKey: this.submission, customerId: customer.id, vin: this.vin,
         reservationId: this.visit === '' ? null : Number(this.visit),
         offer: { guid: this.guid, offerKey: picked.offer.key, stockKey: picked.stock.key, quantity: this.quantity,
           price: picked.stock.price } };
@@ -128,7 +128,7 @@ export struct AdminPurchase {
       this.nav.pop();
     } catch (e) {
       this.error = errorText(e);
-      this.key = submissionKey();
+      this.submission = submissionKey();
     } finally {
       this.busy = false;
     }

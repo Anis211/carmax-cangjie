@@ -56,18 +56,20 @@ export struct PartsRequests {
             caption('Заявок нет')
           }
           ForEach(this.rows, (row: PartsRequestRow) => {
-            Card({ live: row.status === 'submitted' }) {
-              Row() {
-                Text(`№${row.id} · ${row.customer.name ?? 'Клиент'}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold)
-                  .fontColor($r('app.color.copy')).layoutWeight(1)
-                Text(STATUS_LABELS.get(row.status) ?? row.status).fontSize(CAPTION_SIZE).fontColor(toneText('info'))
+            Column() {
+              Card({ live: row.status === 'submitted' }) {
+                Row() {
+                  Text(`№${row.id} · ${row.customer.name ?? 'Клиент'}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold)
+                    .fontColor($r('app.color.copy')).layoutWeight(1)
+                  Text(STATUS_LABELS.get(row.status) ?? row.status).fontSize(CAPTION_SIZE).fontColor(toneText('info'))
+                }
+                .width('100%')
+                caption(`${row.vehicle.label ?? 'Автомобиль'}${row.vehicle.plate !== null ? ` · ${row.vehicle.plate}` : ''}` +
+                  `${row.worker.name !== null ? ` · ${row.worker.name}` : ''}`)
+                caption(`${row.lineNames.join(', ')}`)
+                caption(`Позиций ${row.lineCount} · с артикулом ${row.withArticle}${row.activeSearches > 0 ?
+                  ` · ищется ${row.activeSearches}` : ''} · ${formatDateTime(row.publishedAt)}`)
               }
-              .width('100%')
-              caption(`${row.vehicle.label ?? 'Автомобиль'}${row.vehicle.plate !== null ? ` · ${row.vehicle.plate}` : ''}` +
-                `${row.worker.name !== null ? ` · ${row.worker.name}` : ''}`)
-              caption(`${row.lineNames.join(', ')}`)
-              caption(`Позиций ${row.lineCount} · с артикулом ${row.withArticle}${row.activeSearches > 0 ?
-                ` · ищется ${row.activeSearches}` : ''} · ${formatDateTime(row.publishedAt)}`)
             }
             .onClick(() => this.nav.pushPath({ name: 'PartsRequest', param: row.id }))
           }, (row: PartsRequestRow) => `${row.id}:${row.revision}:${row.status}`)

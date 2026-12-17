@@ -18,12 +18,12 @@ const MENU: MenuGroup[] = [
   { title: '', items: [{ page: 'AdminDashboard', title: 'Главная', hint: 'Что требует внимания сейчас', icon: $r('sys.symbol.house') }] },
   { title: 'Операции', items: [
     { page: 'AdminDay', title: 'Общая', hint: 'Все заказы и ремонты выбранного дня', icon: $r('sys.symbol.calendar') },
-    { page: 'Repair', title: 'Командный центр', hint: 'Визиты, прибытие, ассистент', icon: $r('sys.symbol.wrench') },
+    { page: 'Repair', title: 'Командный центр', hint: 'Визиты, прибытие, ассистент', icon: $r('sys.symbol.car_side_and_tool_lineweight_4') },
     { page: 'AdminOrders', title: 'Заказы', hint: 'Закупки, поставки и выдача', icon: $r('sys.symbol.cart') },
     { page: 'PartsRequests', title: 'Подбор запчастей', hint: 'Заявки мастеров', icon: $r('sys.symbol.magnifyingglass') },
-    { page: 'AdminRepairs', title: 'Работы в процессе', hint: 'Доска ремонта и боксы', icon: $r('sys.symbol.wrench') },
+    { page: 'AdminRepairs', title: 'Работы в процессе', hint: 'Доска ремонта и боксы', icon: $r('sys.symbol.car_side_and_tool_lineweight_4') },
     { page: 'AdminBalances', title: 'Баланс', hint: 'Долги клиентов и оплаты', icon: $r('sys.symbol.wallet') },
-    { page: 'AdminMedia', title: 'Медиа', hint: 'Истории и баннеры главной', icon: $r('sys.symbol.play_rectangle') }
+    { page: 'AdminMedia', title: 'Медиа', hint: 'Истории и баннеры главной', icon: $r('sys.symbol.film') }
   ] },
   { title: 'Магазин', items: [
     { page: 'Catalog', title: 'Подбор по категориям', hint: 'Каталог по VIN', icon: $r('sys.symbol.list_bullet') },
@@ -35,7 +35,7 @@ const MENU: MenuGroup[] = [
   { title: 'Клиенты и команда', items: [
     { page: 'AdminCrm', title: 'Клиенты CRM', hint: 'Карточки клиентов и автомобили', icon: $r('sys.symbol.person_2') },
     { page: 'AdminAddCustomer', title: 'Добавить клиента', hint: 'Новая карточка вручную', icon: $r('sys.symbol.person_badge_plus') },
-    { page: 'AdminWorkers', title: 'Мастера', hint: 'Журнал работ и выплаты', icon: $r('sys.symbol.person_crop_circle') }
+    { page: 'AdminWorkers', title: 'Мастера', hint: 'Журнал работ и выплаты', icon: $r('sys.symbol.person') }
   ] },
   { title: 'Система', items: [
     { page: 'AdminShopSettings', title: 'Настройки магазина', hint: 'Уведомления о заказах и контакты', icon: $r('sys.symbol.bell') },
