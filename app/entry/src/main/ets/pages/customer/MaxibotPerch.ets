@@ -1,4 +1,5 @@
 import { MaxibotFace, NEUTRAL_FACE } from './MaxibotFace';
+import { t } from '../../core/I18n';
 
 const PERCH_SIZE = 44;
 const SLEEP_AFTER_MS = 5000;
@@ -211,7 +212,7 @@ export struct MaxibotPerch {
     }
     .width(PERCH_SIZE)
     .height(PERCH_SIZE)
-    .accessibilityText('Анимировать Maxibot')
+    .accessibilityText(t('Анимировать Maxibot'))
     .onClick(() => this.poke())
   }
 }

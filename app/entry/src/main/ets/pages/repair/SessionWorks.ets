@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { api } from '../../core/ApiClient';
 import { errorText, submissionKey } from '../../core/AdminApi';
@@ -91,8 +92,8 @@ export struct SessionWorks {
       this.form = null;
       this.reload();
       promptAction.showDialog({
-        message: 'Работа записана. Уведомить клиента?',
-        buttons: [{ text: 'Уведомить', color: $r('app.color.accent') }, { text: 'Не сейчас', color: $r('app.color.muted') }]
+        message: t('Работа записана. Уведомить клиента?'),
+        buttons: [{ text: t('Уведомить'), color: $r('app.color.accent') }, { text: t('Не сейчас'), color: $r('app.color.muted') }]
       }).then((answer: promptAction.ShowDialogSuccessResponse) => {
         if (answer.index === 0) {
           this.notify(logged.workId);
@@ -105,7 +106,7 @@ export struct SessionWorks {
     this.run(async () => {
       const body: NotifyBody = { action: 'retry_notification', workId: workId };
       await api<Object>('POST', `/api/admin/sessions/${this.sessionId}/work`, body as Object as Record<string, Object>);
-      promptAction.showToast({ message: 'Клиент уведомлён' });
+      promptAction.showToast({ message: t('Клиент уведомлён') });
       this.reload();
     });
   }
@@ -156,26 +157,26 @@ export struct SessionWorks {
       }, (part: WorkPart) => `${part.recordId}`)
       if (this.editing === work.id) {
         Row({ space: GAP }) {
-          TextInput({ placeholder: 'Новая стоимость', text: this.newCost }).type(InputType.Number).layoutWeight(1)
+          TextInput({ placeholder: t('Новая стоимость'), text: this.newCost }).type(InputType.Number).layoutWeight(1)
             .onChange((value: string) => {
               this.newCost = value;
             })
-          Text('Сохранить').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.change(work, 'update'))
+          Text(t('Сохранить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.change(work, 'update'))
         }
         .width('100%')
       }
       if (this.page.session.status === 'active') {
         Row({ space: GAP }) {
           if (work.notificationStatus !== 'notified') {
-            Text('Уведомить клиента').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+            Text(t('Уведомить клиента')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
               .onClick(() => this.notify(work.recordId))
           }
-          Text('Стоимость').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => {
+          Text(t('Стоимость')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => {
             this.editing = work.id;
             this.newCost = `${work.cost}`;
           })
           if (work.parts.length === 0 && work.notificationStatus !== 'notified') {
-            Text('Удалить').fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text')).onClick(() => this.change(work, 'delete'))
+            Text(t('Удалить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text')).onClick(() => this.change(work, 'delete'))
           }
         }
       }
@@ -185,22 +186,22 @@ export struct SessionWorks {
   @Builder
   logForm(form: WorkLogForm) {
     Card() {
-      Text('Новая работа').fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-      TextInput({ placeholder: 'Работа', text: this.name }).onChange((value: string) => {
+      Text(t('Новая работа')).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+      TextInput({ placeholder: t('Работа'), text: this.name }).onChange((value: string) => {
         this.name = value;
       })
-      TextInput({ placeholder: 'Описание', text: this.description }).onChange((value: string) => {
+      TextInput({ placeholder: t('Описание'), text: this.description }).onChange((value: string) => {
         this.description = value;
       })
-      TextInput({ placeholder: 'Стоимость, ₸', text: this.cost }).type(InputType.Number).onChange((value: string) => {
+      TextInput({ placeholder: t('Стоимость, ₸'), text: this.cost }).type(InputType.Number).onChange((value: string) => {
         this.cost = value;
       })
-      caption('Мастер')
+      caption(t('Мастер'))
       ChipRow({ options: this.workerChips(form), selected: this.worker, onSelect: (id: string) => {
         this.worker = id;
       } })
       if (form.parts.length > 0) {
-        caption('Заменённые детали')
+        caption(t('Заменённые детали'))
         ForEach(form.parts, (part: WorkLogPart) => {
           Row({ space: GAP }) {
             Checkbox().select(this.parts.includes(part.id)).onChange(() => this.togglePart(part.id))
@@ -208,10 +209,10 @@ export struct SessionWorks {
           }
         }, (part: WorkLogPart) => `${part.id}`)
       }
-      caption(`Сейчас по визиту: ${form.currentVisitTotal} ₸`)
-      AppButton({ label: 'Записать работу', loading: this.busy,
+      caption(t('Сейчас по визиту: {0} ₸', form.currentVisitTotal))
+      AppButton({ label: t('Записать работу'), loading: this.busy,
         ready: this.name.trim() !== '' && this.cost.trim() !== '' && this.worker !== '', action: () => this.log() })
-      AppButton({ label: 'Отмена', secondary: true, action: () => {
+      AppButton({ label: t('Отмена'), secondary: true, action: () => {
         this.form = null;
       } })
     }
@@ -219,17 +220,17 @@ export struct SessionWorks {
 
   build() {
     Column({ space: GAP }) {
-      sectionTitle('Работы визита')
+      sectionTitle(t('Работы визита'))
       errorLine(this.error)
       if (this.page.session.currentWork.length === 0) {
-        caption('Работ пока нет')
+        caption(t('Работ пока нет'))
       }
       ForEach(this.page.session.currentWork, (work: VisitWork) => {
         this.workCard(work)
       }, (work: VisitWork) => `${work.recordId}:${work.cost}:${work.notificationStatus}`)
       if (this.page.session.status === 'active') {
         if (this.form === null) {
-          AppButton({ label: 'Добавить работу', secondary: true, loading: this.busy, action: () => this.openForm() })
+          AppButton({ label: t('Добавить работу'), secondary: true, loading: this.busy, action: () => this.openForm() })
         } else {
           this.logForm(this.form)
         }

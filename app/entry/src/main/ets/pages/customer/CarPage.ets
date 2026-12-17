@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { api, ApiError } from '../../core/ApiClient';
 import { CarHistory, ImportedEntry, OrderItem, PartOrder, RepairPart, RepairWork, Visit } from '../../core/Models';
@@ -36,7 +37,7 @@ export struct CarPage {
     this.rebinding = true;
     try {
       await api<Object>('POST', `/api/account/vehicles/${this.carId}/binding`, { 'bound': true });
-      promptAction.showToast({ message: 'Автомобиль снова в гараже' });
+      promptAction.showToast({ message: t('Автомобиль снова в гараже') });
       this.load();
     } catch (e) {
       promptAction.showToast({ message: (e as ApiError).message });
@@ -50,13 +51,13 @@ export struct CarPage {
     Row({ space: GAP }) {
       Column({ space: 2 }) {
         Text(part.name).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
-        Text(`${part.quantity} шт.${part.arrival_date !== null ? ` · ${formatDate(part.arrival_date)}` : ''}`)
+        Text(t('{0} шт.{1}', part.quantity, part.arrival_date !== null ? ` · ${formatDate(part.arrival_date)}` : ''))
           .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       Column({ space: 4 }) {
-        Text(part.price_status === 'pending' ? 'Цена уточняется' : formatMoney(part.total_price))
+        Text(part.price_status === 'pending' ? t('Цена уточняется') : formatMoney(part.total_price))
           .fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
         StatusPill({ status: part.status })
       }
@@ -77,10 +78,10 @@ export struct CarPage {
       if (work.description !== null && work.description !== work.service_type) {
         Text(work.description).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       }
-      Text(`Работа: ${work.cost_status === 'pending' ? 'стоимость уточняется' : formatMoney(work.cost)}`)
+      Text(t('Работа: {0}', work.cost_status === 'pending' ? t('стоимость уточняется') : formatMoney(work.cost)))
         .fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
       if (work.parts.length === 0) {
-        Text('Запчасти для этой работы не заказывались.').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+        Text(t('Запчасти для этой работы не заказывались.')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       }
       ForEach(work.parts, (part: RepairPart) => {
         this.part(part)
@@ -96,38 +97,38 @@ export struct CarPage {
     Card() {
       fact('VIN', history.car.vin)
       if (history.car.license_plate !== null) {
-        fact('Госномер', history.car.license_plate)
+        fact(t('Госномер'), history.car.license_plate)
       }
       if (history.car.mileage !== null) {
-        fact('Пробег', `${history.car.mileage.toLocaleString('ru-RU')} км`)
+        fact(t('Пробег'), t('{0} км', history.car.mileage.toLocaleString('ru-RU')))
       }
       AppButton({
-        label: 'Ресурс запчастей', secondary: true,
+        label: t('Ресурс запчастей'), secondary: true,
         action: () => this.nav.pushPath({ name: 'CarParts', param: this.carId })
       })
       AppButton({
-        label: 'Каталог для этой машины', secondary: true,
+        label: t('Каталог для этой машины'), secondary: true,
         action: () => this.nav.pushPath({ name: 'Catalog', param: history.car.vin })
       })
     }
     if (history.car.unbound_at !== null) {
       Card() {
-        Text(`Автомобиль отвязан ${formatDate(history.car.unbound_at)}`).fontSize(BODY_SIZE)
+        Text(t('Автомобиль отвязан {0}', formatDate(history.car.unbound_at))).fontSize(BODY_SIZE)
           .fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
-        Text('Его нет в гараже, но вся история покупок и обслуживания сохранена.').fontSize(CAPTION_SIZE)
+        Text(t('Его нет в гараже, но вся история покупок и обслуживания сохранена.')).fontSize(CAPTION_SIZE)
           .fontColor($r('app.color.muted'))
-        AppButton({ label: 'Привязать обратно', secondary: true, loading: this.rebinding, action: () => this.rebind() })
+        AppButton({ label: t('Привязать обратно'), secondary: true, loading: this.rebinding, action: () => this.rebind() })
       }
     }
     if (history.visits.length === 0 && history.orders.length === 0 && history.imported.length === 0) {
       EmptyState({
-        title: 'Записей пока нет',
-        text: 'Здесь появятся все визиты, выполненные работы и установленные запчасти, как только вы приедете в сервис.'
+        title: t('Записей пока нет'),
+        text: t('Здесь появятся все визиты, выполненные работы и установленные запчасти, как только вы приедете в сервис.')
       })
     }
     ForEach(history.visits, (visit: Visit) => {
       Card() {
-        Text('Визит').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
+        Text(t('Визит')).fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
         Row() {
           Text(formatDate(visit.date)).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.copy')).layoutWeight(1)
@@ -135,7 +136,7 @@ export struct CarPage {
         }
         .width('100%')
         if (visit.works.length === 0) {
-          Text('Работы по этому визиту ещё не зафиксированы.').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+          Text(t('Работы по этому визиту ещё не зафиксированы.')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
         }
         ForEach(visit.works, (work: RepairWork) => {
           this.work(work)
@@ -144,11 +145,11 @@ export struct CarPage {
     }, (visit: Visit) => `${visit.id}`)
     ForEach(history.orders, (order: PartOrder) => {
       Card() {
-        Text(`Заказ №${order.order_id} · ${formatDate(order.purchase_date)}`).fontSize(BODY_SIZE)
+        Text(t('Заказ №{0} · {1}', order.order_id, formatDate(order.purchase_date))).fontSize(BODY_SIZE)
           .fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
         ForEach(order.items, (item: OrderItem) => {
           Row() {
-            Text(`${item.name} · ${item.quantity} шт.`).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
+            Text(t('{0} · {1} шт.', item.name, item.quantity)).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
               .layoutWeight(1)
             StatusPill({ status: item.status })
           }
@@ -164,15 +165,15 @@ export struct CarPage {
   @Builder
   imported(entries: ImportedEntry[]) {
     Card() {
-      Text('По VIN').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
-      Text('История до вас').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-      Text('Перенесено из записей предыдущих владельцев. Не учитывается в вашей скидочной карте.')
+      Text(t('По VIN')).fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
+      Text(t('История до вас')).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+      Text(t('Перенесено из записей предыдущих владельцев. Не учитывается в вашей скидочной карте.'))
         .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       ForEach(entries, (entry: ImportedEntry) => {
         Column({ space: 2 }) {
           Text(entry.title).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
-          Text([entry.kind === 'work' ? 'Работа в сервисе' : entry.brand ?? '',
-            entry.quantity !== null ? `${entry.quantity} шт.` : '', entry.date !== null ? formatDate(entry.date) : '']
+          Text([entry.kind === 'work' ? t('Работа в сервисе') : entry.brand ?? '',
+            entry.quantity !== null ? t('{0} шт.', entry.quantity) : '', entry.date !== null ? formatDate(entry.date) : '']
             .filter((part: string) => part !== '').join(' · ')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
         }
         .alignItems(HorizontalAlign.Start)
@@ -188,7 +189,7 @@ export struct CarPage {
           if (this.history !== null) {
             this.page(this.history)
           } else if (this.error !== '') {
-            EmptyState({ title: 'Автомобиль не найден', text: this.error })
+            EmptyState({ title: t('Автомобиль не найден'), text: this.error })
           } else {
             Skeleton({ blocks: HISTORY_SKELETON })
           }
@@ -198,7 +199,7 @@ export struct CarPage {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title(this.history !== null ? `${this.history.car.make} ${this.history.car.model}` : 'История обслуживания')
+    .title(this.history !== null ? `${this.history.car.make} ${this.history.car.model}` : t('История обслуживания'))
     .backgroundColor($r('app.color.ground'))
   }
 }

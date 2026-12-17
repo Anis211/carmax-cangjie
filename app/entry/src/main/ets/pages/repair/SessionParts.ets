@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { api } from '../../core/ApiClient';
 import { errorText, submissionKey } from '../../core/AdminApi';
@@ -9,8 +10,8 @@ import { AppButton } from '../../components/AppButton';
 import { Card } from '../../components/Card';
 
 const REQUEST_LABELS: Map<string, string> = new Map<string, string>([
-  ['submitted', 'Ждёт администратора'], ['in_progress', 'Администратор подбирает'], ['resolved', 'Запчасти подобраны'],
-  ['cancelled', 'Заявка отменена']
+  ['submitted', t('Ждёт администратора')], ['in_progress', t('Администратор подбирает')], ['resolved', t('Запчасти подобраны')],
+  ['cancelled', t('Заявка отменена')]
 ]);
 
 interface NewItem {
@@ -130,7 +131,7 @@ export struct SessionParts {
     this.run(async () => {
       const body: PublishBody = { draftId: draft.id, version: draft.version, submissionKey: submissionKey() };
       await api<Object>('POST', `/api/admin/sessions/${this.sessionId}/parts/request`, body as Object as Record<string, Object>);
-      promptAction.showToast({ message: 'Список отправлен администратору' });
+      promptAction.showToast({ message: t('Список отправлен администратору') });
       await this.load();
     });
   }
@@ -144,70 +145,70 @@ export struct SessionParts {
   }
 
   itemLine(item: DraftItem): string {
-    const quantity = item.quantityUnspecified === true ? 'кол-во не указано' : `${item.quantity} шт`;
+    const quantity = item.quantityUnspecified === true ? t('кол-во не указано') : t('{0} шт', item.quantity);
     return `${item.name} · ${quantity}${item.position !== undefined ? ` · ${item.position}` : ''}`;
   }
 
   build() {
     Column({ space: GAP }) {
-      sectionTitle('Список запчастей')
+      sectionTitle(t('Список запчастей'))
       errorLine(this.error)
       if (this.draft !== null) {
         if (this.draft.items.length === 0) {
-          caption('Список пуст')
+          caption(t('Список пуст'))
         }
         ForEach(this.draft.items, (item: DraftItem) => {
           Row({ space: GAP }) {
             Text(this.itemLine(item)).fontSize(BODY_SIZE).fontColor($r('app.color.copy')).layoutWeight(1)
-            Text('Убрать').fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text')).onClick(() => this.remove(item))
+            Text(t('Убрать')).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text')).onClick(() => this.remove(item))
           }
           .width('100%')
         }, (item: DraftItem) => item.localId)
         if (this.page.session.status === 'active') {
-          TextInput({ placeholder: 'Деталь', text: this.name }).onChange((value: string) => {
+          TextInput({ placeholder: t('Деталь'), text: this.name }).onChange((value: string) => {
             this.name = value;
           })
           Row({ space: GAP }) {
-            TextInput({ placeholder: 'Кол-во', text: this.quantity }).type(InputType.Number).layoutWeight(1)
+            TextInput({ placeholder: t('Кол-во'), text: this.quantity }).type(InputType.Number).layoutWeight(1)
               .onChange((value: string) => {
                 this.quantity = value;
               })
-            TextInput({ placeholder: 'Сторона, место', text: this.partPosition }).layoutWeight(2).onChange((value: string) => {
+            TextInput({ placeholder: t('Сторона, место'), text: this.partPosition }).layoutWeight(2).onChange((value: string) => {
               this.partPosition = value;
             })
           }
-          AppButton({ label: 'Добавить в список', secondary: true, loading: this.busy, ready: this.name.trim() !== '',
+          AppButton({ label: t('Добавить в список'), secondary: true, loading: this.busy, ready: this.name.trim() !== '',
             action: () => this.add() })
-          AppButton({ label: 'Отправить администратору', loading: this.busy, ready: this.draft.items.length > 0,
+          AppButton({ label: t('Отправить администратору'), loading: this.busy, ready: this.draft.items.length > 0,
             action: () => this.publish() })
         }
       }
       if (this.status !== null && this.status.request !== null) {
         Card() {
-          Text(`Заявка №${this.status.request.id} · ${REQUEST_LABELS.get(this.status.request.status) ?? this.status.request.status}`)
+          Text(t('Заявка №{0} · {1}', this.status.request.id, REQUEST_LABELS.get(this.status.request.status) ?? this.status.request.status))
             .fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
-          caption(`Отправлена ${formatDateTime(this.status.request.publishedAt)}`)
+          caption(t('Отправлена {0}', formatDateTime(this.status.request.publishedAt)))
           ForEach(this.status.request.lines, (line: RequestLine) => {
-            caption(`• ${line.name}${line.hasArticle ? ' · артикул подобран' : ''}`)
+            caption(`• ${line.name}${line.hasArticle ? t(' · артикул подобран') : ''}`)
           }, (line: RequestLine) => `${line.id}`)
           if (this.status.unpublishedChanges) {
-            Text('В списке есть изменения, которые администратор ещё не видел').fontSize(CAPTION_SIZE)
+            Text(t('В списке есть изменения, которые администратор ещё не видел')).fontSize(CAPTION_SIZE)
               .fontColor($r('app.color.warning_text'))
           }
         }
       }
       if (this.page.pendingDecisions.length > 0) {
-        sectionTitle('Ждут решения')
+        sectionTitle(t('Ждут решения'))
         ForEach(this.page.pendingDecisions, (decision: PendingDecision) => {
           Card() {
             Text(decision.partName).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
             if (decision.status === 'keep_old') {
-              caption('Клиент попросил оставить старую деталь')
-              Text('Старая деталь подходит').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+              caption(t('Клиент попросил оставить старую деталь'))
+              Text(t('Старая деталь подходит')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
                 .onClick(() => this.decide(decision, 'mark_reusable'))
             } else {
-              caption('Подходящих аналогов не нашлось')
-              Text('Ищем вручную').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+              caption(t('Подходящих аналогов не нашлось'))
+              Text(t('Ищем вручную')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
                 .onClick(() => this.decide(decision, 'note_manual_sourcing'))
             }
           }

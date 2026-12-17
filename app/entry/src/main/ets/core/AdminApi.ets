@@ -1,10 +1,11 @@
+import { t } from '../core/I18n';
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { ApiError } from './ApiClient';
 
 const UPLOAD_TIMEOUT_MS = 600000;
 const CONNECT_TIMEOUT_MS = 8000;
-const UNREACHABLE = 'Сервер недоступен. Проверьте адрес в настройках сервера.';
+const UNREACHABLE = t('Сервер недоступен. Проверьте адрес в настройках сервера.');
 
 export function submissionKey(): string {
   return util.generateRandomUUID(false);
@@ -55,32 +56,32 @@ const VENDOR_LABELS: Map<string, string> = new Map<string, string>([
   ['rossko', 'Rossko'], ['alatrade', 'Alatrade'], ['shatem', 'Shatem'], ['autotrade', 'Autotrade']
 ]);
 const ORDER_STATE_LABELS: Map<string, string> = new Map<string, string>([
-  ['pending', 'Запрос · не закуплено'], ['ordered', 'Заказано у поставщика'], ['in_transit', 'В пути'],
-  ['partial', 'Частично получено'], ['received', 'Получено']
+  ['pending', t('Запрос · не закуплено')], ['ordered', t('Заказано у поставщика')], ['in_transit', t('В пути')],
+  ['partial', t('Частично получено')], ['received', t('Получено')]
 ]);
 const PAYMENT_LABELS: Map<string, string> = new Map<string, string>([
-  ['unpaid', 'Не оплачено'], ['partial', 'Частично оплачено'], ['paid', 'Оплачено'], ['visit', 'В счёте ремонта']
+  ['unpaid', t('Не оплачено')], ['partial', t('Частично оплачено')], ['paid', t('Оплачено')], ['visit', t('В счёте ремонта')]
 ]);
 const ORIGIN_LABELS: Map<string, string> = new Map<string, string>([
-  ['cart', 'Корзина'], ['maxibot', 'Maxibot'], ['admin', 'Администратор'], ['repair', 'Ремонтный центр'],
-  ['unknown', 'Источник не записан']
+  ['cart', t('Корзина')], ['maxibot', 'Maxibot'], ['admin', t('Администратор')], ['repair', t('Ремонтный центр')],
+  ['unknown', t('Источник не записан')]
 ]);
 const LINE_LABELS: Map<string, string> = new Map<string, string>([
-  ['pending', 'Запрос · не закуплено'], ['ordered', 'Заказано у поставщика'], ['shipped', 'В пути'],
-  ['received', 'Получено'], ['installed', 'Установлено']
+  ['pending', t('Запрос · не закуплено')], ['ordered', t('Заказано у поставщика')], ['shipped', t('В пути')],
+  ['received', t('Получено')], ['installed', t('Установлено')]
 ]);
 const CARD_STATUS_LABELS: Map<string, string> = new Map<string, string>([
-  ['awaiting_intake', 'Ожидает приёмки'], ['late_intake', 'Опаздывает к записи'], ['inspection', 'Осмотр и диагностика'],
-  ['awaiting_delivery', 'Деталь в пути'], ['sourcing', 'Подбор деталей'], ['planned', 'Работы запланированы'],
-  ['working', 'Работа выполняется'], ['quality_check', 'Проверка качества'],
-  ['handover', 'Клиент уведомлён — ожидает выдачи']
+  ['awaiting_intake', t('Ожидает приёмки')], ['late_intake', t('Опаздывает к записи')], ['inspection', t('Осмотр и диагностика')],
+  ['awaiting_delivery', t('Деталь в пути')], ['sourcing', t('Подбор деталей')], ['planned', t('Работы запланированы')],
+  ['working', t('Работа выполняется')], ['quality_check', t('Проверка качества')],
+  ['handover', t('Клиент уведомлён — ожидает выдачи')]
 ]);
 const ENTRY_LABELS: Map<string, string> = new Map<string, string>([
-  ['assigned', 'Назначено'], ['in_progress', 'В работе'], ['paused', 'Приостановлено'], ['completed', 'Завершено']
+  ['assigned', t('Назначено')], ['in_progress', t('В работе')], ['paused', t('Приостановлено')], ['completed', t('Завершено')]
 ]);
 
 export function vendorLabel(code: string): string {
-  return code === '' ? 'Источник не указан' : (VENDOR_LABELS.get(code.toLowerCase()) ?? code);
+  return code === '' ? t('Источник не указан') : (VENDOR_LABELS.get(code.toLowerCase()) ?? code);
 }
 
 export function orderStateLabel(state: string): string {

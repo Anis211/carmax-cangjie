@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { api } from '../../core/ApiClient';
 import { errorText, submissionKey } from '../../core/AdminApi';
 import { EndConfirmation, EndResult, SessionEvent, SessionPage, WarningBucket } from '../../core/RepairModels';
@@ -13,18 +14,18 @@ import { SessionParts } from './SessionParts';
 import { SessionPayments } from './SessionPayments';
 
 const TABS: ChipOption[] = [
-  { id: 'feed', label: 'Лента' }, { id: 'works', label: 'Работы' }, { id: 'parts', label: 'Запчасти' },
-  { id: 'payments', label: 'Оплата' }, { id: 'end', label: 'Завершить' }
+  { id: 'feed', label: t('Лента') }, { id: 'works', label: t('Работы') }, { id: 'parts', label: t('Запчасти') },
+  { id: 'payments', label: t('Оплата') }, { id: 'end', label: t('Завершить') }
 ];
 
 const EVENT_LABELS: Map<string, string> = new Map<string, string>([
-  ['session_started', 'Визит начат'], ['worker_assigned', 'Назначен мастер'], ['box_assigned', 'Бокс назначен'],
-  ['repair_work_logged', 'Работа записана'], ['repair_work_notified', 'Клиент уведомлён о работе'],
-  ['repair_work_cost_corrected', 'Стоимость работы исправлена'], ['admin_note', 'Заметка администратора'],
-  ['session_ended', 'Визит завершён'], ['pickup_notification_sent', 'Клиент уведомлён о выдаче'],
-  ['part_order_attached', 'Заказ привязан к визиту'], ['part_order_detached', 'Заказ отвязан от визита'],
-  ['shop_parts_needed', 'Нужны детали со склада'], ['worker_report', 'Отчёт мастера'],
-  ['part_marked_reusable', 'Старая деталь подходит'], ['part_manual_sourcing_noted', 'Деталь ищем вручную']
+  ['session_started', t('Визит начат')], ['worker_assigned', t('Назначен мастер')], ['box_assigned', t('Бокс назначен')],
+  ['repair_work_logged', t('Работа записана')], ['repair_work_notified', t('Клиент уведомлён о работе')],
+  ['repair_work_cost_corrected', t('Стоимость работы исправлена')], ['admin_note', t('Заметка администратора')],
+  ['session_ended', t('Визит завершён')], ['pickup_notification_sent', t('Клиент уведомлён о выдаче')],
+  ['part_order_attached', t('Заказ привязан к визиту')], ['part_order_detached', t('Заказ отвязан от визита')],
+  ['shop_parts_needed', t('Нужны детали со склада')], ['worker_report', t('Отчёт мастера')],
+  ['part_marked_reusable', t('Старая деталь подходит')], ['part_manual_sourcing_noted', t('Деталь ищем вручную')]
 ]);
 
 function eventText(event: SessionEvent): string {
@@ -40,7 +41,7 @@ function eventText(event: SessionEvent): string {
     parts.push(`${payload['cost']} ₸`);
   }
   if (typeof payload['boxNumber'] === 'number') {
-    parts.push(`бокс ${payload['boxNumber']}`);
+    parts.push(t('бокс {0}', payload['boxNumber']));
   }
   return parts.join(' · ');
 }
@@ -137,17 +138,17 @@ export struct RepairSession {
   @Builder
   feed(page: SessionPage) {
     Row({ space: GAP }) {
-      TextInput({ placeholder: 'Заметка для команды', text: this.note }).layoutWeight(1).onChange((value: string) => {
+      TextInput({ placeholder: t('Заметка для команды'), text: this.note }).layoutWeight(1).onChange((value: string) => {
         this.note = value;
       })
-      Text('Добавить').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+      Text(t('Добавить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
         .enabled(this.note.trim() !== '').onClick(() => this.addNote())
     }
     .width('100%')
     ForEach(page.events.slice().reverse(), (event: SessionEvent) => {
       Column({ space: 2 }) {
         Row({ space: GAP }) {
-          Text(EVENT_LABELS.get(event.type) ?? (event.direction === 'client' ? 'Сообщение клиента' : event.type))
+          Text(EVENT_LABELS.get(event.type) ?? (event.direction === 'client' ? t('Сообщение клиента') : event.type))
             .fontSize(CAPTION_SIZE).fontColor(event.direction === 'client' ? toneText('info') : $r('app.color.muted'))
           Blank()
           Text(formatDateTime(event.createdAt)).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
@@ -165,32 +166,32 @@ export struct RepairSession {
   @Builder
   ending(page: SessionPage) {
     if (page.session.status !== 'active') {
-      caption(`Визит завершён ${formatDateTime(page.session.endedAt)}`)
-      caption(page.session.pickup.status === 'notified' ? 'Клиент уведомлён о выдаче' : 'Уведомление о выдаче не отправлено')
+      caption(t('Визит завершён {0}', formatDateTime(page.session.endedAt)))
+      caption(page.session.pickup.status === 'notified' ? t('Клиент уведомлён о выдаче') : t('Уведомление о выдаче не отправлено'))
       if (page.session.pickup.status !== 'notified') {
-        AppButton({ label: 'Отправить уведомление ещё раз', secondary: true, loading: this.busy,
+        AppButton({ label: t('Отправить уведомление ещё раз'), secondary: true, loading: this.busy,
           action: () => this.finish('retry_notification') })
       }
     } else if (this.confirm === null) {
-      AppButton({ label: 'Подготовить завершение', loading: this.busy, action: () => this.prepareEnd() })
+      AppButton({ label: t('Подготовить завершение'), loading: this.busy, action: () => this.prepareEnd() })
     } else {
       Card() {
         Text(`${this.confirm.clientName} · ${this.confirm.carLabel} ${this.confirm.plate}`).fontSize(BODY_SIZE)
           .fontColor($r('app.color.copy'))
         if (this.confirm.payment !== null) {
-          caption(`К оплате: ${formatMoney(this.confirm.payment.outstanding)} из ${formatMoney(this.confirm.payment.total)}`)
+          caption(t('К оплате: {0} из {1}', formatMoney(this.confirm.payment.outstanding), formatMoney(this.confirm.payment.total)))
         }
-        ForEach([warningLine('Ждём ответа клиента', this.confirm.warnings.pendingClientReply),
-          warningLine('Ждут решения', this.confirm.warnings.pendingAdminDecisions),
-          warningLine('Клиент выбирает аналог', this.confirm.warnings.pendingAnalogChoices)]
+        ForEach([warningLine(t('Ждём ответа клиента'), this.confirm.warnings.pendingClientReply),
+          warningLine(t('Ждут решения'), this.confirm.warnings.pendingAdminDecisions),
+          warningLine(t('Клиент выбирает аналог'), this.confirm.warnings.pendingAnalogChoices)]
           .filter((line: string) => line !== ''), (line: string) => {
           Text(line).fontSize(CAPTION_SIZE).fontColor(toneText('warning'))
         }, (line: string) => line)
-        AppButton({ label: 'Завершить визит и уведомить клиента', loading: this.busy, action: () => this.finish('end') })
+        AppButton({ label: t('Завершить визит и уведомить клиента'), loading: this.busy, action: () => this.finish('end') })
       }
     }
     if (this.pickup !== '') {
-      caption(this.pickup === 'notified' ? 'Уведомление о выдаче отправлено' : 'Уведомление не доставлено — повторите')
+      caption(this.pickup === 'notified' ? t('Уведомление о выдаче отправлено') : t('Уведомление не доставлено — повторите'))
     }
   }
 
@@ -200,12 +201,12 @@ export struct RepairSession {
         Column({ space: GAP }) {
           if (this.page !== null) {
             Text(plateLine(this.page.session)).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-            caption(`${this.page.session.client.name ?? 'Клиент'}${this.page.session.client.phone !== null ?
+            caption(`${this.page.session.client.name ?? t('Клиент')}${this.page.session.client.phone !== null ?
               ` · ${this.page.session.client.phone}` : ''}`)
             Row({ space: GAP }) {
-              metric(this.page.session.payment !== null ? formatMoney(this.page.session.payment.total) : '—', 'Итого')
-              metric(this.page.session.payment !== null ? formatMoney(this.page.session.payment.outstanding) : '—', 'К оплате')
-              metric(this.page.session.boxNumber !== null ? `${this.page.session.boxNumber}` : '—', 'Бокс')
+              metric(this.page.session.payment !== null ? formatMoney(this.page.session.payment.total) : '—', t('Итого'))
+              metric(this.page.session.payment !== null ? formatMoney(this.page.session.payment.outstanding) : '—', t('К оплате'))
+              metric(this.page.session.boxNumber !== null ? `${this.page.session.boxNumber}` : '—', t('Бокс'))
             }
             ChipRow({ options: TABS, selected: this.tab, onSelect: (id: string) => {
               this.tab = id;
@@ -234,7 +235,7 @@ export struct RepairSession {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title('Визит')
+    .title(t('Визит'))
     .backgroundColor($r('app.color.ground'))
   }
 }

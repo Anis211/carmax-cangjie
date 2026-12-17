@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { api } from '../../core/ApiClient';
 import { cardStatusLabel, errorText, lineLabel, submissionKey } from '../../core/AdminApi';
@@ -48,7 +49,7 @@ export struct AdminRepairs {
     try {
       const body: AssignBody = { submissionKey: submissionKey(), action: action, sessionId: card.sessionId, workerId: worker.id };
       await api<Object>('POST', '/api/admin/workspace/repairs', body as Object as Record<string, Object>);
-      promptAction.showToast({ message: action === 'assign_worker' ? `Назначен: ${worker.name}` : `Подключён: ${worker.name}` });
+      promptAction.showToast({ message: action === 'assign_worker' ? t('Назначен: {0}', worker.name) : t('Подключён: {0}', worker.name) });
       await this.load();
     } catch (e) {
       this.error = errorText(e);
@@ -63,19 +64,19 @@ export struct AdminRepairs {
   workerSheet() {
     Scroll() {
       Column({ space: GAP }) {
-        Text(this.target !== null ? `Мастер для ${this.target.ref}` : '').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold)
+        Text(this.target !== null ? t('Мастер для {0}', this.target.ref) : '').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.copy'))
         ForEach((this.board?.workers ?? []).filter((worker: WorkerLoad) => !worker.archived), (worker: WorkerLoad) => {
           Row({ space: GAP }) {
             Column({ space: 2 }) {
               Text(worker.name).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
-              caption(`${worker.speciality} · ремонтов ${worker.activeRepairs}`)
+              caption(t('{0} · ремонтов {1}', worker.speciality, worker.activeRepairs))
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
-            Text('Назначить').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+            Text(t('Назначить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
               .onClick(() => this.assign('assign_worker', worker))
-            Text('В помощь').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+            Text(t('В помощь')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
               .onClick(() => this.assign('share_worker', worker))
           }
           .width('100%')
@@ -91,9 +92,9 @@ export struct AdminRepairs {
     Card() {
       Row({ space: GAP }) {
         Column({ space: 2 }) {
-          Text(`${card.ref}${card.box !== null ? ` · бокс ${card.box}` : ''}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold)
+          Text(`${card.ref}${card.box !== null ? t(' · бокс {0}', card.box) : ''}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.copy'))
-          caption(`${card.vehicle.label ?? 'Автомобиль'}${card.vehicle.plate !== null ? ` · ${card.vehicle.plate}` : ''}`)
+          caption(`${card.vehicle.label ?? t('Автомобиль')}${card.vehicle.plate !== null ? ` · ${card.vehicle.plate}` : ''}`)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -101,19 +102,19 @@ export struct AdminRepairs {
           .fontColor(toneText(card.status === 'late_intake' ? 'danger' : 'info'))
       }
       .width('100%')
-      caption(`${card.customer.name ?? 'Клиент'}${card.customer.phone !== null ? ` · ${card.customer.phone}` : ''}`)
+      caption(`${card.customer.name ?? t('Клиент')}${card.customer.phone !== null ? ` · ${card.customer.phone}` : ''}`)
       caption(card.reason)
       if (card.dueAt !== null && card.sessionId === null) {
-        caption(`Запись на ${formatDateTime(card.dueAt)}`)
+        caption(t('Запись на {0}', formatDateTime(card.dueAt)))
       }
       if (card.worker !== null) {
-        caption(`Мастер: ${card.worker.name}${card.crew.length > 0 ? ` + ${card.crew.map((m: BoardWorker) => m.name).join(', ')}` : ''}`)
+        caption(t('Мастер: {0}{1}', card.worker.name, card.crew.length > 0 ? ` + ${card.crew.map((m: BoardWorker) => m.name).join(', ')}` : ''))
       }
       ForEach(card.parts.filter((part: BoardPart) => part.flags.blocking), (part: BoardPart) => {
         Text(`${part.name} · ${lineLabel(part.status)}`).fontSize(CAPTION_SIZE).fontColor(toneText('danger'))
       }, (part: BoardPart) => `${part.id}`)
       if (card.sessionStatus === 'active') {
-        Text(card.worker === null ? 'Назначить мастера ›' : 'Сменить или добавить мастера ›').fontSize(CAPTION_SIZE)
+        Text(card.worker === null ? t('Назначить мастера ›') : t('Сменить или добавить мастера ›')).fontSize(CAPTION_SIZE)
           .fontColor($r('app.color.accent_text')).onClick(() => {
             this.target = card;
             this.picking = true;
@@ -133,7 +134,7 @@ export struct AdminRepairs {
                 ForEach(this.board.bays, (bay: BoardBay) => {
                   Column({ space: 2 }) {
                     Text(bay.name).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
-                    Text(bay.cardId === null ? 'свободен' : (this.board?.cards.find((card: BoardCard) => card.id === bay.cardId)?.ref ?? ''))
+                    Text(bay.cardId === null ? t('свободен') : (this.board?.cards.find((card: BoardCard) => card.id === bay.cardId)?.ref ?? ''))
                       .fontSize(BODY_SIZE).fontColor(bay.conflict ? toneText('danger') : $r('app.color.copy'))
                   }
                   .layoutWeight(1)
@@ -141,7 +142,7 @@ export struct AdminRepairs {
               }
               .width('100%')
               if (this.board.staleScheduled > 0) {
-                caption(`Записи в прошлом без приёмки: ${this.board.staleScheduled}`)
+                caption(t('Записи в прошлом без приёмки: {0}', this.board.staleScheduled))
               }
               ForEach(this.board.columns, (column: BoardColumn) => {
                 Column({ space: GAP }) {
@@ -165,7 +166,7 @@ export struct AdminRepairs {
       .onRefreshing(() => this.load())
       .bindSheet($$this.picking, this.workerSheet(), { detents: [SheetSize.MEDIUM, SheetSize.LARGE] })
     }
-    .title('Работы в процессе')
+    .title(t('Работы в процессе'))
     .backgroundColor($r('app.color.ground'))
   }
 }

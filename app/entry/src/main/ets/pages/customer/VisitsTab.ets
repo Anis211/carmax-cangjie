@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { RepairWork, Visit } from '../../core/Models';
 import { carTitle, formatDate, formatMoney } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, GAP, KICKER_SIZE, TITLE_SIZE } from '../../core/Theme';
@@ -12,14 +13,14 @@ export struct VisitsTab {
 
   build() {
     Column({ space: GAP }) {
-      Text('Записи').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
-      Text(`Визиты · ${this.visits.length}`).fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold)
+      Text(t('Записи')).fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
+      Text(t('Визиты · {0}', this.visits.length)).fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.copy'))
-      Text('Все записи, оформленные на сайте или в чате Maxibot, вместе с согласованными работами.')
+      Text(t('Все записи, оформленные на сайте или в чате Maxibot, вместе с согласованными работами.'))
         .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       if (this.visits.length === 0) {
-        EmptyState({ title: 'Запланированных визитов пока нет',
-          text: 'Попросите Maxibot записать вас на ремонт — запись и согласованные работы появятся здесь.' })
+        EmptyState({ title: t('Запланированных визитов пока нет'),
+          text: t('Попросите Maxibot записать вас на ремонт — запись и согласованные работы появятся здесь.') })
       }
       ForEach(this.visits, (visit: Visit) => {
         Card() {
@@ -29,10 +30,10 @@ export struct VisitsTab {
             StatusPill({ status: visit.status })
           }
           .width('100%')
-          Text(`${carTitle(visit.client_car_make, visit.client_car_model, visit.client_car_vin ?? 'Не указано')} · ` +
-            `Итого ${formatMoney(visit.cost)}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
+          Text(`${carTitle(visit.client_car_make, visit.client_car_model, visit.client_car_vin ?? t('Не указано'))} · ` +
+            t('Итого {0}', formatMoney(visit.cost))).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
           if (visit.list_cost !== null) {
-            DiscountLine({ listTotal: visit.list_cost, label: `Скидка по карте (${visit.discount_percent}%)`,
+            DiscountLine({ listTotal: visit.list_cost, label: t('Скидка по карте ({0}%)', visit.discount_percent),
               saved: visit.discount_saved })
           }
           ForEach(visit.works, (work: RepairWork) => {
@@ -43,7 +44,7 @@ export struct VisitsTab {
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
-              Text(work.cost_status === 'pending' ? 'Цена уточняется' : formatMoney(work.cost))
+              Text(work.cost_status === 'pending' ? t('Цена уточняется') : formatMoney(work.cost))
                 .fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
             }
             .width('100%')

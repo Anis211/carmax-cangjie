@@ -1,3 +1,4 @@
+import { t } from '../core/I18n';
 import { AppButton } from '../components/AppButton';
 import { Card } from '../components/Card';
 import {
@@ -24,23 +25,23 @@ interface Path {
 }
 
 const STAGES: Stage[] = [
-  { title: 'Запрос', text: 'Опишите, что случилось или какая деталь нужна, на сайте или в Telegram.' },
-  { title: 'Автомобиль', text: 'Подбор идёт по VIN или данным машины, поэтому совместимость проверяется сразу.' },
-  { title: 'Поиск', text: 'Наличие и цены берутся из каталогов поставщиков в момент запроса.' },
-  { title: 'Заказ или запись', text: 'Вы оформляете заказ запчастей или записываетесь на ремонт. Решаете вы.' },
-  { title: 'Выдача', text: 'Сервис согласует с вами детали, ведёт ремонт и сообщает, когда машина готова.' }
+  { title: t('Запрос'), text: t('Опишите, что случилось или какая деталь нужна, на сайте или в Telegram.') },
+  { title: t('Автомобиль'), text: t('Подбор идёт по VIN или данным машины, поэтому совместимость проверяется сразу.') },
+  { title: t('Поиск'), text: t('Наличие и цены берутся из каталогов поставщиков в момент запроса.') },
+  { title: t('Заказ или запись'), text: t('Вы оформляете заказ запчастей или записываетесь на ремонт. Решаете вы.') },
+  { title: t('Выдача'), text: t('Сервис согласует с вами детали, ведёт ремонт и сообщает, когда машина готова.') }
 ];
 
 const PATHS: Path[] = [
   {
-    kicker: 'Запчасти', title: 'Нужна деталь', cta: 'Открыть каталог', target: 'Catalog',
-    points: ['Совместимость по VIN, а не по фотографии', 'Варианты от разных поставщиков рядом',
-      'Заказ и его статус в личном кабинете']
+    kicker: t('Запчасти'), title: t('Нужна деталь'), cta: t('Открыть каталог'), target: 'Catalog',
+    points: [t('Совместимость по VIN, а не по фотографии'), t('Варианты от разных поставщиков рядом'),
+      t('Заказ и его статус в личном кабинете')]
   },
   {
-    kicker: 'Ремонт', title: 'Нужен сервис', cta: 'Войти и записаться', target: 'SignIn',
-    points: ['Запись в сервис из кабинета или чата', 'Запчасти согласуются с вами до установки',
-      'Ход ремонта онлайн и в Telegram']
+    kicker: t('Ремонт'), title: t('Нужен сервис'), cta: t('Войти и записаться'), target: 'SignIn',
+    points: [t('Запись в сервис из кабинета или чата'), t('Запчасти согласуются с вами до установки'),
+      t('Ход ремонта онлайн и в Telegram')]
   }
 ];
 
@@ -63,17 +64,16 @@ export struct Landing {
   @Builder
   hero() {
     Column({ space: GAP }) {
-      Text('Carmax · Астана').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
-      Text('Подбор запчастей и ремонт — в одном месте.')
+      Text(t('Carmax · Астана')).fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
+      Text(t('Подбор запчастей и ремонт — в одном месте.'))
         .fontSize(TITLE_SIZE)
         .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.copy'))
-      Text('Опишите задачу Maxibot. Он определит автомобиль, найдёт подходящие запчасти у поставщиков и поможет ' +
-        'оформить заказ или записаться в сервис.')
+      Text(t('Опишите задачу Maxibot. Он определит автомобиль, найдёт подходящие запчасти у поставщиков и поможет оформить заказ или записаться в сервис.'))
         .fontSize(BODY_SIZE)
         .fontColor($r('app.color.muted'))
       Row({ space: GAP }) {
-        Text('Чем\nпомочь?')
+        Text(t('Чем\nпомочь?'))
           .fontSize(CAPTION_SIZE)
           .fontColor($r('app.color.copy'))
           .padding(10)
@@ -88,9 +88,9 @@ export struct Landing {
       }
       .width('100%')
       .justifyContent(FlexAlign.Center)
-      AppButton({ label: 'Войти или создать аккаунт', action: () => this.nav.pushPath({ name: 'SignIn' }) })
-      AppButton({ label: 'Каталог запчастей', secondary: true, action: () => this.nav.pushPath({ name: 'Catalog' }) })
-      AppButton({ label: 'Личный кабинет', secondary: true, action: () => AppStorage.setOrCreate('home', 'Guest') })
+      AppButton({ label: t('Войти или создать аккаунт'), action: () => this.nav.pushPath({ name: 'SignIn' }) })
+      AppButton({ label: t('Каталог запчастей'), secondary: true, action: () => this.nav.pushPath({ name: 'Catalog' }) })
+      AppButton({ label: t('Личный кабинет'), secondary: true, action: () => AppStorage.setOrCreate('home', 'Guest') })
     }
     .alignItems(HorizontalAlign.Start)
   }
@@ -98,8 +98,8 @@ export struct Landing {
   @Builder
   stages() {
     Card() {
-      Text('Как это работает').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
-      Text('Один путь от вопроса до выдачи').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold)
+      Text(t('Как это работает')).fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
+      Text(t('Один путь от вопроса до выдачи')).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.copy'))
       ForEach(STAGES, (stage: Stage, index: number) => {
         Row({ space: GAP }) {
@@ -150,7 +150,7 @@ export struct Landing {
               this.path(path)
             }.transition(this.enter(index + 2))
           }, (path: Path) => path.title)
-          Button('Настройки сервера', { type: ButtonType.Normal })
+          Button(t('Настройки сервера'), { type: ButtonType.Normal })
             .backgroundColor(Color.Transparent)
             .fontSize(CAPTION_SIZE)
             .fontColor($r('app.color.muted'))

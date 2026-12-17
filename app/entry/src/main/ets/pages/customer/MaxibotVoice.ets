@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
 import { media } from '@kit.MediaKit';
 import { fileIo } from '@kit.CoreFileKit';
@@ -23,11 +24,11 @@ const ORB_GROWTH = 0.6;
 const ICON_SIZE = 20;
 const ORB_SIZE = 64;
 
-export const VOICE_TOO_SHORT = 'Удерживайте кнопку, чтобы записать голосовое сообщение.';
-const VOICE_EMPTY = 'Запись оказалась пустой. Попробуйте ещё раз.';
-const VOICE_FAILED = 'Не удалось записать голосовое сообщение. Попробуйте ещё раз.';
-const VOICE_DENIED = 'Доступ к микрофону запрещён. Разрешите его, чтобы отправлять голосовые сообщения.';
-const VOICE_UNHEARD = 'Не удалось распознать голос. Попробуйте ещё раз.';
+export const VOICE_TOO_SHORT = t('Удерживайте кнопку, чтобы записать голосовое сообщение.');
+const VOICE_EMPTY = t('Запись оказалась пустой. Попробуйте ещё раз.');
+const VOICE_FAILED = t('Не удалось записать голосовое сообщение. Попробуйте ещё раз.');
+const VOICE_DENIED = t('Доступ к микрофону запрещён. Разрешите его, чтобы отправлять голосовые сообщения.');
+const VOICE_UNHEARD = t('Не удалось распознать голос. Попробуйте ещё раз.');
 
 export interface VoiceTake {
   text: string;
@@ -296,7 +297,7 @@ export struct MaxibotVoiceButton {
     Row({ space: 8 }) {
       if (this.recording) {
         Text(formatRecordingTime(this.elapsed)).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text'))
-        Text(this.locked ? 'Запись без рук' : (this.drag === 'cancel' ? 'Отпустите для отмены' : '← отмена   ↑ закрепить'))
+        Text(this.locked ? t('Запись без рук') : (this.drag === 'cancel' ? t('Отпустите для отмены') : t('← отмена   ↑ закрепить')))
           .fontSize(CAPTION_SIZE)
           .fontColor($r('app.color.muted'))
           .layoutWeight(1)
@@ -307,7 +308,7 @@ export struct MaxibotVoiceButton {
           .width(CONTROL_HEIGHT)
           .height(CONTROL_HEIGHT)
           .backgroundColor(Color.Transparent)
-          .accessibilityText('Отменить запись')
+          .accessibilityText(t('Отменить запись'))
           .onClick(() => this.finish(true))
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.paperplane')).fontSize(ICON_SIZE).fontColor([$r('app.color.on_accent')])
@@ -315,7 +316,7 @@ export struct MaxibotVoiceButton {
           .width(CONTROL_HEIGHT)
           .height(CONTROL_HEIGHT)
           .backgroundColor($r('app.color.accent'))
-          .accessibilityText('Закончить запись')
+          .accessibilityText(t('Закончить запись'))
           .onClick(() => this.finish(false))
         }
       }
@@ -334,7 +335,7 @@ export struct MaxibotVoiceButton {
         .borderRadius(CONTROL_HEIGHT / 2)
         .backgroundColor(this.recording ? Color.Transparent : $r('app.color.accent'))
         .opacity(this.disabled ? 0.4 : 1)
-        .accessibilityText(this.recording ? 'Идёт запись' : (this.processing ? 'Расшифровка записи' : 'Голосовой ввод'))
+        .accessibilityText(this.recording ? t('Идёт запись') : (this.processing ? t('Расшифровка записи') : t('Голосовой ввод')))
         .onTouch((event: TouchEvent) => this.touched(event))
       }
     }

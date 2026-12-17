@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { api } from '../../core/ApiClient';
 import { errorText, lineLabel, vendorLabel } from '../../core/AdminApi';
 import { AttentionItem, Dashboard, ProcurementLine, SupplierStatus, WorkerLoad } from '../../core/AdminModels';
@@ -11,7 +12,7 @@ const ATTENTION_PAGES: Map<string, string> = new Map<string, string>([
   ['procurement', 'AdminOrders'], ['repairs', 'AdminRepairs']
 ]);
 const SESSION_LABELS: Map<string, string> = new Map<string, string>([
-  ['active', 'сессия активна'], ['expired', 'сессия истекла'], ['unknown', 'срок неизвестен'], ['none', 'нет входа']
+  ['active', t('сессия активна')], ['expired', t('сессия истекла')], ['unknown', t('срок неизвестен')], ['none', t('нет входа')]
 ]);
 
 @Component
@@ -45,25 +46,25 @@ export struct AdminDashboard {
             errorLine(this.error)
             if (this.data !== null) {
               Row({ space: GAP }) {
-                metric(`${this.data.metrics.inRepair.count}`, `в ремонте · боксов ${this.data.metrics.inRepair.bays}/${this.data.metrics.inRepair.bayTotal}`)
-                metric(`${this.data.metrics.awaitingParts.count}`, `ждут запчасти · просрочено ${this.data.metrics.awaitingParts.overdueLines}`)
+                metric(`${this.data.metrics.inRepair.count}`, t('в ремонте · боксов {0}/{1}', this.data.metrics.inRepair.bays, this.data.metrics.inRepair.bayTotal))
+                metric(`${this.data.metrics.awaitingParts.count}`, t('ждут запчасти · просрочено {0}', this.data.metrics.awaitingParts.overdueLines))
               }
               .width('100%')
               Row({ space: GAP }) {
-                metric(`${this.data.metrics.inTransit.lines}`, `в пути · ${formatMoney(this.data.metrics.inTransit.value)}`)
-                metric(`${this.data.metrics.ready.count}`, `готово к выдаче · выдано сегодня ${this.data.metrics.ready.endedToday}`)
+                metric(`${this.data.metrics.inTransit.lines}`, t('в пути · {0}', formatMoney(this.data.metrics.inTransit.value)))
+                metric(`${this.data.metrics.ready.count}`, t('готово к выдаче · выдано сегодня {0}', this.data.metrics.ready.endedToday))
               }
               .width('100%')
               Row({ space: GAP }) {
                 metric(formatMoney(this.data.metrics.revenueToday.total),
-                  `выручка сегодня · запчасти ${formatMoney(this.data.metrics.revenueToday.parts)}`)
+                  t('выручка сегодня · запчасти {0}', formatMoney(this.data.metrics.revenueToday.parts)))
                 metric(formatMoney(this.data.metrics.receivable.outstanding),
-                  `долг клиентов · ${this.data.metrics.receivable.customers} клиентов`)
+                  t('долг клиентов · {0} клиентов', this.data.metrics.receivable.customers))
               }
               .width('100%')
-              sectionTitle('Требует внимания')
+              sectionTitle(t('Требует внимания'))
               if (this.data.attention.length === 0) {
-                caption('Срочных задач нет.')
+                caption(t('Срочных задач нет.'))
               }
               ForEach(this.data.attention, (item: AttentionItem) => {
                 Column() {
@@ -81,11 +82,11 @@ export struct AdminDashboard {
                 })
               }, (item: AttentionItem) => item.id)
               if (this.data.staleScheduled > 0) {
-                caption(`Записи в прошлом без приёмки: ${this.data.staleScheduled}`)
+                caption(t('Записи в прошлом без приёмки: {0}', this.data.staleScheduled))
               }
-              sectionTitle('Поступает сегодня')
+              sectionTitle(t('Поступает сегодня'))
               if (this.data.arriving.length === 0) {
-                caption('На сегодня поставок нет.')
+                caption(t('На сегодня поставок нет.'))
               }
               ForEach(this.data.arriving, (line: ProcurementLine) => {
                 Card() {
@@ -93,19 +94,19 @@ export struct AdminDashboard {
                   caption(`${lineLabel(line.status)} · ${vendorLabel(line.supplier)} · ${formatDateTime(line.eta)} · ${line.customer.name}`)
                 }
               }, (line: ProcurementLine) => `${line.id}`)
-              sectionTitle('Мастера')
+              sectionTitle(t('Мастера'))
               ForEach(this.data.workers.filter((worker: WorkerLoad) => !worker.archived), (worker: WorkerLoad) => {
                 Row() {
                   Text(worker.name).fontSize(BODY_SIZE).fontColor($r('app.color.copy')).layoutWeight(1)
-                  caption(`ремонтов ${worker.activeRepairs} · работ ${worker.worksInProgress}`)
+                  caption(t('ремонтов {0} · работ {1}', worker.activeRepairs, worker.worksInProgress))
                 }
                 .width('100%')
               }, (worker: WorkerLoad) => `${worker.id}`)
-              sectionTitle('Поставщики')
+              sectionTitle(t('Поставщики'))
               ForEach(this.data.suppliers, (supplier: SupplierStatus) => {
                 Row() {
                   Text(vendorLabel(supplier.code)).fontSize(BODY_SIZE).fontColor($r('app.color.copy')).layoutWeight(1)
-                  caption(`${SESSION_LABELS.get(supplier.session.state) ?? supplier.session.state} · строк сегодня ${supplier.linesToday}`)
+                  caption(t('{0} · строк сегодня {1}', SESSION_LABELS.get(supplier.session.state) ?? supplier.session.state, supplier.linesToday))
                 }
                 .width('100%')
               }, (supplier: SupplierStatus) => supplier.code)
@@ -119,7 +120,7 @@ export struct AdminDashboard {
       }
       .onRefreshing(() => this.load())
     }
-    .title('Главная')
+    .title(t('Главная'))
     .backgroundColor($r('app.color.ground'))
   }
 }

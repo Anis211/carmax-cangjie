@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { fileIo } from '@kit.CoreFileKit';
@@ -15,10 +16,10 @@ import { authedPixels } from '../../components/HomeShowcase';
 
 const POSTER_QUALITY = 90;
 const STORY_STATUS: Map<string, string> = new Map<string, string>([
-  ['draft', 'Черновик'], ['processing', 'Готовится к показу'], ['ready', 'Готово'], ['published', 'Опубликовано'],
-  ['failed', 'Ошибка']
+  ['draft', t('Черновик')], ['processing', t('Готовится к показу')], ['ready', t('Готово')], ['published', t('Опубликовано')],
+  ['failed', t('Ошибка')]
 ]);
-const TABS: ChipOption[] = [{ id: 'stories', label: 'Истории' }, { id: 'banners', label: 'Баннеры главной' }];
+const TABS: ChipOption[] = [{ id: 'stories', label: t('Истории') }, { id: 'banners', label: t('Баннеры главной') }];
 
 interface KeyBody {
   submissionKey: string;
@@ -145,7 +146,7 @@ export struct AdminMedia {
   newStory(): void {
     const body: TitleBody = { submissionKey: submissionKey(), title: '' };
     this.step(() => api<Object>('POST', '/api/admin/workspace/stories', body as Object as Record<string, Object>),
-      'История создана — загрузите видео');
+      t('История создана — загрузите видео'));
   }
 
   uploadVideo(story: AdminStory): void {
@@ -156,7 +157,7 @@ export struct AdminMedia {
       }
       return putBytes<StoryResult>(withQuery(`/api/admin/workspace/stories/${story.id}/video`,
         [['submissionKey', submissionKey()], ['name', uri.split('/').pop() ?? '']]), readAll(uri), 'video/mp4');
-    }, 'Видео загружено');
+    }, t('Видео загружено'));
   }
 
   uploadPoster(story: AdminStory): void {
@@ -167,31 +168,31 @@ export struct AdminMedia {
       }
       return putBytes<StoryResult>(withQuery(`/api/admin/workspace/stories/${story.id}/poster`,
         [['submissionKey', submissionKey()]]), await jpegOf(uri), 'image/jpeg');
-    }, 'Обложка сохранена');
+    }, t('Обложка сохранена'));
   }
 
   storyAction(story: AdminStory, action: string): void {
     const body: ActionBody = { submissionKey: submissionKey(), action: action };
     this.step(() => api<Object>('PATCH', `/api/admin/workspace/stories/${story.id}`, body as Object as Record<string, Object>),
-      action === 'publish' ? 'История опубликована' : 'История снята с публикации');
+      action === 'publish' ? t('История опубликована') : t('История снята с публикации'));
   }
 
   deleteStory(story: AdminStory): void {
     const body: KeyBody = { submissionKey: submissionKey() };
     this.step(() => api<Object>('DELETE', `/api/admin/workspace/stories/${story.id}`, body as Object as Record<string, Object>),
-      'История удалена');
+      t('История удалена'));
   }
 
   bannerAction(banner: AdminBanner, action: string): void {
     const body: ActionBody = { submissionKey: submissionKey(), action: action };
     this.step(() => api<Object>('PATCH', `/api/admin/workspace/banners/${banner.id}`, body as Object as Record<string, Object>),
-      action === 'publish' ? 'Баннер опубликован' : 'Баннер снят с главной');
+      action === 'publish' ? t('Баннер опубликован') : t('Баннер снят с главной'));
   }
 
   deleteBanner(banner: AdminBanner): void {
     const body: KeyBody = { submissionKey: submissionKey() };
     this.step(() => api<Object>('DELETE', `/api/admin/workspace/banners/${banner.id}`, body as Object as Record<string, Object>),
-      'Баннер удалён');
+      t('Баннер удалён'));
   }
 
   async uploadBannerImage(): Promise<void> {
@@ -215,7 +216,7 @@ export struct AdminMedia {
     const body: BannerBody = { submissionKey: submissionKey(), title: this.title, altText: this.altText,
       destination: this.destination, desktop: { key: this.uploadedKey }, status: 'draft' };
     this.step(() => api<Object>('POST', '/api/admin/workspace/banners', body as Object as Record<string, Object>),
-      'Баннер сохранён как черновик').then(() => {
+      t('Баннер сохранён как черновик')).then(() => {
       this.creating = false;
       this.uploadedKey = '';
     });
@@ -232,24 +233,24 @@ export struct AdminMedia {
   bannerForm() {
     Scroll() {
       Column({ space: GAP }) {
-        Text('Новый баннер').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-        caption('Изображение для компьютера: от 1200×400 px, соотношение 2:1 – 3.2:1 (рекомендуем 2000×800).')
-        AppButton({ label: this.uploadedKey === '' ? 'Выбрать изображение' : 'Изображение загружено', secondary: true,
+        Text(t('Новый баннер')).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+        caption(t('Изображение для компьютера: от 1200×400 px, соотношение 2:1 – 3.2:1 (рекомендуем 2000×800).'))
+        AppButton({ label: this.uploadedKey === '' ? t('Выбрать изображение') : t('Изображение загружено'), secondary: true,
           loading: this.busy, action: () => this.uploadBannerImage() })
-        TextInput({ text: this.title, placeholder: 'Внутреннее название' }).height(CONTROL_HEIGHT).borderRadius(CONTROL_RADIUS)
+        TextInput({ text: this.title, placeholder: t('Внутреннее название') }).height(CONTROL_HEIGHT).borderRadius(CONTROL_RADIUS)
           .maxLength(80).onChange((value: string) => {
             this.title = value;
           })
-        TextInput({ text: this.altText, placeholder: 'Описание изображения' }).height(CONTROL_HEIGHT).borderRadius(CONTROL_RADIUS)
+        TextInput({ text: this.altText, placeholder: t('Описание изображения') }).height(CONTROL_HEIGHT).borderRadius(CONTROL_RADIUS)
           .maxLength(300).onChange((value: string) => {
             this.altText = value;
           })
-        caption('Куда ведёт баннер')
+        caption(t('Куда ведёт баннер'))
         ChipRow({ options: this.destinationChips(), selected: this.destination, onSelect: (id: string) => {
           this.destination = id;
         } })
         errorLine(this.error)
-        AppButton({ label: 'Сохранить', ready: this.uploadedKey !== '' && this.title !== '' && this.altText !== '',
+        AppButton({ label: t('Сохранить'), ready: this.uploadedKey !== '' && this.title !== '' && this.altText !== '',
           action: () => this.createBanner() })
       }
       .alignItems(HorizontalAlign.Start)
@@ -265,11 +266,11 @@ export struct AdminMedia {
           Image(this.pictures.get(story.posterUrl)).width(56).height(56).borderRadius(28).objectFit(ImageFit.Cover)
         }
         Column({ space: 2 }) {
-          Text(story.title ?? 'Без заголовка').fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
+          Text(story.title ?? t('Без заголовка')).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
           Text(STORY_STATUS.get(story.status) ?? story.status).fontSize(CAPTION_SIZE)
             .fontColor(toneText(story.status === 'published' ? 'success' : story.status === 'failed' ? 'danger' : 'info'))
           if (story.durationMs !== null) {
-            caption(`${Math.round(story.durationMs / 1000)} с`)
+            caption(t('{0} с', Math.round(story.durationMs / 1000)))
           }
         }
         .alignItems(HorizontalAlign.Start)
@@ -280,20 +281,20 @@ export struct AdminMedia {
         Text(story.error).fontSize(CAPTION_SIZE).fontColor(toneText('danger'))
       }
       if (story.publishRequested) {
-        caption('Опубликуется автоматически, когда видео будет готово')
+        caption(t('Опубликуется автоматически, когда видео будет готово'))
       }
       Row({ space: GAP }) {
         if (story.status !== 'published') {
-          Text(story.hasVideo ? 'Заменить видео' : 'Загрузить видео').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+          Text(story.hasVideo ? t('Заменить видео') : t('Загрузить видео')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
             .onClick(() => this.uploadVideo(story))
         }
         if (story.hasVideo) {
-          Text('Обложка').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.uploadPoster(story))
+          Text(t('Обложка')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.uploadPoster(story))
         }
-        Text(story.status === 'published' ? 'Снять' : 'Опубликовать').fontSize(CAPTION_SIZE)
+        Text(story.status === 'published' ? t('Снять') : t('Опубликовать')).fontSize(CAPTION_SIZE)
           .fontColor($r('app.color.accent_text'))
           .onClick(() => this.storyAction(story, story.status === 'published' ? 'unpublish' : 'publish'))
-        Text('Удалить').fontSize(CAPTION_SIZE).fontColor(toneText('danger')).onClick(() => this.deleteStory(story))
+        Text(t('Удалить')).fontSize(CAPTION_SIZE).fontColor(toneText('danger')).onClick(() => this.deleteStory(story))
       }
     }
   }
@@ -307,12 +308,12 @@ export struct AdminMedia {
       }
       Text(banner.title).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
       caption(`${banner.destinationLabel ?? banner.destination} · ${banner.status === 'published' ?
-        `на главной, позиция ${banner.position ?? ''}` : 'черновик'}`)
+        t('на главной, позиция {0}', banner.position ?? '') : t('черновик')}`)
       Row({ space: GAP }) {
-        Text(banner.status === 'published' ? 'Снять с главной' : 'Опубликовать').fontSize(CAPTION_SIZE)
+        Text(banner.status === 'published' ? t('Снять с главной') : t('Опубликовать')).fontSize(CAPTION_SIZE)
           .fontColor($r('app.color.accent_text'))
           .onClick(() => this.bannerAction(banner, banner.status === 'published' ? 'unpublish' : 'publish'))
-        Text('Удалить').fontSize(CAPTION_SIZE).fontColor(toneText('danger')).onClick(() => this.deleteBanner(banner))
+        Text(t('Удалить')).fontSize(CAPTION_SIZE).fontColor(toneText('danger')).onClick(() => this.deleteBanner(banner))
       }
     }
   }
@@ -327,17 +328,17 @@ export struct AdminMedia {
           errorLine(this.error)
           if (this.tab === 'stories') {
             if (!this.transcoder) {
-              caption('На сервере нет ffmpeg: загружайте MP4 с H.264/AAC.')
+              caption(t('На сервере нет ffmpeg: загружайте MP4 с H.264/AAC.'))
             }
-            AppButton({ label: 'Новая история', loading: this.busy, action: () => this.newStory() })
+            AppButton({ label: t('Новая история'), loading: this.busy, action: () => this.newStory() })
             ForEach(this.stories, (story: AdminStory) => {
               this.storyCard(story)
             }, (story: AdminStory) => `${story.id}:${story.status}:${story.posterUrl ?? ''}`)
           } else {
-            AppButton({ label: 'Новый баннер', action: () => {
+            AppButton({ label: t('Новый баннер'), action: () => {
               this.creating = true;
             } })
-            sectionTitle('Порядок на главной')
+            sectionTitle(t('Порядок на главной'))
             ForEach(this.banners, (banner: AdminBanner) => {
               this.bannerCard(banner)
             }, (banner: AdminBanner) => `${banner.id}:${banner.status}`)
@@ -350,7 +351,7 @@ export struct AdminMedia {
       .height('100%')
       .bindSheet($$this.creating, this.bannerForm(), { detents: [SheetSize.LARGE] })
     }
-    .title('Медиа')
+    .title(t('Медиа'))
     .backgroundColor($r('app.color.ground'))
   }
 }

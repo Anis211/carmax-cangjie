@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { api } from '../../core/ApiClient';
 import { errorText, submissionKey } from '../../core/AdminApi';
@@ -86,22 +87,22 @@ export struct OrderSelection {
         Column({ space: GAP }) {
           errorLine(this.error)
           if (this.page !== null) {
-            sectionTitle('Поиск по автомобилю заказа')
+            sectionTitle(t('Поиск по автомобилю заказа'))
             if (this.page.context.vehicles.length === 0) {
-              caption('В заказе нет VIN — подбор по каталогу недоступен')
+              caption(t('В заказе нет VIN — подбор по каталогу недоступен'))
             }
             ForEach(this.page.context.vehicles, (vehicle: SelectionVehicle) => {
               Card() {
-                Text(`${vehicle.label ?? 'Автомобиль'} · ${vehicle.vin}`).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
-                Text('Искать позиции заказа ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+                Text(`${vehicle.label ?? t('Автомобиль')} · ${vehicle.vin}`).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
+                Text(t('Искать позиции заказа ›')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
                   .onClick(() => this.search(vehicle))
               }
             }, (vehicle: SelectionVehicle) => vehicle.key)
-            sectionTitle('Корзина подбора')
+            sectionTitle(t('Корзина подбора'))
             Row({ space: GAP }) {
-              metric(`${this.page.cart.itemCount}`, 'Штук')
-              metric(formatMoney(this.page.cart.costTotal), 'Закупка')
-              metric(formatMoney(this.page.cart.customerTotal), 'Клиенту')
+              metric(`${this.page.cart.itemCount}`, t('Штук'))
+              metric(formatMoney(this.page.cart.costTotal), t('Закупка'))
+              metric(formatMoney(this.page.cart.customerTotal), t('Клиенту'))
             }
             ForEach(this.page.cart.items, (item: SelectionItem) => {
               Card() {
@@ -112,14 +113,14 @@ export struct OrderSelection {
                   Text(`${item.quantity}`).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
                   Text('+').fontSize(BODY_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.change(item, item.quantity + 1))
                   Blank()
-                  Text('Убрать').fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text')).onClick(() => this.change(item, 0))
+                  Text(t('Убрать')).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text')).onClick(() => this.change(item, 0))
                 }
                 .width('100%')
               }
             }, (item: SelectionItem) => `${item.id}:${item.quantity}`)
             if (this.page.cart.items.length > 0) {
-              AppButton({ label: 'Предпросмотр заказа поставщику', loading: this.busy, action: () => this.demo() })
-              caption('Демонстрационный режим — заказ поставщику не отправляется')
+              AppButton({ label: t('Предпросмотр заказа поставщику'), loading: this.busy, action: () => this.demo() })
+              caption(t('Демонстрационный режим — заказ поставщику не отправляется'))
             }
           }
         }
@@ -130,7 +131,7 @@ export struct OrderSelection {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title('Подбор для заказа')
+    .title(t('Подбор для заказа'))
     .backgroundColor($r('app.color.ground'))
     .onShown(() => this.load())
   }

@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { api, ApiError } from '../../core/ApiClient';
 import { errorText, submissionKey, withQuery } from '../../core/AdminApi';
@@ -10,8 +11,8 @@ import { Card } from '../../components/Card';
 import { toneText } from '../../components/StatusPill';
 
 const CRM_CHIPS: ChipOption[] = [
-  { id: 'all', label: 'Все' }, { id: 'active_orders', label: 'Активные заказы' }, { id: 'in_repair', label: 'В ремонте' },
-  { id: 'account', label: 'С аккаунтом' }, { id: 'no_account', label: 'Без аккаунта' }, { id: 'inactive', label: 'Без активности' }
+  { id: 'all', label: t('Все') }, { id: 'active_orders', label: t('Активные заказы') }, { id: 'in_repair', label: t('В ремонте') },
+  { id: 'account', label: t('С аккаунтом') }, { id: 'no_account', label: t('Без аккаунта') }, { id: 'inactive', label: t('Без активности') }
 ];
 const PAGE_SIZE = 25;
 
@@ -48,8 +49,8 @@ export struct AdminCrm {
       Refresh({ refreshing: $$this.loading }) {
         Scroll() {
           Column({ space: GAP }) {
-            AppButton({ label: 'Добавить клиента', secondary: true, action: () => this.nav.pushPath({ name: 'AdminAddCustomer' }) })
-            SearchField({ placeholder: 'Имя, телефон, VIN или госномер', onSearch: (text: string) => {
+            AppButton({ label: t('Добавить клиента'), secondary: true, action: () => this.nav.pushPath({ name: 'AdminAddCustomer' }) })
+            SearchField({ placeholder: t('Имя, телефон, VIN или госномер'), onSearch: (text: string) => {
               this.query = text;
               this.load(0);
             } })
@@ -60,8 +61,8 @@ export struct AdminCrm {
             errorLine(this.error)
             if (this.page !== null && this.page.summary !== null) {
               Row({ space: GAP }) {
-                metric(`${this.page.summary.total}`, 'клиентов')
-                metric(`${this.page.summary.withDebt}`, `с долгом · ${formatMoney(this.page.summary.outstanding)}`)
+                metric(`${this.page.summary.total}`, t('клиентов'))
+                metric(`${this.page.summary.withDebt}`, t('с долгом · {0}', formatMoney(this.page.summary.outstanding)))
               }
               .width('100%')
             }
@@ -71,25 +72,25 @@ export struct AdminCrm {
                   Row({ space: GAP }) {
                     Text(customer.name).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy')).layoutWeight(1)
                     if (customer.account) {
-                      Text('аккаунт').fontSize(CAPTION_SIZE).fontColor(toneText('info'))
+                      Text(t('аккаунт')).fontSize(CAPTION_SIZE).fontColor(toneText('info'))
                     }
                   }
                   .width('100%')
-                  caption(`${customer.phone ?? 'без телефона'} · последняя активность ${formatDate(customer.lastActivity)}`)
+                  caption(t('{0} · последняя активность {1}', customer.phone ?? t('без телефона'), formatDate(customer.lastActivity)))
                   ForEach(customer.vehicles, (vehicle: VehicleRef) => {
-                    caption(`${vehicle.label ?? 'Автомобиль'}${vehicle.plate !== null ? ` · ${vehicle.plate}` : ''} · ${vehicle.vin ?? ''}`)
+                    caption(`${vehicle.label ?? t('Автомобиль')}${vehicle.plate !== null ? ` · ${vehicle.plate}` : ''} · ${vehicle.vin ?? ''}`)
                   }, (vehicle: VehicleRef) => vehicle.vin ?? '')
-                  caption(`Заказов ${customer.orders} (активных ${customer.activeOrders}) · ремонтов ${customer.repairs}` +
-                    `${customer.balance.outstanding > 0 ? ` · долг ${formatMoney(customer.balance.outstanding)}` : ''}`)
+                  caption(t('Заказов {0} (активных {1}) · ремонтов {2}', customer.orders, customer.activeOrders, customer.repairs) +
+                    `${customer.balance.outstanding > 0 ? t(' · долг {0}', formatMoney(customer.balance.outstanding)) : ''}`)
                 }
               }
               .onClick(() => this.nav.pushPath({ name: 'AdminCustomer', param: customer.id }))
             }, (customer: CustomerRow) => `${customer.id}`)
             if (this.page !== null) {
               Row({ space: GAP }) {
-                AppButton({ label: 'Назад', secondary: true, ready: this.pageOffset > 0,
+                AppButton({ label: t('Назад'), secondary: true, ready: this.pageOffset > 0,
                   action: () => this.load(Math.max(0, this.pageOffset - PAGE_SIZE)) }).layoutWeight(1)
-                AppButton({ label: 'Дальше', secondary: true, ready: this.pageOffset + PAGE_SIZE < this.page.total,
+                AppButton({ label: t('Дальше'), secondary: true, ready: this.pageOffset + PAGE_SIZE < this.page.total,
                   action: () => this.load(this.pageOffset + PAGE_SIZE) }).layoutWeight(1)
               }
               .width('100%')
@@ -103,7 +104,7 @@ export struct AdminCrm {
       }
       .onRefreshing(() => this.load(this.pageOffset))
     }
-    .title('Клиенты CRM')
+    .title(t('Клиенты CRM'))
     .backgroundColor($r('app.color.ground'))
   }
 }
@@ -159,8 +160,8 @@ function field(label: string, value: string, placeholder: string, type: InputTyp
 @Builder
 function conflictList(conflicts: Conflict[]) {
   ForEach(conflicts, (conflict: Conflict) => {
-    Text(`${conflict.blocking ? 'Совпадение' : 'Возможное совпадение'} (${conflict.kind === 'vin' ? `VIN ${conflict.vin ?? ''}` :
-      conflict.kind === 'phone' ? 'телефон' : 'email'}): ${conflict.customer.name ?? 'клиент'} ${conflict.customer.phone ?? ''}`)
+    Text(`${conflict.blocking ? t('Совпадение') : t('Возможное совпадение')} (${conflict.kind === 'vin' ? `VIN ${conflict.vin ?? ''}` :
+      conflict.kind === 'phone' ? t('телефон') : 'email'}): ${conflict.customer.name ?? t('клиент')} ${conflict.customer.phone ?? ''}`)
       .fontSize(CAPTION_SIZE).fontColor(toneText(conflict.blocking ? 'danger' : 'warning'))
   }, (conflict: Conflict) => `${conflict.kind}:${conflict.customer.id}:${conflict.vin ?? ''}`)
 }
@@ -209,7 +210,7 @@ export struct AdminAddCustomer {
       const body: NewCustomer = { submissionKey: this.submission, name: this.name, phone: this.phone, email: this.email,
         notes: this.notes, vehicles: vehicles, acknowledgeConflicts: this.acknowledged };
       await api<Object>('POST', '/api/admin/workspace/crm', body as Object as Record<string, Object>);
-      promptAction.showToast({ message: 'Клиент добавлен' });
+      promptAction.showToast({ message: t('Клиент добавлен') });
       this.nav.pop();
     } catch (e) {
       this.error = errorText(e);
@@ -224,46 +225,46 @@ export struct AdminAddCustomer {
     NavDestination() {
       Scroll() {
         Column({ space: 6 }) {
-          field('Имя / ФИО', this.name, 'Иван Иванов', InputType.Normal, (value: string) => {
+          field(t('Имя / ФИО'), this.name, t('Иван Иванов'), InputType.Normal, (value: string) => {
             this.name = value;
           })
-          field('Телефон', this.phone, '+7 701 000 00 00', InputType.PhoneNumber, (value: string) => {
+          field(t('Телефон'), this.phone, '+7 701 000 00 00', InputType.PhoneNumber, (value: string) => {
             this.phone = value;
           })
-          field('Email', this.email, 'необязательно', InputType.Email, (value: string) => {
+          field('Email', this.email, t('необязательно'), InputType.Email, (value: string) => {
             this.email = value;
           })
-          field('Комментарий', this.notes, 'необязательно', InputType.Normal, (value: string) => {
+          field(t('Комментарий'), this.notes, t('необязательно'), InputType.Normal, (value: string) => {
             this.notes = value;
           })
-          sectionTitle('Автомобиль')
-          field('VIN', this.vin, '17 символов', InputType.Normal, (value: string) => {
+          sectionTitle(t('Автомобиль'))
+          field('VIN', this.vin, t('17 символов'), InputType.Normal, (value: string) => {
             this.vin = value.toUpperCase();
           })
-          field('Марка', this.make, 'Toyota', InputType.Normal, (value: string) => {
+          field(t('Марка'), this.make, 'Toyota', InputType.Normal, (value: string) => {
             this.make = value;
           })
-          field('Модель', this.model, 'Camry', InputType.Normal, (value: string) => {
+          field(t('Модель'), this.model, 'Camry', InputType.Normal, (value: string) => {
             this.model = value;
           })
-          field('Год', this.year, '2018', InputType.Number, (value: string) => {
+          field(t('Год'), this.year, '2018', InputType.Number, (value: string) => {
             this.year = value;
           })
-          field('Госномер', this.plate, '123ABC01', InputType.Normal, (value: string) => {
+          field(t('Госномер'), this.plate, '123ABC01', InputType.Normal, (value: string) => {
             this.plate = value;
           })
-          AppButton({ label: 'Проверить совпадения', secondary: true, action: () => this.check() })
+          AppButton({ label: t('Проверить совпадения'), secondary: true, action: () => this.check() })
           conflictList(this.conflicts)
           if (this.conflicts.some((conflict: Conflict) => !conflict.blocking)) {
             Row({ space: 8 }) {
               Checkbox().select(this.acknowledged).onChange((value: boolean) => {
                 this.acknowledged = value;
               })
-              caption('Совпадения проверены, всё равно создать')
+              caption(t('Совпадения проверены, всё равно создать'))
             }
           }
           errorLine(this.error)
-          AppButton({ label: 'Создать клиента', loading: this.busy, ready: this.name !== '' && this.phone !== '',
+          AppButton({ label: t('Создать клиента'), loading: this.busy, ready: this.name !== '' && this.phone !== '',
             action: () => this.create() })
         }
         .alignItems(HorizontalAlign.Start)
@@ -272,7 +273,7 @@ export struct AdminAddCustomer {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title('Добавить клиента')
+    .title(t('Добавить клиента'))
     .backgroundColor($r('app.color.ground'))
   }
 }
@@ -298,7 +299,7 @@ export struct AdminAddVehicle {
       const body: VehicleBody = { submissionKey: this.submission, vehicle: { vin: this.vin, make: this.make, model: this.model,
         year: this.year, plate: this.plate, acknowledgeConflicts: this.acknowledged } };
       await api<Object>('POST', `/api/admin/workspace/crm/${this.customerId}/vehicles`, body as Object as Record<string, Object>);
-      promptAction.showToast({ message: 'Автомобиль добавлен' });
+      promptAction.showToast({ message: t('Автомобиль добавлен') });
       this.nav.pop();
     } catch (e) {
       this.error = errorText(e);
@@ -312,19 +313,19 @@ export struct AdminAddVehicle {
   build() {
     NavDestination() {
       Column({ space: 6 }) {
-        field('VIN', this.vin, '17 символов', InputType.Normal, (value: string) => {
+        field('VIN', this.vin, t('17 символов'), InputType.Normal, (value: string) => {
           this.vin = value.toUpperCase();
         })
-        field('Марка', this.make, 'Toyota', InputType.Normal, (value: string) => {
+        field(t('Марка'), this.make, 'Toyota', InputType.Normal, (value: string) => {
           this.make = value;
         })
-        field('Модель', this.model, 'Camry', InputType.Normal, (value: string) => {
+        field(t('Модель'), this.model, 'Camry', InputType.Normal, (value: string) => {
           this.model = value;
         })
-        field('Год', this.year, '2018', InputType.Number, (value: string) => {
+        field(t('Год'), this.year, '2018', InputType.Number, (value: string) => {
           this.year = value;
         })
-        field('Госномер', this.plate, '123ABC01', InputType.Normal, (value: string) => {
+        field(t('Госномер'), this.plate, '123ABC01', InputType.Normal, (value: string) => {
           this.plate = value;
         })
         conflictList(this.conflicts)
@@ -333,16 +334,16 @@ export struct AdminAddVehicle {
             Checkbox().select(this.acknowledged).onChange((value: boolean) => {
               this.acknowledged = value;
             })
-            caption('VIN проверен, всё равно привязать')
+            caption(t('VIN проверен, всё равно привязать'))
           }
         }
         errorLine(this.error)
-        AppButton({ label: 'Добавить', loading: this.busy, ready: this.vin.length === 17, action: () => this.save() })
+        AppButton({ label: t('Добавить'), loading: this.busy, ready: this.vin.length === 17, action: () => this.save() })
       }
       .alignItems(HorizontalAlign.Start)
       .padding(PAGE_PADDING)
     }
-    .title('Новый автомобиль')
+    .title(t('Новый автомобиль'))
     .backgroundColor($r('app.color.ground'))
   }
 }

@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { api } from '../../core/ApiClient';
 import { errorText, withQuery } from '../../core/AdminApi';
 import { DayCard, DayLine, DayMethod, DayOverview, DayResult } from '../../core/AdminModels';
@@ -46,7 +47,7 @@ export struct AdminDay {
     Card() {
       Row({ space: GAP }) {
         Column({ space: 2 }) {
-          Text(`${card.kind === 'repair' ? 'Ремонт' : 'Заказ'} ${card.ref.replace('Заказ ', '')}`).fontSize(BODY_SIZE)
+          Text(`${card.kind === 'repair' ? t('Ремонт') : t('Заказ')} ${card.ref.replace(t('Заказ '), '')}`).fontSize(BODY_SIZE)
             .fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
           caption(`${card.stage} · ${formatDateTime(card.at)}`)
         }
@@ -60,19 +61,19 @@ export struct AdminDay {
       caption([card.customer.name ?? '', card.customer.phone ?? '', card.vehicle.label ?? '', card.vehicle.plate ?? '']
         .filter((part: string) => part !== '').join(' · '))
       if (card.workers.length > 0) {
-        caption(`Мастера: ${card.workers.join(', ')}`)
+        caption(t('Мастера: {0}', card.workers.join(', ')))
       }
       ForEach(card.lines, (line: DayLine) => {
         Row() {
-          Text(`${line.kind === 'work' ? 'Работа' : 'Деталь'}: ${line.name} × ${line.quantity}`).fontSize(CAPTION_SIZE)
+          Text(`${line.kind === 'work' ? t('Работа') : t('Деталь')}: ${line.name} × ${line.quantity}`).fontSize(CAPTION_SIZE)
             .fontColor($r('app.color.copy')).layoutWeight(1)
-          Text(line.unitPrice === null ? 'цена уточняется' : formatMoney(line.unitPrice * line.quantity))
+          Text(line.unitPrice === null ? t('цена уточняется') : formatMoney(line.unitPrice * line.quantity))
             .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
         }
         .width('100%')
       }, (line: DayLine) => line.id)
       if (card.money !== null) {
-        caption(`${card.money.stateLabel} · оплачено ${formatMoney(card.money.paid)} · остаток ${formatMoney(card.money.outstanding)}`)
+        caption(t('{0} · оплачено {1} · остаток {2}', card.money.stateLabel, formatMoney(card.money.paid), formatMoney(card.money.outstanding)))
       }
     }
   }
@@ -93,21 +94,21 @@ export struct AdminDay {
             errorLine(this.error)
             if (this.day !== null) {
               Row({ space: GAP }) {
-                metric(`${this.day.totals.repairs}`, 'ремонтов')
-                metric(`${this.day.totals.orders}`, 'заказов без ремонта')
+                metric(`${this.day.totals.repairs}`, t('ремонтов'))
+                metric(`${this.day.totals.orders}`, t('заказов без ремонта'))
               }
               .width('100%')
               Row({ space: GAP }) {
-                metric(formatMoney(this.day.totals.total), 'начислено')
-                metric(formatMoney(this.day.totals.outstanding), 'к оплате')
+                metric(formatMoney(this.day.totals.total), t('начислено'))
+                metric(formatMoney(this.day.totals.outstanding), t('к оплате'))
               }
               .width('100%')
               ForEach(this.day.totals.methods, (method: DayMethod) => {
                 caption(`${method.label}: ${formatMoney(method.amount)}`)
               }, (method: DayMethod) => method.method)
-              sectionTitle('Карточки дня')
+              sectionTitle(t('Карточки дня'))
               if (this.day.cards.length === 0) {
-                caption('В этот день не было заказов и ремонтов.')
+                caption(t('В этот день не было заказов и ремонтов.'))
               }
               ForEach(this.day.cards, (card: DayCard) => {
                 this.dayCard(card)
@@ -122,7 +123,7 @@ export struct AdminDay {
       }
       .onRefreshing(() => this.load(this.date))
     }
-    .title('Общая')
+    .title(t('Общая'))
     .backgroundColor($r('app.color.ground'))
   }
 }

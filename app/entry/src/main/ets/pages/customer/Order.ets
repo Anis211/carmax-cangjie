@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { api, ApiError } from '../../core/ApiClient';
@@ -15,10 +16,10 @@ const MAX_QUANTITY = 99;
 const EDIT_OPTION = 'edit_cart';
 const PROFILE_OPTION = 'open_profile';
 const CART_ERRORS: Map<string, string> = new Map<string, string>([
-  ['not_enough_stock', 'На складе меньше — количество не изменено.'],
-  ['invalid_quantity', 'Такое количество заказать нельзя.'],
-  ['cart_empty', 'Корзина пуста.'],
-  ['cart_busy', 'Корзина меняется — попробуйте ещё раз.']
+  ['not_enough_stock', t('На складе меньше — количество не изменено.')],
+  ['invalid_quantity', t('Такое количество заказать нельзя.')],
+  ['cart_empty', t('Корзина пуста.')],
+  ['cart_busy', t('Корзина меняется — попробуйте ещё раз.')]
 ]);
 
 function errorText(e: Object): string {
@@ -36,9 +37,9 @@ function itemNote(item: CartItemView): string {
     parts.push(item.delivery);
   }
   if (item.availability.kind === 'unknown') {
-    parts.push('наличие уточняется');
+    parts.push(t('наличие уточняется'));
   } else if (item.availability.kind === 'none') {
-    parts.push('нет на складе');
+    parts.push(t('нет на складе'));
   }
   return parts.join(' · ');
 }
@@ -111,7 +112,7 @@ export struct Order {
       return;
     }
     if (option.id === PROFILE_OPTION) {
-      promptAction.showToast({ message: 'Подтвердите номер телефона в профиле, затем оформите заказ ещё раз.' });
+      promptAction.showToast({ message: t('Подтвердите номер телефона в профиле, затем оформите заказ ещё раз.') });
       this.nav.pop();
       return;
     }
@@ -122,7 +123,7 @@ export struct Order {
       });
       if (reply.status === 'stale' || reply.status === 'placing') {
         this.review = null;
-        this.note = reply.status === 'placing' ? 'Заказ уже оформляется.' : 'Это оформление устарело — начните заново.';
+        this.note = reply.status === 'placing' ? t('Заказ уже оформляется.') : t('Это оформление устарело — начните заново.');
       } else {
         this.show(reply);
       }
@@ -173,14 +174,14 @@ export struct Order {
       Scroll() {
         Column({ space: GAP }) {
           if (this.token === '') {
-            EmptyState({ title: 'Войдите, чтобы пользоваться корзиной', text: 'Корзина хранится в вашем кабинете.',
-              actionLabel: 'Войти', action: () => this.nav.pushPath({ name: 'SignIn' }) })
+            EmptyState({ title: t('Войдите, чтобы пользоваться корзиной'), text: t('Корзина хранится в вашем кабинете.'),
+              actionLabel: t('Войти'), action: () => this.nav.pushPath({ name: 'SignIn' }) })
           } else if (this.loading) {
             LoadingProgress().width(48).height(48).color($r('app.color.accent'))
           } else if (this.error !== '') {
-            EmptyState({ title: 'Корзина недоступна', text: this.error, actionLabel: 'Повторить', action: () => this.load() })
+            EmptyState({ title: t('Корзина недоступна'), text: this.error, actionLabel: t('Повторить'), action: () => this.load() })
           } else if (this.cart === null || this.cart.lineCount === 0) {
-            EmptyState({ title: 'Корзина пуста', text: 'Добавьте запчасти из каталога.', actionLabel: 'Открыть каталог',
+            EmptyState({ title: t('Корзина пуста'), text: t('Добавьте запчасти из каталога.'), actionLabel: t('Открыть каталог'),
               action: () => this.nav.replacePath({ name: 'Catalog' }) })
           }
           if (this.cart !== null && this.cart.lineCount > 0) {
@@ -196,14 +197,14 @@ export struct Order {
             }, (group: CartGroup) => group.key)
             Card() {
               Row() {
-                Text(`Итого · ${this.cart.itemCount} шт`).fontSize(HEADING_SIZE).fontColor($r('app.color.copy')).layoutWeight(1)
+                Text(t('Итого · {0} шт', this.cart.itemCount)).fontSize(HEADING_SIZE).fontColor($r('app.color.copy')).layoutWeight(1)
                 Text(formatMoney(this.cart.total)).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold)
                   .fontColor($r('app.color.copy'))
               }
               .width('100%')
               Text(this.cart.deliveryNotice).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
               if (this.review === null) {
-                AppButton({ label: this.busy ? 'Проверяем…' : 'Оформить с Maxibot', loading: this.busy,
+                AppButton({ label: this.busy ? t('Проверяем…') : t('Оформить с Maxibot'), loading: this.busy,
                   action: () => this.startCheckout() })
               }
             }
@@ -227,7 +228,7 @@ export struct Order {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title('Корзина')
+    .title(t('Корзина'))
     .backgroundColor($r('app.color.ground'))
   }
 }

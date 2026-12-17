@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { api, ApiError } from '../../core/ApiClient';
 import {
   CatalogAttribute, CatalogCar, CatalogNode, CatalogPlace, CatalogUnit, PartQuery, TreeNode, UnitPart, UnitPartsResult,
@@ -14,12 +15,12 @@ const VIN_LENGTH = 17;
 const THUMBNAIL_SIZE = 64;
 const CODE_WIDTH = 32;
 const ERRORS: Map<string, string> = new Map<string, string>([
-  ['vin_not_resolved', 'Каталог не распознал этот VIN. Проверьте символы — часто путают 0 и O, 1 и I. Если это номер детали, найдите его как артикул.'],
-  ['vin_not_found', 'Каталог не распознал этот VIN. Проверьте символы — часто путают 0 и O, 1 и I. Если это номер детали, найдите его как артикул.'],
-  ['invalid_vin', 'VIN должен состоять из 17 латинских букв и цифр (без I, O и Q).'],
-  ['rate_limited', 'Каталог временно ограничил поиск для вашего аккаунта. Попробуйте через минуту.'],
-  ['Too many requests', 'Каталог временно ограничил поиск для вашего аккаунта. Попробуйте через минуту.'],
-  ['unit_handle_expired', 'Узел устарел. Вернитесь к списку узлов и откройте его снова.']
+  ['vin_not_resolved', t('Каталог не распознал этот VIN. Проверьте символы — часто путают 0 и O, 1 и I. Если это номер детали, найдите его как артикул.')],
+  ['vin_not_found', t('Каталог не распознал этот VIN. Проверьте символы — часто путают 0 и O, 1 и I. Если это номер детали, найдите его как артикул.')],
+  ['invalid_vin', t('VIN должен состоять из 17 латинских букв и цифр (без I, O и Q).')],
+  ['rate_limited', t('Каталог временно ограничил поиск для вашего аккаунта. Попробуйте через минуту.')],
+  ['Too many requests', t('Каталог временно ограничил поиск для вашего аккаунта. Попробуйте через минуту.')],
+  ['unit_handle_expired', t('Узел устарел. Вернитесь к списку узлов и откройте его снова.')]
 ]);
 
 function codeOf(e: Object): string {
@@ -28,7 +29,7 @@ function codeOf(e: Object): string {
 }
 
 export function explain(e: Object): string {
-  return ERRORS.get(codeOf(e)) ?? 'Каталог сейчас недоступен. Это не связано с вашим VIN — попробуйте ещё раз.';
+  return ERRORS.get(codeOf(e)) ?? t('Каталог сейчас недоступен. Это не связано с вашим VIN — попробуйте ещё раз.');
 }
 
 function treeOf(catalog: VehicleCatalog): TreeNode[] {
@@ -115,16 +116,16 @@ export struct Catalog {
       Scroll() {
         Column({ space: GAP }) {
           if (this.car === null) {
-            Text('Каталог подбирается по VIN: так показываются только детали вашего автомобиля.')
+            Text(t('Каталог подбирается по VIN: так показываются только детали вашего автомобиля.'))
               .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
-            TextInput({ text: this.typed, placeholder: 'VIN из 17 символов' })
+            TextInput({ text: this.typed, placeholder: t('VIN из 17 символов') })
               .maxLength(VIN_LENGTH)
               .letterSpacing(CODE_LETTER_SPACING / 4)
               .height(CONTROL_HEIGHT)
               .borderRadius(CONTROL_RADIUS)
               .onChange((value: string) => this.typed = value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
               .onSubmit(() => this.load(this.typed))
-            AppButton({ label: this.loading ? 'Определяем автомобиль…' : 'Открыть каталог', loading: this.loading,
+            AppButton({ label: this.loading ? t('Определяем автомобиль…') : t('Открыть каталог'), loading: this.loading,
               ready: this.typed.length === VIN_LENGTH, action: () => this.load(this.typed) })
           } else {
             Card() {
@@ -142,10 +143,10 @@ export struct Catalog {
             }
             Card() {
               ForEach(this.level(), (node: TreeNode) => {
-                row(node.name, node.isLink ? 'Узлы и схемы' : '', () => this.open(node))
+                row(node.name, node.isLink ? t('Узлы и схемы') : '', () => this.open(node))
               }, (node: TreeNode) => node.id)
             }
-            AppButton({ label: 'Другой VIN', secondary: true, action: () => {
+            AppButton({ label: t('Другой VIN'), secondary: true, action: () => {
               this.car = null;
               this.nodes = [];
             } })
@@ -160,8 +161,8 @@ export struct Catalog {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title('Каталог запчастей')
-    .menus([{ value: 'Корзина', action: () => this.nav.pushPath({ name: 'Order' }) }])
+    .title(t('Каталог запчастей'))
+    .menus([{ value: t('Корзина'), action: () => this.nav.pushPath({ name: 'Order' }) }])
     .backgroundColor($r('app.color.ground'))
   }
 }
@@ -201,10 +202,10 @@ export struct CatalogUnits {
           if (this.loading) {
             LoadingProgress().width(48).height(48).color($r('app.color.accent'))
           } else if (this.error !== '') {
-            EmptyState({ title: 'Не удалось загрузить узлы этого раздела', text: this.error, actionLabel: 'Повторить',
+            EmptyState({ title: t('Не удалось загрузить узлы этого раздела'), text: this.error, actionLabel: t('Повторить'),
               action: () => this.load() })
           } else if (this.units.length === 0) {
-            EmptyState({ title: 'В этом разделе нет узлов', text: 'Вернитесь и выберите другой раздел.' })
+            EmptyState({ title: t('В этом разделе нет узлов'), text: t('Вернитесь и выберите другой раздел.') })
           }
           ForEach(this.units, (unit: CatalogUnit) => {
             Row({ space: GAP }) {
@@ -212,7 +213,7 @@ export struct CatalogUnits {
                 Image(unit.imageUrl).width(THUMBNAIL_SIZE).height(THUMBNAIL_SIZE).objectFit(ImageFit.Contain)
                   .borderRadius(CONTROL_RADIUS).backgroundColor(Color.White)
               }
-              Text(unit.name !== '' ? unit.name : 'Узел без названия').fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
+              Text(unit.name !== '' ? unit.name : t('Узел без названия')).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
                 .layoutWeight(1)
               Text('›').fontSize(HEADING_SIZE).fontColor($r('app.color.accent_text'))
             }
@@ -231,7 +232,7 @@ export struct CatalogUnits {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title(this.place.node?.name ?? 'Узлы')
+    .title(this.place.node?.name ?? t('Узлы'))
     .backgroundColor($r('app.color.ground'))
   }
 }
@@ -282,10 +283,10 @@ export struct CatalogUnitPage {
           if (this.loading) {
             LoadingProgress().width(48).height(48).color($r('app.color.accent'))
           } else if (this.error !== '') {
-            EmptyState({ title: 'Не удалось загрузить детали узла', text: this.error, actionLabel: 'Повторить',
+            EmptyState({ title: t('Не удалось загрузить детали узла'), text: this.error, actionLabel: t('Повторить'),
               action: () => this.load() })
           } else if (this.parts.length === 0) {
-            EmptyState({ title: 'Деталей нет', text: 'Каталог не вернул деталей для этого узла.' })
+            EmptyState({ title: t('Деталей нет'), text: t('Каталог не вернул деталей для этого узла.') })
           }
           Card() {
             ForEach(this.parts, (part: UnitPart) => {
@@ -294,10 +295,10 @@ export struct CatalogUnitPage {
                   .fontWeight(FontWeight.Bold)
                   .fontColor(this.active !== '' && this.active === part.codeOnImage ? $r('app.color.accent_text') :
                     $r('app.color.muted'))
-                Text(part.name !== '' ? part.name : 'Деталь без названия').fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
+                Text(part.name !== '' ? part.name : t('Деталь без названия')).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
                   .layoutWeight(1)
                 if (part.nsiPartId !== '') {
-                  Text('Предложения ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+                  Text(t('Предложения ›')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
                 }
               }
               .width('100%')
@@ -318,7 +319,7 @@ export struct CatalogUnitPage {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title(this.place.unit?.name ?? 'Узел')
+    .title(this.place.unit?.name ?? t('Узел'))
     .backgroundColor($r('app.color.ground'))
   }
 }

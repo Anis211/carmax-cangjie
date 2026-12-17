@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { api, ApiError, postStream, STREAM_LOST, StreamResult } from '../../core/ApiClient';
@@ -16,14 +17,13 @@ import { faceForSeed, MaxibotFace } from './MaxibotFace';
 import { MaxibotPerch } from './MaxibotPerch';
 import { discardTake, MaxibotVoiceButton, playTake, VoiceTake } from './MaxibotVoice';
 
-const WELCOME = 'Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости, заказах или обслуживании.';
-const GUEST_WELCOME = 'Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости и ценах — это работает без входа ' +
-  'в аккаунт. Заказы, гараж, записи в сервис и история обслуживания открываются после входа.';
-const EMPTY_ANSWER = 'Не удалось подготовить ответ. Попробуйте ещё раз.';
-const STALE_CHOICE = 'Этот выбор уже неактуален. Напишите, пожалуйста, запрос ещё раз.';
-const CHOICE_FAILED = 'Не удалось сохранить выбор.';
-const WAIT_FOR_ANSWER = 'Дождитесь завершения текущего запроса.';
-const THINKING = 'Maxibot думает…';
+const WELCOME = t('Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости, заказах или обслуживании.');
+const GUEST_WELCOME = t('Здравствуйте! Я Maxibot. Спросите меня о запчастях, совместимости и ценах — это работает без входа в аккаунт. Заказы, гараж, записи в сервис и история обслуживания открываются после входа.');
+const EMPTY_ANSWER = t('Не удалось подготовить ответ. Попробуйте ещё раз.');
+const STALE_CHOICE = t('Этот выбор уже неактуален. Напишите, пожалуйста, запрос ещё раз.');
+const CHOICE_FAILED = t('Не удалось сохранить выбор.');
+const WAIT_FOR_ANSWER = t('Дождитесь завершения текущего запроса.');
+const THINKING = t('Maxibot думает…');
 const TURN_PATH = '/api/chat/user-question';
 const HISTORY_PATH = '/api/chat/messages';
 const PROMPT_PATH = '/api/maxi/prompt-response';
@@ -40,14 +40,14 @@ const SEND_ICON_SIZE = 20;
 const INPUT_MAX_LINES = 4;
 const MAX_MESSAGE_CHARS = 4000;
 const BUBBLE_MEDIA_SIZE = 72;
-const UPLOAD_FAILED = 'Не удалось загрузить вложения. Попробуйте ещё раз.';
-const VIDEO_STILL_READING = 'Видео ещё обрабатывается, подождите секунду.';
-const TOO_MANY_ATTACHMENTS = `Можно прикрепить не больше ${MAX_ATTACHMENTS} фото или видео за раз.`;
-const UNREADABLE_MEDIA = 'Не удалось прочитать файл. Подойдут фото и видео; попробуйте другой или сделайте фото.';
-const PHOTO_CAPTION = 'Фотография нужной запчасти';
+const UPLOAD_FAILED = t('Не удалось загрузить вложения. Попробуйте ещё раз.');
+const VIDEO_STILL_READING = t('Видео ещё обрабатывается, подождите секунду.');
+const TOO_MANY_ATTACHMENTS = t('Можно прикрепить не больше {0} фото или видео за раз.', MAX_ATTACHMENTS);
+const UNREADABLE_MEDIA = t('Не удалось прочитать файл. Подойдут фото и видео; попробуйте другой или сделайте фото.');
+const PHOTO_CAPTION = t('Фотография нужной запчасти');
 const VEHICLE_PROMPT_KIND = 'vehicle_id';
 const FACE_SIZE = 28;
-const VEHICLE_STALE = 'Этот выбор уже неактуален — ответьте, пожалуйста, на последний вопрос.';
+const VEHICLE_STALE = t('Этот выбор уже неактуален — ответьте, пожалуйста, на последний вопрос.');
 const RESUME_SEARCH = 'Продолжить подбор';
 const OVERVIEW_PATH = '/api/account/overview';
 const VIN_LENGTH = 17;
@@ -55,26 +55,26 @@ const NO_VEHICLE = 'none';
 const SESSION_VEHICLE = 'session';
 const CAR_KEY = /^car:(\d+)$/;
 const REFERENCE_KEY = /^reference:(\d+)$/;
-const VIDEO_CAPTION = 'Видео нужной запчасти';
+const VIDEO_CAPTION = t('Видео нужной запчасти');
 
 const STATUS_MESSAGES: Map<number, string> = new Map<number, string>([
-  [408, 'Поиск занял слишком много времени. Попробуйте ещё раз.'],
-  [429, 'Слишком много запросов подряд. Подождите минуту и повторите.']
+  [408, t('Поиск занял слишком много времени. Попробуйте ещё раз.')],
+  [429, t('Слишком много запросов подряд. Подождите минуту и повторите.')]
 ]);
 
 const STAGE_STEPS: Map<string, string[]> = new Map<string, string[]>([
-  ['understanding_request', ['Разбираем запрос…', 'Уточняем, что именно нужно найти…']],
-  ['checking_vehicle', ['Определяем автомобиль…', 'Сверяем данные машины…']],
-  ['catalog_search', ['Открываем каталог модели…', 'Загружаем узлы и группы каталога…', 'Ищем нужный узел среди групп…',
-    'Уточняем деталь внутри узла…']],
-  ['compatibility_check', ['Проверяем применимость детали…', 'Сверяем деталь с этим автомобилем…']],
-  ['vendor_lookup', ['Проверяем наличие на складах…', 'Собираем цены и сроки доставки…']],
-  ['analog_check', ['Подбираем аналоги…', 'Проверяем совместимость аналогов…', 'Отсеиваем неподходящие…']],
-  ['offers_assembly', ['Определяем страну производства…', 'Группируем предложения…', 'Готовим список вариантов…']],
-  ['image_processing', ['Разбираем фотографию…', 'Определяем деталь по снимку…']],
-  ['order_processing', ['Проверяем данные заказа…', 'Оформляем заказ…']],
-  ['reservation_processing', ['Проверяем свободное время…', 'Готовим запись…']],
-  ['preparing_response', ['Готовим ответ…']]
+  ['understanding_request', [t('Разбираем запрос…'), t('Уточняем, что именно нужно найти…')]],
+  ['checking_vehicle', [t('Определяем автомобиль…'), t('Сверяем данные машины…')]],
+  ['catalog_search', [t('Открываем каталог модели…'), t('Загружаем узлы и группы каталога…'), t('Ищем нужный узел среди групп…'),
+    t('Уточняем деталь внутри узла…')]],
+  ['compatibility_check', [t('Проверяем применимость детали…'), t('Сверяем деталь с этим автомобилем…')]],
+  ['vendor_lookup', [t('Проверяем наличие на складах…'), t('Собираем цены и сроки доставки…')]],
+  ['analog_check', [t('Подбираем аналоги…'), t('Проверяем совместимость аналогов…'), t('Отсеиваем неподходящие…')]],
+  ['offers_assembly', [t('Определяем страну производства…'), t('Группируем предложения…'), t('Готовим список вариантов…')]],
+  ['image_processing', [t('Разбираем фотографию…'), t('Определяем деталь по снимку…')]],
+  ['order_processing', [t('Проверяем данные заказа…'), t('Оформляем заказ…')]],
+  ['reservation_processing', [t('Проверяем свободное время…'), t('Готовим запись…')]],
+  ['preparing_response', [t('Готовим ответ…')]]
 ]);
 
 interface Bubble {
@@ -214,7 +214,7 @@ export struct Maxibot {
     }
     if (context.key === SESSION_VEHICLE && (context.kind === 'temporary' || context.kind === 'reference')) {
       const label = (context.label ?? '').replace(/ · .*$/, '');
-      this.sessionVehicle = { kind: context.kind, label: label === '' ? 'Автомобиль' : label };
+      this.sessionVehicle = { kind: context.kind, label: label === '' ? t('Автомобиль') : label };
       this.carChoice = SESSION_VEHICLE;
     } else if ((CAR_KEY.test(context.key) || REFERENCE_KEY.test(context.key)) && context.key !== this.selectionKey()) {
       this.carChoice = context.key;
@@ -226,7 +226,7 @@ export struct Maxibot {
   carOptions(): CarOption[] {
     const titled = (make: string, model: string): string => {
       const title = [make, model].filter((part: string) => (part ?? '') !== '').join(' ');
-      return title === '' ? 'Автомобиль' : title;
+      return title === '' ? t('Автомобиль') : title;
     };
     const options: CarOption[] = this.vinCars().map((car: Car) => {
       const option: CarOption = {
@@ -238,14 +238,14 @@ export struct Maxibot {
     this.referenceCars().forEach((entry: ReferenceGarageCar) => {
       options.push({
         key: `reference:${entry.id}`, title: titled(entry.make, entry.model), year: entry.year !== null ? `${entry.year}` : '',
-        sub: 'Справочный VIN · требуется уточнение', vin: false, tone: 'reference'
+        sub: t('Справочный VIN · требуется уточнение'), vin: false, tone: 'reference'
       });
     });
     const session = this.sessionVehicle;
     if (session !== null) {
       options.push({
         key: SESSION_VEHICLE, title: session.label, year: '',
-        sub: session.kind === 'reference' ? 'Справочный VIN · только для этого диалога' : 'Только для этого диалога', vin: false,
+        sub: session.kind === 'reference' ? t('Справочный VIN · только для этого диалога') : t('Только для этого диалога'), vin: false,
         tone: session.kind === 'reference' ? 'reference' : 'session'
       });
     }
@@ -397,7 +397,7 @@ export struct Maxibot {
       this.stage = stage;
     });
     if (result.status !== 200) {
-      throw new ApiError(STATUS_MESSAGES.get(result.status) ?? `Запрос к Maxibot завершился ошибкой (${result.status})`,
+      throw new ApiError(STATUS_MESSAGES.get(result.status) ?? t('Запрос к Maxibot завершился ошибкой ({0})', result.status),
         result.payload);
     }
     return result.payload as Object as MaxibotAnswer;
@@ -423,8 +423,8 @@ export struct Maxibot {
           answer.vehicleContext.kind !== 'pending' ? answer.vehicleContext : undefined;
         const text = (answer.response ?? '') === '' ? EMPTY_ANSWER : answer.response!;
         const usedLabel = used !== undefined ? ` (${used.label})` : '';
-        const made = this.bubble(false, switched ? `Ответ для прежнего автомобиля${usedLabel} — внизу уже выбран другой. ` +
-          `Повторите запрос, если он нужен для нового автомобиля.\n\n${text}` : text,
+        const made = this.bubble(false, switched ? t('Ответ для прежнего автомобиля{0} — внизу уже выбран другой. ', usedLabel) +
+          t('Повторите запрос, если он нужен для нового автомобиля.\n\n{0}', text) : text,
           answer.prompt ?? null, answer.offerChoices ?? null, answer.replyChoices ?? [], answer.offerNav ?? null);
         made.vehicleLabel = used?.label ?? '';
         made.vehicleKind = used?.kind ?? '';
@@ -556,7 +556,7 @@ export struct Maxibot {
   @Builder
   voicePanel(take: VoiceTake) {
     Column({ space: 8 }) {
-      Text('Проверьте расшифровку').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      Text(t('Проверьте расшифровку')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       TextArea({ text: take.text })
         .maxLines(INPUT_MAX_LINES)
         .borderRadius(CONTROL_RADIUS)
@@ -570,22 +570,22 @@ export struct Maxibot {
         .width(CONTROL_HEIGHT)
         .height(CONTROL_HEIGHT)
         .backgroundColor($r('app.color.accent_wash'))
-        .accessibilityText('Прослушать запись')
+        .accessibilityText(t('Прослушать запись'))
         .onClick(() => playTake(take.path))
         Blank()
-        Button('Отмена', { type: ButtonType.Normal })
+        Button(t('Отмена'), { type: ButtonType.Normal })
           .fontSize(CAPTION_SIZE)
           .height(CONTROL_HEIGHT)
           .backgroundColor(Color.Transparent)
           .fontColor($r('app.color.muted'))
           .onClick(() => this.dropVoice())
-        Button('Перезаписать', { type: ButtonType.Normal })
+        Button(t('Перезаписать'), { type: ButtonType.Normal })
           .fontSize(CAPTION_SIZE)
           .height(CONTROL_HEIGHT)
           .backgroundColor(Color.Transparent)
           .fontColor($r('app.color.accent_text'))
           .onClick(() => this.dropVoice())
-        Button('Отправить', { type: ButtonType.Normal })
+        Button(t('Отправить'), { type: ButtonType.Normal })
           .fontSize(CAPTION_SIZE)
           .height(CONTROL_HEIGHT)
           .borderRadius(CONTROL_RADIUS)
@@ -662,9 +662,9 @@ export struct Maxibot {
 
   offerMeta(entry: OfferChoice): string {
     const facts: string[] = entry.articles.map((found: OfferArticle) =>
-      found.kind === '' ? `Артикул ${found.article}` : `Артикул ${found.article} · ${found.kind}`);
+      found.kind === '' ? t('Артикул {0}', found.article) : t('Артикул {0} · {1}', found.article, found.kind));
     if (entry.variantCount > 0) {
-      facts.push(`${entry.variantCount} ${pluralRu(entry.variantCount, 'вариант', 'варианта', 'вариантов')}`);
+      facts.push(`${entry.variantCount} ${pluralRu(entry.variantCount, t('вариант'), t('варианта'), t('вариантов'))}`);
     }
     const place = [entry.city, entry.timing].filter((part: string) => part !== '').join(' — ');
     if (place !== '') {
@@ -782,7 +782,7 @@ export struct Maxibot {
         .fontColor($r('app.color.accent_text'))
         .backgroundColor($r('app.color.accent_wash'))
       Column({ space: 4 }) {
-        Text(entry.hasOriginal ? `${entry.title} · ${entry.kind === 'country' ? 'есть оригинал' : 'оригинал'}` : entry.title)
+        Text(entry.hasOriginal ? `${entry.title} · ${entry.kind === 'country' ? t('есть оригинал') : t('оригинал')}` : entry.title)
           .fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
         if (this.offerMeta(entry) !== '') {
           Text(this.offerMeta(entry)).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
@@ -800,7 +800,7 @@ export struct Maxibot {
         .width(CONTROL_HEIGHT)
         .height(CONTROL_HEIGHT)
         .backgroundColor(Color.Transparent)
-        .accessibilityText(`Фото и характеристики: ${entry.title}`)
+        .accessibilityText(t('Фото и характеристики: {0}', entry.title))
         .onClick(() => this.inspect(item.offerNav!, entry))
       }
     }
@@ -849,7 +849,7 @@ export struct Maxibot {
             Column() {
               mediaThumb(shown, BUBBLE_MEDIA_SIZE)
             }
-            .accessibilityText(shown.kind === 'video' ? 'Открыть отправленное видео' : 'Открыть отправленное фото')
+            .accessibilityText(shown.kind === 'video' ? t('Открыть отправленное видео') : t('Открыть отправленное фото'))
             .onClick(() => this.view(item.media, index))
           }, (shown: MediaItem) => shown.uri)
         }
@@ -884,10 +884,10 @@ export struct Maxibot {
         }
       }
       if (item.choice !== '') {
-        Text(`Выбрано: ${item.choice}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+        Text(t('Выбрано: {0}', item.choice)).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       }
       if (item.vehicleLabel !== '') {
-        Text(`${item.vehicleKind === 'reference' ? 'Подбор по справочному VIN: ' : 'Автомобиль: '}${item.vehicleLabel}`)
+        Text(`${item.vehicleKind === 'reference' ? t('Подбор по справочному VIN: ') : t('Автомобиль: ')}${item.vehicleLabel}`)
           .fontSize(CAPTION_SIZE)
           .fontColor(item.vehicleKind === 'reference' ? $r('app.color.warning_text') : $r('app.color.muted'))
       }
@@ -970,12 +970,12 @@ export struct Maxibot {
           .width(CONTROL_HEIGHT)
           .height(CONTROL_HEIGHT)
           .backgroundColor($r('app.color.accent_wash'))
-          .accessibilityText('Прикрепить фото или видео')
+          .accessibilityText(t('Прикрепить фото или видео'))
           .enabled(!this.busy && this.attachments.length < MAX_ATTACHMENTS)
           .visibility(this.voiceRecording ? Visibility.None : Visibility.Visible)
           .onClick(() => this.attach())
           if (!this.voiceRecording) {
-            TextArea({ text: this.draft, placeholder: 'Напишите сообщение…' })
+            TextArea({ text: this.draft, placeholder: t('Напишите сообщение…') })
               .layoutWeight(1)
               .maxLength(MAX_MESSAGE_CHARS)
               .maxLines(INPUT_MAX_LINES)
@@ -992,7 +992,7 @@ export struct Maxibot {
             .width(CONTROL_HEIGHT)
             .height(CONTROL_HEIGHT)
             .backgroundColor($r('app.color.accent'))
-            .accessibilityText('Отправить')
+            .accessibilityText(t('Отправить'))
             .enabled(!this.busy)
             .onClick(() => this.send())
           } else {

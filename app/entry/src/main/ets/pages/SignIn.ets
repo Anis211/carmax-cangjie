@@ -1,3 +1,4 @@
+import { t } from '../core/I18n';
 import { ItemRestriction, SegmentButton, SegmentButtonOptions, SegmentButtonTextItem } from '@kit.ArkUI';
 import { api, ApiError, enter, SendCodeResult, VerifyResult } from '../core/ApiClient';
 import { AppButton } from '../components/AppButton';
@@ -24,11 +25,11 @@ export struct SignIn {
   @StorageProp('serverUrl') serverUrl: string = '';
   @StorageProp('mockApi') mockApi: boolean = false;
   @State modes: SegmentButtonOptions = SegmentButtonOptions.tab({
-    buttons: [{ text: 'Вход' }, { text: 'Регистрация' }] as ItemRestriction<SegmentButtonTextItem>
+    buttons: [{ text: t('Вход') }, { text: t('Регистрация') }] as ItemRestriction<SegmentButtonTextItem>
   });
   @State mode: number[] = [SIGN_IN];
   @State channels: SegmentButtonOptions = SegmentButtonOptions.tab({
-    buttons: [{ text: 'Телефон' }, { text: 'Email' }] as ItemRestriction<SegmentButtonTextItem>
+    buttons: [{ text: t('Телефон') }, { text: 'Email' }] as ItemRestriction<SegmentButtonTextItem>
   });
   @State channel: number[] = [BY_PHONE];
   @State email: string = '';
@@ -224,8 +225,8 @@ export struct SignIn {
 
   @Builder
   nameInput() {
-    this.field('Имя')
-    TextInput({ text: this.name, placeholder: 'Как к вам обращаться' })
+    this.field(t('Имя'))
+    TextInput({ text: this.name, placeholder: t('Как к вам обращаться') })
       .height(CONTROL_HEIGHT)
       .borderRadius(CONTROL_RADIUS)
       .enabled(!this.loading)
@@ -234,14 +235,14 @@ export struct SignIn {
 
   @Builder
   newPasswordInputs() {
-    this.field('Пароль')
-    TextInput({ text: this.password, placeholder: `Не короче ${PASSWORD_MIN_LENGTH} символов` })
+    this.field(t('Пароль'))
+    TextInput({ text: this.password, placeholder: t('Не короче {0} символов', PASSWORD_MIN_LENGTH) })
       .type(InputType.NEW_PASSWORD)
       .height(CONTROL_HEIGHT)
       .borderRadius(CONTROL_RADIUS)
       .enabled(!this.loading)
       .onChange((value: string) => this.password = value)
-    this.field('Повторите пароль')
+    this.field(t('Повторите пароль'))
     TextInput({ text: this.passwordConfirm })
       .type(InputType.NEW_PASSWORD)
       .height(CONTROL_HEIGHT)
@@ -249,7 +250,7 @@ export struct SignIn {
       .enabled(!this.loading)
       .onChange((value: string) => this.passwordConfirm = value)
     if (this.passwordConfirm.length > 0 && this.passwordConfirm !== this.password) {
-      Text('Пароли не совпадают.').fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text'))
+      Text(t('Пароли не совпадают.')).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text'))
     }
   }
 
@@ -260,8 +261,8 @@ export struct SignIn {
       selectedIndexes: $mode,
       onItemClicked: () => this.selectMode()
     })
-    this.heading(this.signingUp() ? 'Создать аккаунт' : 'Войти в аккаунт',
-      this.signingUp() ? 'Нужны имя, контакт для кода и пароль.' : 'По номеру телефона или email.')
+    this.heading(this.signingUp() ? t('Создать аккаунт') : t('Войти в аккаунт'),
+      this.signingUp() ? t('Нужны имя, контакт для кода и пароль.') : t('По номеру телефона или email.'))
     SegmentButton({
       options: this.channels,
       selectedIndexes: $channel,
@@ -270,7 +271,7 @@ export struct SignIn {
     if (this.signingUp()) {
       this.nameInput()
     }
-    this.field(this.byEmail() ? 'Email' : 'Номер телефона')
+    this.field(this.byEmail() ? 'Email' : t('Номер телефона'))
     if (this.byEmail()) {
       TextInput({ text: this.email, placeholder: 'name@example.com' })
         .type(InputType.Email)
@@ -296,7 +297,7 @@ export struct SignIn {
     if (this.signingUp()) {
       this.newPasswordInputs()
     } else if (!this.codeOnly) {
-      this.field('Пароль')
+      this.field(t('Пароль'))
       TextInput({ text: this.password })
         .type(InputType.Password)
         .height(CONTROL_HEIGHT)
@@ -307,13 +308,13 @@ export struct SignIn {
     }
     this.errorLine()
     AppButton({
-      label: this.loading ? 'Отправляем…' : (this.signingUp() || this.codeOnly ? 'Получить код' : 'Войти'),
+      label: this.loading ? t('Отправляем…') : (this.signingUp() || this.codeOnly ? t('Получить код') : t('Войти')),
       loading: this.loading,
       ready: this.contactReady() && this.passwordReady() && (!this.signingUp() || this.nameOk()),
       action: () => this.sendCode()
     })
     if (!this.signingUp()) {
-      Text(this.codeOnly ? 'Войти с паролем' : 'Забыли пароль? Войти по коду')
+      Text(this.codeOnly ? t('Войти с паролем') : t('Забыли пароль? Войти по коду'))
         .fontSize(CAPTION_SIZE)
         .fontColor($r('app.color.accent_text'))
         .onClick(() => {
@@ -323,15 +324,15 @@ export struct SignIn {
         })
     }
     Text(this.codeOnly
-      ? `Код придёт ${this.byEmail() ? 'на почту' : 'по SMS'}; после него вы зададите новый пароль.`
-      : `После пароля придёт код ${this.byEmail() ? 'на почту' : 'по SMS'} для подтверждения входа.`)
+      ? t('Код придёт {0}; после него вы зададите новый пароль.', this.byEmail() ? t('на почту') : t('по SMS'))
+      : t('После пароля придёт код {0} для подтверждения входа.', this.byEmail() ? t('на почту') : t('по SMS')))
       .fontSize(CAPTION_SIZE)
       .fontColor($r('app.color.muted'))
   }
 
   @Builder
   verify() {
-    Button('← Назад', { type: ButtonType.Normal })
+    Button(t('← Назад'), { type: ButtonType.Normal })
       .backgroundColor(Color.Transparent)
       .fontColor($r('app.color.muted'))
       .height(CONTROL_HEIGHT)
@@ -341,7 +342,7 @@ export struct SignIn {
         this.code = '';
         this.error = '';
       })
-    this.heading('Введите код', `Мы отправили 6-значный код на ${this.sentTo}`)
+    this.heading(t('Введите код'), t('Мы отправили 6-значный код на {0}', this.sentTo))
     TextInput({ text: this.code, placeholder: '••••••' })
       .type(InputType.Number)
       .maxLength(CODE_LENGTH)
@@ -360,25 +361,25 @@ export struct SignIn {
       })
     this.errorLine()
     AppButton({
-      label: this.loading ? 'Проверяем…' : 'Подтвердить',
+      label: this.loading ? t('Проверяем…') : t('Подтвердить'),
       loading: this.loading,
       ready: this.code.length === CODE_LENGTH,
       action: () => this.verifyCode()
     })
     if (this.resendIn > 0) {
-      Text(`Не пришёл код? Повторно через ${this.resendIn} с`).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      Text(t('Не пришёл код? Повторно через {0} с', this.resendIn)).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
     } else {
-      AppButton({ label: 'Отправить снова', secondary: true, ready: !this.loading, action: () => this.sendCode() })
+      AppButton({ label: t('Отправить снова'), secondary: true, ready: !this.loading, action: () => this.sendCode() })
     }
   }
 
   @Builder
   askName() {
-    this.heading('Последний шаг', `${this.sentTo} подтверждён. Как к вам обращаться?`)
+    this.heading(t('Последний шаг'), t('{0} подтверждён. Как к вам обращаться?', this.sentTo))
     this.nameInput()
     this.errorLine()
     AppButton({
-      label: this.loading ? 'Создаём аккаунт…' : 'Создать аккаунт',
+      label: this.loading ? t('Создаём аккаунт…') : t('Создать аккаунт'),
       loading: this.loading,
       ready: this.nameOk(),
       action: () => this.verifyCode()
@@ -387,13 +388,13 @@ export struct SignIn {
 
   @Builder
   askPassword() {
-    this.heading(this.passwordSetup === 'reset' ? 'Новый пароль' : 'Придумайте пароль',
-      this.passwordSetup === 'reset' ? `${this.sentTo} подтверждён. Задайте новый пароль для входа.` :
-        'Пароль понадобится при следующем входе вместе с кодом.')
+    this.heading(this.passwordSetup === 'reset' ? t('Новый пароль') : t('Придумайте пароль'),
+      this.passwordSetup === 'reset' ? t('{0} подтверждён. Задайте новый пароль для входа.', this.sentTo) :
+        t('Пароль понадобится при следующем входе вместе с кодом.'))
     this.newPasswordInputs()
     this.errorLine()
     AppButton({
-      label: this.loading ? 'Сохраняем…' : 'Сохранить и войти',
+      label: this.loading ? t('Сохраняем…') : t('Сохранить и войти'),
       loading: this.loading,
       ready: this.newPasswordOk(),
       action: () => this.verifyCode()
@@ -402,8 +403,8 @@ export struct SignIn {
 
   @Builder
   askAdminKey() {
-    this.heading('Проверка администратора', 'Введите ключ администратора, чтобы завершить вход.')
-    this.field('Ключ администратора')
+    this.heading(t('Проверка администратора'), t('Введите ключ администратора, чтобы завершить вход.'))
+    this.field(t('Ключ администратора'))
     TextInput({ text: this.adminKey })
       .type(InputType.Password)
       .height(CONTROL_HEIGHT)
@@ -414,7 +415,7 @@ export struct SignIn {
       .onSubmit(() => this.submitAdminKey())
     this.errorLine()
     AppButton({
-      label: this.loading ? 'Проверяем…' : 'Продолжить',
+      label: this.loading ? t('Проверяем…') : t('Продолжить'),
       loading: this.loading,
       ready: this.adminKey.length > 0,
       action: () => this.submitAdminKey()
@@ -432,7 +433,7 @@ export struct SignIn {
         .height(CONTROL_HEIGHT + GAP)
         .borderRadius(PANEL_RADIUS)
         .textAlign(TextAlign.Center)
-      this.heading(this.created ? 'Аккаунт создан' : 'Вы вошли', 'Переходим в личный кабинет…')
+      this.heading(this.created ? t('Аккаунт создан') : t('Вы вошли'), t('Переходим в личный кабинет…'))
     }
   }
 
@@ -462,11 +463,11 @@ export struct SignIn {
           .backgroundColor($r('app.color.panel'))
           .border({ width: 1, color: $r('app.color.line') })
 
-          Text('Я мастер — активировать приглашение ›')
+          Text(t('Я мастер — активировать приглашение ›'))
             .fontSize(CAPTION_SIZE)
             .fontColor($r('app.color.accent_text'))
             .onClick(() => this.nav.pushPath({ name: 'WorkerActivate' }))
-          Button(this.mockApi ? 'Сервер: MockApi' : `Сервер: ${this.serverUrl}`, { type: ButtonType.Normal })
+          Button(this.mockApi ? t('Сервер: MockApi') : t('Сервер: {0}', this.serverUrl), { type: ButtonType.Normal })
             .backgroundColor(Color.Transparent)
             .fontSize(CAPTION_SIZE)
             .fontColor($r('app.color.muted'))
@@ -480,7 +481,7 @@ export struct SignIn {
       .height('100%')
       .align(Alignment.Top)
     }
-    .title(this.signingUp() ? 'Регистрация' : 'Вход')
+    .title(this.signingUp() ? t('Регистрация') : t('Вход'))
     .backgroundColor($r('app.color.ground'))
   }
 }

@@ -1,3 +1,4 @@
+import { t } from '../core/I18n';
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { MOCK_TRANSCRIPT, mockRequest } from './MockApi';
@@ -5,7 +6,7 @@ import { MOCK_TRANSCRIPT, mockRequest } from './MockApi';
 export const DEFAULT_SERVER_URL = 'http://10.0.2.2:8080';
 const TIMEOUT_MS = 8000;
 const STREAM_IDLE_MS = 60000;
-const UNREACHABLE = 'Сервер недоступен. Проверьте адрес в настройках сервера.';
+const UNREACHABLE = t('Сервер недоступен. Проверьте адрес в настройках сервера.');
 const UPLOAD_TIMEOUT_MS = 90000;
 
 export interface User {
@@ -146,7 +147,7 @@ export async function signOut(): Promise<void> {
   AppStorage.setOrCreate('home', 'Landing');
 }
 
-export const STREAM_LOST = 'Соединение прервалось, но ответ ещё готовится.';
+export const STREAM_LOST = t('Соединение прервалось, но ответ ещё готовится.');
 const REFUSAL_PREVIEW_CHARS = 4096;
 
 export interface StreamResult {

@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { api, ApiError } from '../../core/ApiClient';
 import {
   CarHistory, LifespanEntry, LifespanEstimate, LifespanResult, RepairPart, RepairWork, Visit
@@ -15,9 +16,9 @@ const TRACK_HEIGHT = 8;
 
 function replacementInterval(estimate: LifespanEstimate): string {
   if (estimate.min_km !== null && estimate.max_km !== null) {
-    return `Обычно заменяют через ${estimate.min_km.toLocaleString('ru-RU')}–${estimate.max_km.toLocaleString('ru-RU')} км`;
+    return t('Обычно заменяют через {0}–{1} км', estimate.min_km.toLocaleString('ru-RU'), estimate.max_km.toLocaleString('ru-RU'));
   }
-  return `Обычно заменяют через ${estimate.months_min}–${estimate.months_max} мес.`;
+  return t('Обычно заменяют через {0}–{1} мес.', estimate.months_min, estimate.months_max);
 }
 
 interface BoardRow {
@@ -28,7 +29,7 @@ interface BoardRow {
 @Component
 export struct CarParts {
   @Prop carId: number = 0;
-  @State title: string = 'Ресурс запчастей';
+  @State title: string = t('Ресурс запчастей');
   @State rows: BoardRow[] = [];
   @State loading: boolean = true;
   @State error: string = '';
@@ -88,7 +89,7 @@ export struct CarParts {
       Row({ space: GAP }) {
         Column({ space: 2 }) {
           Text(row.part.name).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
-          Text(`Установлена ${formatDate(row.part.arrival_date)}`).fontSize(CAPTION_SIZE)
+          Text(t('Установлена {0}', formatDate(row.part.arrival_date))).fontSize(CAPTION_SIZE)
             .fontColor($r('app.color.muted'))
         }
         .alignItems(HorizontalAlign.Start)
@@ -101,7 +102,7 @@ export struct CarParts {
       if (row.estimate !== null) {
         this.track(row.estimate)
       } else {
-        Text('Оценка недоступна').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+        Text(t('Оценка недоступна')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       }
     }
   }
@@ -110,17 +111,16 @@ export struct CarParts {
     NavDestination() {
       Scroll() {
         Column({ space: GAP }) {
-          Text('Ресурс запчастей').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
-          Text('Срок считается от даты установки при пробеге около 15 000 км в год. Это ориентир по графику, ' +
-            'а не оценка состояния детали.').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+          Text(t('Ресурс запчастей')).fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
+          Text(t('Срок считается от даты установки при пробеге около 15 000 км в год. Это ориентир по графику, а не оценка состояния детали.')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
           if (this.loading) {
             Skeleton({ blocks: BOARD_SKELETON })
           } else if (this.error !== '') {
-            EmptyState({ title: 'Не удалось загрузить', text: this.error })
+            EmptyState({ title: t('Не удалось загрузить'), text: this.error })
           } else if (this.rows.length === 0) {
             EmptyState({
-              title: 'Установленных запчастей пока нет',
-              text: 'Ресурс появится после первой замены запчастей в сервисе Carmax.'
+              title: t('Установленных запчастей пока нет'),
+              text: t('Ресурс появится после первой замены запчастей в сервисе Carmax.')
             })
           }
           ForEach(this.rows, (row: BoardRow) => {

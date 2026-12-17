@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { api } from '../../core/ApiClient';
 import { errorText, submissionKey, vendorLabel } from '../../core/AdminApi';
 import { PartsRequestDetail, PartsRequestList, PartsRequestRow, RequestActionReply, RequestDetailLine,
@@ -9,17 +10,17 @@ import { AppButton } from '../../components/AppButton';
 import { Card } from '../../components/Card';
 import { toneText } from '../../components/StatusPill';
 
-const SCOPES: ChipOption[] = [{ id: 'open', label: 'Открытые' }, { id: 'all', label: 'Все' }];
+const SCOPES: ChipOption[] = [{ id: 'open', label: t('Открытые') }, { id: 'all', label: t('Все') }];
 const STATUS_LABELS: Map<string, string> = new Map<string, string>([
-  ['submitted', 'Новая заявка'], ['in_progress', 'В работе'], ['resolved', 'Подобрано'], ['cancelled', 'Отменена']
+  ['submitted', t('Новая заявка')], ['in_progress', t('В работе')], ['resolved', t('Подобрано')], ['cancelled', t('Отменена')]
 ]);
 const JOB_LABELS: Map<string, string> = new Map<string, string>([
-  ['queued', 'В очереди'], ['running', 'Поиск'], ['found', 'Найдены варианты'], ['not_found', 'Ничего не найдено'],
-  ['error', 'Ошибка'], ['cancelled', 'Отменено']
+  ['queued', t('В очереди')], ['running', t('Поиск')], ['found', t('Найдены варианты')], ['not_found', t('Ничего не найдено')],
+  ['error', t('Ошибка')], ['cancelled', t('Отменено')]
 ]);
 const VERDICT_LABELS: Map<string, string> = new Map<string, string>([
-  ['original', 'Оригинал по каталогу'], ['verified', 'Совместимость подтверждена'], ['unverified', 'Совместимость не проверена'],
-  ['rejected', 'Проверка не пройдена']
+  ['original', t('Оригинал по каталогу')], ['verified', t('Совместимость подтверждена')], ['unverified', t('Совместимость не проверена')],
+  ['rejected', t('Проверка не пройдена')]
 ]);
 const POLL_MS = 4000;
 
@@ -53,22 +54,22 @@ export struct PartsRequests {
           } })
           errorLine(this.error)
           if (this.rows.length === 0) {
-            caption('Заявок нет')
+            caption(t('Заявок нет'))
           }
           ForEach(this.rows, (row: PartsRequestRow) => {
             Column() {
               Card({ live: row.status === 'submitted' }) {
                 Row() {
-                  Text(`№${row.id} · ${row.customer.name ?? 'Клиент'}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold)
+                  Text(`№${row.id} · ${row.customer.name ?? t('Клиент')}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold)
                     .fontColor($r('app.color.copy')).layoutWeight(1)
                   Text(STATUS_LABELS.get(row.status) ?? row.status).fontSize(CAPTION_SIZE).fontColor(toneText('info'))
                 }
                 .width('100%')
-                caption(`${row.vehicle.label ?? 'Автомобиль'}${row.vehicle.plate !== null ? ` · ${row.vehicle.plate}` : ''}` +
+                caption(`${row.vehicle.label ?? t('Автомобиль')}${row.vehicle.plate !== null ? ` · ${row.vehicle.plate}` : ''}` +
                   `${row.worker.name !== null ? ` · ${row.worker.name}` : ''}`)
                 caption(`${row.lineNames.join(', ')}`)
-                caption(`Позиций ${row.lineCount} · с артикулом ${row.withArticle}${row.activeSearches > 0 ?
-                  ` · ищется ${row.activeSearches}` : ''} · ${formatDateTime(row.publishedAt)}`)
+                caption(t('Позиций {0} · с артикулом {1}{2} · {3}', row.lineCount, row.withArticle, row.activeSearches > 0 ?
+                  t(' · ищется {0}', row.activeSearches) : '', formatDateTime(row.publishedAt)))
               }
             }
             .onClick(() => this.nav.pushPath({ name: 'PartsRequest', param: row.id }))
@@ -81,7 +82,7 @@ export struct PartsRequests {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title('Подбор запчастей')
+    .title(t('Подбор запчастей'))
     .backgroundColor($r('app.color.ground'))
     .onShown(() => this.load())
   }
@@ -148,8 +149,8 @@ export struct PartsRequestPage {
       }
       .width('100%')
       caption(`${option.name} · ${vendorLabel(option.source)} · ${VERDICT_LABELS.get(option.verdict) ?? option.verdict}` +
-        `${option.availability !== null ? ` · ${option.availability} шт` : ''}`)
-      Text('Взять этот артикул ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => {
+        `${option.availability !== null ? t(' · {0} шт', option.availability) : ''}`)
+      Text(t('Взять этот артикул ›')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => {
         this.act({ 'action': 'use_candidate', 'lineId': line.id, 'candidateId': option.id, 'replace': line.article !== null });
       })
     }
@@ -166,31 +167,31 @@ export struct PartsRequestPage {
         caption([line.placement ?? '', line.notes ?? ''].filter((part: string) => part !== '').join(' · '))
       }
       if (line.article !== null) {
-        caption(`Артикул: ${line.article}${line.articleBrand !== null ? ` · ${line.articleBrand}` : ''}`)
+        caption(t('Артикул: {0}{1}', line.article, line.articleBrand !== null ? ` · ${line.articleBrand}` : ''))
       }
       Row({ space: GAP }) {
-        TextInput({ placeholder: 'Артикул вручную', text: this.articles.get(line.id) ?? (line.article ?? '') }).layoutWeight(1)
+        TextInput({ placeholder: t('Артикул вручную'), text: this.articles.get(line.id) ?? (line.article ?? '') }).layoutWeight(1)
           .onChange((value: string) => {
             this.articles.set(line.id, value);
           })
-        Text('Сохранить').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.saveArticle(line))
+        Text(t('Сохранить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.saveArticle(line))
       }
       .width('100%')
       Row({ space: GAP }) {
         Checkbox().select(line.inBasket).onChange((checked: boolean) => {
           this.act({ 'action': 'basket', 'op': checked ? 'add' : 'remove', 'lineIds': [line.id] });
         })
-        caption('В подбор')
+        caption(t('В подбор'))
         if (line.job !== null) {
           Text(JOB_LABELS.get(line.job.status) ?? line.job.status).fontSize(CAPTION_SIZE)
             .fontColor(line.job.status === 'error' ? toneText('danger') : toneText('info'))
           if (line.job.status === 'error' || line.job.status === 'not_found') {
-            Text('Повторить').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+            Text(t('Повторить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
               .onClick(() => this.act({ 'action': 'retry_job', 'jobId': line.job?.id ?? 0 }))
           }
         }
         if (line.activeJob !== null) {
-          Text('Отменить').fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text'))
+          Text(t('Отменить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text'))
             .onClick(() => this.act({ 'action': 'cancel_job', 'jobId': line.activeJob?.id ?? 0 }))
         }
       }
@@ -199,7 +200,7 @@ export struct PartsRequestPage {
       }
       if (line.result !== null) {
         if (line.result.stale) {
-          Text('Результат устарел — позиция или автомобиль изменились').fontSize(CAPTION_SIZE).fontColor(toneText('warning'))
+          Text(t('Результат устарел — позиция или автомобиль изменились')).fontSize(CAPTION_SIZE).fontColor(toneText('warning'))
         }
         ForEach(line.result.candidates, (option: SearchCandidate) => {
           this.candidate(line, option)
@@ -214,30 +215,30 @@ export struct PartsRequestPage {
         Column({ space: GAP }) {
           errorLine(this.error)
           if (this.detail !== null) {
-            Text(`${this.detail.request.customer.name ?? 'Клиент'} · ${this.detail.request.vehicle.label ?? ''}`)
+            Text(`${this.detail.request.customer.name ?? t('Клиент')} · ${this.detail.request.vehicle.label ?? ''}`)
               .fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-            caption(`${this.detail.request.vehicle.vin ?? 'VIN не указан'} · ${STATUS_LABELS.get(this.detail.request.status) ??
+            caption(`${this.detail.request.vehicle.vin ?? t('VIN не указан')} · ${STATUS_LABELS.get(this.detail.request.status) ??
               this.detail.request.status}`)
             Row({ space: GAP }) {
-              metric(`${this.detail.summary.lines}`, 'Позиций')
-              metric(`${this.detail.summary.withArticle}`, 'С артикулом')
-              metric(`${this.detail.summary.activeSearches}`, 'Ищется')
+              metric(`${this.detail.summary.lines}`, t('Позиций'))
+              metric(`${this.detail.summary.withArticle}`, t('С артикулом'))
+              metric(`${this.detail.summary.activeSearches}`, t('Ищется'))
             }
             Row({ space: GAP }) {
-              AppButton({ label: `Искать (${this.detail.summary.inBasket})`, loading: this.busy,
+              AppButton({ label: t('Искать ({0})', this.detail.summary.inBasket), loading: this.busy,
                 ready: this.detail.summary.inBasket > 0, action: () => this.act({ 'action': 'start_search' }) }).layoutWeight(1)
-              AppButton({ label: 'Все без артикула', secondary: true, action: () => this.act({ 'action': 'basket',
+              AppButton({ label: t('Все без артикула'), secondary: true, action: () => this.act({ 'action': 'basket',
                 'op': 'add_unresolved', 'lineIds': [] }) }).layoutWeight(1)
             }
             ForEach(this.detail.lines.filter((line: RequestDetailLine) => !line.removed), (line: RequestDetailLine) => {
               this.lineCard(line)
             }, (line: RequestDetailLine) => `${line.id}:${line.article ?? ''}:${line.inBasket}:${line.job?.status ?? ''}:` +
               `${line.result?.candidates.length ?? 0}`)
-            sectionTitle('Статус заявки')
+            sectionTitle(t('Статус заявки'))
             Row({ space: GAP }) {
-              AppButton({ label: 'Подобрано', secondary: true, action: () => this.act({ 'action': 'set_status', 'status': 'resolved' }) })
+              AppButton({ label: t('Подобрано'), secondary: true, action: () => this.act({ 'action': 'set_status', 'status': 'resolved' }) })
                 .layoutWeight(1)
-              AppButton({ label: 'Отменить', secondary: true, action: () => this.act({ 'action': 'set_status', 'status': 'cancelled' }) })
+              AppButton({ label: t('Отменить'), secondary: true, action: () => this.act({ 'action': 'set_status', 'status': 'cancelled' }) })
                 .layoutWeight(1)
             }
           }
@@ -249,7 +250,7 @@ export struct PartsRequestPage {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title(`Заявка №${this.requestId}`)
+    .title(t('Заявка №{0}', this.requestId))
     .backgroundColor($r('app.color.ground'))
   }
 }

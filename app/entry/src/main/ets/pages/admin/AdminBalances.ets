@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { api } from '../../core/ApiClient';
 import { errorText, submissionKey, withQuery } from '../../core/AdminApi';
@@ -10,11 +11,11 @@ import { AppButton } from '../../components/AppButton';
 import { Card } from '../../components/Card';
 import { StatusPill, toneText } from '../../components/StatusPill';
 
-const DEBT_CHIPS: ChipOption[] = [{ id: 'all', label: 'Все' }, { id: 'with', label: 'С долгом' }, { id: 'without', label: 'Без долга' }];
+const DEBT_CHIPS: ChipOption[] = [{ id: 'all', label: t('Все') }, { id: 'with', label: t('С долгом') }, { id: 'without', label: t('Без долга') }];
 const KIND_CHIPS: ChipOption[] = [
-  { id: 'all', label: 'Все клиенты' }, { id: 'orders', label: 'С заказами' }, { id: 'repairs', label: 'С ремонтами' }
+  { id: 'all', label: t('Все клиенты') }, { id: 'orders', label: t('С заказами') }, { id: 'repairs', label: t('С ремонтами') }
 ];
-const METHOD_CHIPS: ChipOption[] = [{ id: 'cash', label: 'Наличные' }, { id: 'bank', label: 'Банк' }];
+const METHOD_CHIPS: ChipOption[] = [{ id: 'cash', label: t('Наличные') }, { id: 'bank', label: t('Банк') }];
 
 @Component
 export struct AdminBalances {
@@ -48,7 +49,7 @@ export struct AdminBalances {
       Refresh({ refreshing: $$this.loading }) {
         Scroll() {
           Column({ space: GAP }) {
-            SearchField({ placeholder: 'Имя, телефон или VIN', onSearch: (text: string) => {
+            SearchField({ placeholder: t('Имя, телефон или VIN'), onSearch: (text: string) => {
               this.query = text;
               this.load();
             } })
@@ -63,8 +64,8 @@ export struct AdminBalances {
             errorLine(this.error)
             if (this.page !== null && this.page.counts !== null) {
               Row({ space: GAP }) {
-                metric(`${this.page.counts.with}`, 'с долгом')
-                metric(`${this.page.counts.without}`, 'без долга')
+                metric(`${this.page.counts.with}`, t('с долгом'))
+                metric(`${this.page.counts.without}`, t('без долга'))
               }
               .width('100%')
             }
@@ -74,7 +75,7 @@ export struct AdminBalances {
                   Row({ space: GAP }) {
                     Column({ space: 2 }) {
                       Text(customer.name).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-                      caption(`${customer.phone ?? 'без телефона'} · заказов ${customer.orders} · ремонтов ${customer.repairs}`)
+                      caption(t('{0} · заказов {1} · ремонтов {2}', customer.phone ?? t('без телефона'), customer.orders, customer.repairs))
                     }
                     .alignItems(HorizontalAlign.Start)
                     .layoutWeight(1)
@@ -83,7 +84,7 @@ export struct AdminBalances {
                   }
                   .width('100%')
                   if (customer.unpaidCount > 0) {
-                    caption(`Неоплаченных документов: ${customer.unpaidCount} · самый старый ${formatDate(customer.oldestUnpaidAt)}`)
+                    caption(t('Неоплаченных документов: {0} · самый старый {1}', customer.unpaidCount, formatDate(customer.oldestUnpaidAt)))
                   }
                 }
               }
@@ -98,7 +99,7 @@ export struct AdminBalances {
       }
       .onRefreshing(() => this.load())
     }
-    .title('Баланс')
+    .title(t('Баланс'))
     .backgroundColor($r('app.color.ground'))
   }
 }
@@ -167,7 +168,7 @@ export struct AdminCustomer {
       await api<Object>('POST', `/api/admin/workspace/customers/${this.customerId}/payments`,
         body as Object as Record<string, Object>);
       this.paying = false;
-      promptAction.showToast({ message: 'Оплата принята' });
+      promptAction.showToast({ message: t('Оплата принята') });
       await this.load();
     } catch (e) {
       this.error = errorText(e);
@@ -180,7 +181,7 @@ export struct AdminCustomer {
     try {
       const body: ContactBody = { submissionKey: submissionKey(), patch: { notes: this.notes } };
       await api<Object>('PATCH', `/api/admin/workspace/crm/${this.customerId}`, body as Object as Record<string, Object>);
-      promptAction.showToast({ message: 'Комментарий сохранён' });
+      promptAction.showToast({ message: t('Комментарий сохранён') });
     } catch (e) {
       this.error = errorText(e);
     }
@@ -189,10 +190,10 @@ export struct AdminCustomer {
   @Builder
   paymentSheet() {
     Column({ space: GAP }) {
-      Text('Принять оплату').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-      caption(this.document === '' ? 'Сумма распределится на самые старые долги' :
+      Text(t('Принять оплату')).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+      caption(this.document === '' ? t('Сумма распределится на самые старые долги') :
         (this.detail?.unpaid.find((doc: UnpaidDocument) => doc.key === this.document)?.ref ?? ''))
-      TextInput({ text: this.amount, placeholder: 'Сумма, ₸' })
+      TextInput({ text: this.amount, placeholder: t('Сумма, ₸') })
         .type(InputType.NUMBER_DECIMAL)
         .height(CONTROL_HEIGHT)
         .borderRadius(CONTROL_RADIUS)
@@ -202,7 +203,7 @@ export struct AdminCustomer {
       ChipRow({ options: METHOD_CHIPS, selected: this.method, onSelect: (id: string) => {
         this.method = id;
       } })
-      TextInput({ text: this.comment, placeholder: 'Комментарий' })
+      TextInput({ text: this.comment, placeholder: t('Комментарий') })
         .height(CONTROL_HEIGHT)
         .borderRadius(CONTROL_RADIUS)
         .maxLength(500)
@@ -210,7 +211,7 @@ export struct AdminCustomer {
           this.comment = value;
         })
       errorLine(this.error)
-      AppButton({ label: 'Записать оплату', loading: this.busy, action: () => this.pay() })
+      AppButton({ label: t('Записать оплату'), loading: this.busy, action: () => this.pay() })
     }
     .alignItems(HorizontalAlign.Start)
     .padding(PAGE_PADDING)
@@ -220,15 +221,15 @@ export struct AdminCustomer {
   orderCard(order: CustomerOrder) {
     Card() {
       Row() {
-        Text(`Заказ №${order.ref}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy')).layoutWeight(1)
+        Text(t('Заказ №{0}', order.ref)).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy')).layoutWeight(1)
         Text(formatMoney(order.balance.total)).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
       }
       .width('100%')
-      caption(`${formatDate(order.at)} · позиций ${order.lines.length}${order.countedIn === 'visit' ? ` · в счёте ремонта #${order.reservationId}` : ''}`)
+      caption(t('{0} · позиций {1}{2}', formatDate(order.at), order.lines.length, order.countedIn === 'visit' ? t(' · в счёте ремонта #{0}', order.reservationId) : ''))
       if (order.countedIn === 'order') {
-        caption(`Оплачено ${formatMoney(order.balance.paid)} · остаток ${formatMoney(order.balance.outstanding)}`)
+        caption(t('Оплачено {0} · остаток {1}', formatMoney(order.balance.paid), formatMoney(order.balance.outstanding)))
       }
-      Text('Открыть заказ ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+      Text(t('Открыть заказ ›')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
         .onClick(() => this.nav.pushPath({ name: 'AdminOrder', param: order.id }))
     }
   }
@@ -237,14 +238,14 @@ export struct AdminCustomer {
   visitCard(visit: CustomerVisit) {
     Card() {
       Row() {
-        Text(`Ремонт ${visit.ref}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy')).layoutWeight(1)
+        Text(t('Ремонт {0}', visit.ref)).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy')).layoutWeight(1)
         StatusPill({ status: visit.status })
       }
       .width('100%')
       caption(`${formatDate(visit.at)} · ${visit.vehicle.label ?? ''} ${visit.vehicle.plate ?? ''}`)
-      caption(`Итого ${formatMoney(visit.balance.total)} · оплачено ${formatMoney(visit.balance.paid)} · остаток ${formatMoney(visit.balance.outstanding)}`)
+      caption(t('Итого {0} · оплачено {1} · остаток {2}', formatMoney(visit.balance.total), formatMoney(visit.balance.paid), formatMoney(visit.balance.outstanding)))
       if (!visit.balance.complete) {
-        caption(`Цены уточняются: ${visit.balance.pendingLines}`)
+        caption(t('Цены уточняются: {0}', visit.balance.pendingLines))
       }
     }
   }
@@ -258,41 +259,41 @@ export struct AdminCustomer {
             Card() {
               Text(this.detail.name).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
               caption([this.detail.phone ?? '', this.detail.email ?? ''].filter((part: string) => part !== '').join(' · '))
-              caption(`Клиент с ${formatDate(this.detail.since)}${this.detail.manual ? ' · добавлен вручную' : ''}`)
+              caption(t('Клиент с {0}{1}', formatDate(this.detail.since), this.detail.manual ? t(' · добавлен вручную') : ''))
               Row({ space: GAP }) {
-                metric(formatMoney(this.detail.balance.outstanding), 'долг')
-                metric(formatMoney(this.detail.balance.paid), 'оплачено')
+                metric(formatMoney(this.detail.balance.outstanding), t('долг'))
+                metric(formatMoney(this.detail.balance.paid), t('оплачено'))
               }
               .width('100%')
               if (this.detail.balance.outstanding > 0) {
-                AppButton({ label: 'Принять оплату', action: () => this.openPayment(null) })
+                AppButton({ label: t('Принять оплату'), action: () => this.openPayment(null) })
               }
             }
-            ChipRow({ options: [{ id: 'documents', label: 'Документы' }, { id: 'history', label: 'История' },
-              { id: 'profile', label: 'Карточка' }], selected: this.tab, onSelect: (id: string) => {
+            ChipRow({ options: [{ id: 'documents', label: t('Документы') }, { id: 'history', label: t('История') },
+              { id: 'profile', label: t('Карточка') }], selected: this.tab, onSelect: (id: string) => {
               this.tab = id;
             } })
             if (this.tab === 'documents') {
               if (this.detail.unpaid.length > 0) {
-                sectionTitle('Не оплачено')
+                sectionTitle(t('Не оплачено'))
                 ForEach(this.detail.unpaid, (doc: UnpaidDocument) => {
                   Row({ space: GAP }) {
                     Column({ space: 2 }) {
                       Text(doc.ref).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
-                      caption(`${formatDate(doc.at)} · остаток ${formatMoney(doc.outstanding)}`)
+                      caption(t('{0} · остаток {1}', formatDate(doc.at), formatMoney(doc.outstanding)))
                     }
                     .alignItems(HorizontalAlign.Start)
                     .layoutWeight(1)
-                    Text('Оплатить').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.openPayment(doc))
+                    Text(t('Оплатить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.openPayment(doc))
                   }
                   .width('100%')
                 }, (doc: UnpaidDocument) => doc.key)
               }
-              sectionTitle('Заказы')
+              sectionTitle(t('Заказы'))
               ForEach(this.detail.orders, (order: CustomerOrder) => {
                 this.orderCard(order)
               }, (order: CustomerOrder) => `${order.id}`)
-              sectionTitle('Ремонты')
+              sectionTitle(t('Ремонты'))
               ForEach(this.detail.visits, (visit: CustomerVisit) => {
                 this.visitCard(visit)
               }, (visit: CustomerVisit) => `${visit.id}`)
@@ -311,20 +312,20 @@ export struct AdminCustomer {
                 }
               }, (event: HistoryEvent) => event.id)
             } else {
-              sectionTitle('Автомобили')
+              sectionTitle(t('Автомобили'))
               ForEach(this.detail.vehicles, (vehicle: CustomerVehicle) => {
-                caption(`${vehicle.label ?? 'Автомобиль'} · ${vehicle.vin}${vehicle.plate !== null ? ` · ${vehicle.plate}` : ''}`)
+                caption(`${vehicle.label ?? t('Автомобиль')} · ${vehicle.vin}${vehicle.plate !== null ? ` · ${vehicle.plate}` : ''}`)
               }, (vehicle: CustomerVehicle) => vehicle.vin)
-              AppButton({ label: 'Добавить автомобиль', secondary: true,
+              AppButton({ label: t('Добавить автомобиль'), secondary: true,
                 action: () => this.nav.pushPath({ name: 'AdminAddVehicle', param: this.customerId }) })
-              sectionTitle('Комментарий администратора')
-              TextArea({ text: this.notes, placeholder: 'Заметки о клиенте' })
+              sectionTitle(t('Комментарий администратора'))
+              TextArea({ text: this.notes, placeholder: t('Заметки о клиенте') })
                 .height(120)
                 .borderRadius(CONTROL_RADIUS)
                 .onChange((value: string) => {
                   this.notes = value;
                 })
-              AppButton({ label: 'Сохранить комментарий', secondary: true, action: () => this.saveNotes() })
+              AppButton({ label: t('Сохранить комментарий'), secondary: true, action: () => this.saveNotes() })
             }
           }
         }
@@ -335,7 +336,7 @@ export struct AdminCustomer {
       .height('100%')
       .bindSheet($$this.paying, this.paymentSheet(), { detents: [SheetSize.MEDIUM, SheetSize.LARGE] })
     }
-    .title('Клиент')
+    .title(t('Клиент'))
     .backgroundColor($r('app.color.ground'))
   }
 }

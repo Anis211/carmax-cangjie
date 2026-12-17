@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import {
   DiscountCardResult, LiveSession, LoyaltyTier, Overview, OverviewPriority, PartOrder, Visit
 } from '../../core/Models';
@@ -66,17 +67,17 @@ export struct HomeTab {
   priorityCarousel(live: OverviewPriority) {
     Swiper() {
       if (live.sessions.length > 0) {
-        this.slide('Сейчас в сервисе', 'Ваш ремонт идёт в прямом эфире',
-          ['Изменения от мастера появятся здесь сразу после сохранения.'], 'Открыть сеанс', 'sessions')
+        this.slide(t('Сейчас в сервисе'), t('Ваш ремонт идёт в прямом эфире'),
+          [t('Изменения от мастера появятся здесь сразу после сохранения.')], t('Открыть сеанс'), 'sessions')
       }
       if (live.visits.length > 0) {
-        this.slide('Запись на ремонт', 'Ваш визит уже запланирован', live.visits.map((visit: Visit) =>
-          `${formatDate(visit.date)} · ${visit.start_time ?? 'время уточняется'} · ${carTitle(visit.client_car_make,
-            visit.client_car_model, 'Автомобиль')}`), 'Подробнее', 'visits')
+        this.slide(t('Запись на ремонт'), t('Ваш визит уже запланирован'), live.visits.map((visit: Visit) =>
+          `${formatDate(visit.date)} · ${visit.start_time ?? t('время уточняется')} · ${carTitle(visit.client_car_make,
+            visit.client_car_model, t('Автомобиль'))}`), t('Подробнее'), 'visits')
       }
       if (live.orders.length > 0) {
-        this.slide('Заказы запчастей', 'Запчасти в пути', live.orders.map((order: PartOrder) =>
-          `№${order.order_id} · ${order.items.length} поз. · ${formatMoney(order.total)}`), 'Открыть заказы',
+        this.slide(t('Заказы запчастей'), t('Запчасти в пути'), live.orders.map((order: PartOrder) =>
+          t('№{0} · {1} поз. · {2}', order.order_id, order.items.length, formatMoney(order.total))), t('Открыть заказы'),
           'orders')
       }
     }
@@ -91,17 +92,16 @@ export struct HomeTab {
     Card() {
       Row({ space: GAP }) {
         Column({ space: 6 }) {
-          Text('С возвращением,').fontSize(HEADING_SIZE).fontColor($r('app.color.copy'))
+          Text(t('С возвращением,')).fontSize(HEADING_SIZE).fontColor($r('app.color.copy'))
           Text(`${this.name}.`).fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent_text'))
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
         Image($r('app.media.maxibot')).width(MASCOT_SIZE).height(MASCOT_SIZE)
       }
-      Text('Подбирайте подходящие запчасти, храните данные автомобилей и следите за историей обслуживания ' +
-        'Carmax в одном месте.').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
-      AppButton({ label: 'Найти запчасти', action: () => this.nav.pushPath({ name: 'Catalog' }) })
-      AppButton({ label: 'Мои автомобили', secondary: true, action: () => this.selectTab('garage') })
+      Text(t('Подбирайте подходящие запчасти, храните данные автомобилей и следите за историей обслуживания Carmax в одном месте.')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      AppButton({ label: t('Найти запчасти'), action: () => this.nav.pushPath({ name: 'Catalog' }) })
+      AppButton({ label: t('Мои автомобили'), secondary: true, action: () => this.selectTab('garage') })
     }
   }
 
@@ -109,18 +109,18 @@ export struct HomeTab {
   discountCard(result: DiscountCardResult) {
     Card() {
       Row() {
-        Text('Скидочная карта').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text')).layoutWeight(1)
+        Text(t('Скидочная карта')).fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text')).layoutWeight(1)
         StatusPill({ status: result.card.has_card ? 'completed' : 'pending',
-          label: result.card.has_card ? 'Карта активна' : 'Карта не выпущена' })
+          label: result.card.has_card ? t('Карта активна') : t('Карта не выпущена') })
       }
       .width('100%')
       Row({ space: GAP }) {
         Text(`${result.card.percent}%`).fontSize(TITLE_SIZE * 1.5).fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.accent_text'))
         Column() {
-          Text(result.card.has_card ? result.card.name : 'Старт').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold)
+          Text(result.card.has_card ? result.card.name : t('Старт')).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.copy'))
-          Text('на запчасти и работы').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+          Text(t('на запчасти и работы')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
         }
         .alignItems(HorizontalAlign.Start)
       }
@@ -137,8 +137,8 @@ export struct HomeTab {
         }, (tier: LoyaltyTier) => tier.key)
       }
       Text(result.card.next_step).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
-      Text(`Покупок: ${result.standing.purchases} · Визитов: ${result.standing.visits} · ` +
-        `Потрачено: ${formatMoney(result.standing.spent)}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+      Text(t('Покупок: {0} · Визитов: {1} · ', result.standing.purchases, result.standing.visits) +
+        t('Потрачено: {0}', formatMoney(result.standing.spent))).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
     }
   }
 
@@ -152,10 +152,9 @@ export struct HomeTab {
       }
       if (this.linkedChannels().length > 0) {
         Card() {
-          Text(`Подключена история: ${this.linkedChannels().join(' и ')}`).fontSize(BODY_SIZE)
+          Text(t('Подключена история: {0}', this.linkedChannels().join(t(' и ')))).fontSize(BODY_SIZE)
             .fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
-          Text('Мы сопоставили её с подтверждённым номером телефона, поэтому заказы, визиты и ремонты также ' +
-            'отображаются здесь.').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+          Text(t('Мы сопоставили её с подтверждённым номером телефона, поэтому заказы, визиты и ремонты также отображаются здесь.')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
         }
       }
       HomeBenefits({ tiers: this.card?.tiers ?? [], askMaxibot: () => this.nav.pushPath({ name: 'Maxibot' }) })

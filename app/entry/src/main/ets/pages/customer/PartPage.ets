@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { api, ApiError } from '../../core/ApiClient';
@@ -10,12 +11,12 @@ import { EmptyState } from '../../components/EmptyState';
 import { explain } from './Catalog';
 
 const ADD_ERRORS: Map<string, string> = new Map<string, string>([
-  ['price_changed', 'Цена изменилась — обновите предложения.'],
-  ['offer_unavailable', 'Это предложение больше недоступно — обновите список.'],
-  ['not_enough_stock', 'На складе меньше, чем вы хотите добавить.']
+  ['price_changed', t('Цена изменилась — обновите предложения.')],
+  ['offer_unavailable', t('Это предложение больше недоступно — обновите список.')],
+  ['not_enough_stock', t('На складе меньше, чем вы хотите добавить.')]
 ]);
 
-const PARTS_SHOP_STREET = 'ул. Петрова 23';
+const PARTS_SHOP_STREET = t('ул. Петрова 23');
 
 function stockText(stock: OfferStock): string {
   const parts: string[] = [PARTS_SHOP_STREET];
@@ -23,12 +24,12 @@ function stockText(stock: OfferStock): string {
     parts.push(stock.delivery);
   }
   if (stock.inventory !== null && stock.inventory > 0) {
-    parts.push(`в наличии ${stock.inventory} шт`);
+    parts.push(t('в наличии {0} шт', stock.inventory));
   } else if (stock.inventory === null) {
-    parts.push('наличие уточняется');
+    parts.push(t('наличие уточняется'));
   }
   if (stock.multiplicity > 1) {
-    parts.push(`продаётся по ${stock.multiplicity} шт`);
+    parts.push(t('продаётся по {0} шт', stock.multiplicity));
   }
   return parts.join(' · ');
 }
@@ -66,7 +67,7 @@ export struct PartPage {
         'guid': this.query.guid, 'offerKey': offer.key, 'stockKey': stock.key, 'quantity': stock.multiplicity,
         'price': stock.price, 'vehicle': vehicle, 'mutationId': util.generateRandomUUID(true)
       });
-      promptAction.showToast({ message: `В корзине: ${offer.brand} ${offer.name}` });
+      promptAction.showToast({ message: t('В корзине: {0} {1}', offer.brand, offer.name) });
     } catch (e) {
       const data = (e as ApiError).data;
       const code = typeof data['code'] === 'string' ? data['code'] as string : '';
@@ -82,7 +83,7 @@ export struct PartPage {
   @Builder
   offerCard(offer: CatalogOffer) {
     Card() {
-      Text(offer.isOriginal ? 'Оригинал' : 'Аналог').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
+      Text(offer.isOriginal ? t('Оригинал') : t('Аналог')).fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
       Text(offer.brand).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
       Text(offer.name).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       ForEach(offer.stocks, (stock: OfferStock) => {
@@ -97,7 +98,7 @@ export struct PartPage {
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          AppButton({ label: 'В корзину', loading: this.adding === `${offer.key}:${stock.key}`,
+          AppButton({ label: t('В корзину'), loading: this.adding === `${offer.key}:${stock.key}`,
             ready: this.adding === '', action: () => this.add(offer, stock) })
             .width('40%')
         }
@@ -110,29 +111,29 @@ export struct PartPage {
     NavDestination() {
       Scroll() {
         Column({ space: GAP }) {
-          Text(this.query.name !== '' ? this.query.name : 'Запчасть').fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold)
+          Text(this.query.name !== '' ? this.query.name : t('Запчасть')).fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.copy'))
           if (this.query.label !== '') {
-            Text(`Для ${this.query.label}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+            Text(t('Для {0}', this.query.label)).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
           }
           if (this.loading) {
-            Text('Спрашиваем цены у поставщиков…').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+            Text(t('Спрашиваем цены у поставщиков…')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
             LoadingProgress().width(48).height(48).color($r('app.color.accent'))
           } else if (this.error !== '') {
-            EmptyState({ title: 'Цены недоступны', text: this.error, actionLabel: 'Повторить', action: () => this.load() })
+            EmptyState({ title: t('Цены недоступны'), text: this.error, actionLabel: t('Повторить'), action: () => this.load() })
           } else if (this.result !== null && this.result.originals.length + this.result.analogs.length === 0) {
-            EmptyState({ title: 'Предложений нет', text: 'Поставщики не нашли эту деталь. Попробуйте позже или спросите Maxibot.' })
+            EmptyState({ title: t('Предложений нет'), text: t('Поставщики не нашли эту деталь. Попробуйте позже или спросите Maxibot.') })
           }
           if (this.result !== null) {
             if (this.result.discountPercent > 0) {
-              Text(`Скидка по карте ${this.result.discountPercent}% уже учтена`).fontSize(CAPTION_SIZE)
+              Text(t('Скидка по карте {0}% уже учтена', this.result.discountPercent)).fontSize(CAPTION_SIZE)
                 .fontColor($r('app.color.accent_text'))
             }
             ForEach(this.result.originals.concat(this.result.analogs), (offer: CatalogOffer) => {
               this.offerCard(offer)
             }, (offer: CatalogOffer) => offer.key)
           }
-          AppButton({ label: 'Перейти в корзину', secondary: true, action: () => this.nav.pushPath({ name: 'Order' }) })
+          AppButton({ label: t('Перейти в корзину'), secondary: true, action: () => this.nav.pushPath({ name: 'Order' }) })
         }
         .padding(PAGE_PADDING)
         .alignItems(HorizontalAlign.Start)
@@ -140,7 +141,7 @@ export struct PartPage {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title('Предложения')
+    .title(t('Предложения'))
     .backgroundColor($r('app.color.ground'))
   }
 }

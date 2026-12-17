@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { api, enter, VerifyResult } from '../../core/ApiClient';
 import { errorText } from '../../core/AdminApi';
 import { BODY_SIZE, CAPTION_SIZE, GAP, PAGE_PADDING } from '../../core/Theme';
@@ -38,7 +39,7 @@ export struct WorkerActivate {
   build() {
     NavDestination() {
       Column({ space: GAP }) {
-        Text('Администратор отправил вам код активации по SMS. Введите номер телефона и код.').fontSize(BODY_SIZE)
+        Text(t('Администратор отправил вам код активации по SMS. Введите номер телефона и код.')).fontSize(BODY_SIZE)
           .fontColor($r('app.color.copy'))
         Row({ space: 8 }) {
           Text('+7').fontSize(BODY_SIZE).fontColor($r('app.color.muted'))
@@ -47,25 +48,25 @@ export struct WorkerActivate {
               this.phone = value.replace(/\D/g, '');
             })
         }
-        TextInput({ placeholder: 'Код из SMS', text: this.code }).type(InputType.Number).maxLength(CODE_LENGTH)
+        TextInput({ placeholder: t('Код из SMS'), text: this.code }).type(InputType.Number).maxLength(CODE_LENGTH)
           .onChange((value: string) => {
             this.code = value;
           })
-        TextInput({ placeholder: `Придумайте пароль, не короче ${PASSWORD_MIN_LENGTH} символов`, text: this.password })
+        TextInput({ placeholder: t('Придумайте пароль, не короче {0} символов', PASSWORD_MIN_LENGTH), text: this.password })
           .type(InputType.NEW_PASSWORD).onChange((value: string) => {
             this.password = value;
           })
         errorLine(this.error)
-        AppButton({ label: 'Активировать', loading: this.busy,
+        AppButton({ label: t('Активировать'), loading: this.busy,
           ready: this.phone.length === PHONE_DIGITS && this.code.length === CODE_LENGTH &&
             this.password.length >= PASSWORD_MIN_LENGTH, action: () => this.activate() })
-        Text('Код действует несколько минут. Если он истёк, попросите администратора отправить новый.')
+        Text(t('Код действует несколько минут. Если он истёк, попросите администратора отправить новый.'))
           .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       }
       .alignItems(HorizontalAlign.Start)
       .padding(PAGE_PADDING)
     }
-    .title('Активация мастера')
+    .title(t('Активация мастера'))
     .backgroundColor($r('app.color.ground'))
   }
 }

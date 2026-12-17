@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { PAGE_PADDING } from '../../core/Theme';
 import { ChipOption, ChipRow } from '../../components/AdminKit';
 import { SessionsPanel } from './SessionsPanel';
@@ -6,8 +7,8 @@ import { OperationsPanel } from './OperationsPanel';
 import { AssistantPanel } from './AssistantPanel';
 
 const PANELS: ChipOption[] = [
-  { id: 'sessions', label: 'Визиты' }, { id: 'assistant', label: 'Ассистент' }, { id: 'bookings', label: 'Записи' },
-  { id: 'orders', label: 'Заказы' }, { id: 'operations', label: 'Сводка' }
+  { id: 'sessions', label: t('Визиты') }, { id: 'assistant', label: t('Ассистент') }, { id: 'bookings', label: t('Записи') },
+  { id: 'orders', label: t('Заказы') }, { id: 'operations', label: t('Сводка') }
 ];
 
 @Component
@@ -37,7 +38,7 @@ export struct CommandCenter {
       }
       .height('100%')
     }
-    .title('Командный центр ремонта')
+    .title(t('Командный центр ремонта'))
     .backgroundColor($r('app.color.ground'))
   }
 }

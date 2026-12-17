@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { api } from '../../core/ApiClient';
 import { errorText, lineLabel, orderStateLabel, originLabel, paymentLabel, submissionKey, vendorLabel,
@@ -11,16 +12,16 @@ import { Card } from '../../components/Card';
 import { StatusPill, toneText } from '../../components/StatusPill';
 
 const STATE_CHIPS: ChipOption[] = [
-  { id: 'all', label: 'Все' }, { id: 'pending', label: 'Запрос' }, { id: 'ordered', label: 'Заказано' },
-  { id: 'in_transit', label: 'В пути' }, { id: 'partial', label: 'Частично' }, { id: 'received', label: 'Получено' },
-  { id: 'overdue', label: 'Просрочено' }, { id: 'blocking', label: 'Блокирует ремонт' }
+  { id: 'all', label: t('Все') }, { id: 'pending', label: t('Запрос') }, { id: 'ordered', label: t('Заказано') },
+  { id: 'in_transit', label: t('В пути') }, { id: 'partial', label: t('Частично') }, { id: 'received', label: t('Получено') },
+  { id: 'overdue', label: t('Просрочено') }, { id: 'blocking', label: t('Блокирует ремонт') }
 ];
 const ARCHIVE_CHIPS: ChipOption[] = [
-  { id: 'active', label: 'Активные' }, { id: 'history', label: 'История' }, { id: 'all', label: 'Все заказы' }
+  { id: 'active', label: t('Активные') }, { id: 'history', label: t('История') }, { id: 'all', label: t('Все заказы') }
 ];
 const LINE_STATUSES: ChipOption[] = [
-  { id: 'pending', label: 'Запрос' }, { id: 'ordered', label: 'Заказано' }, { id: 'shipped', label: 'В пути' },
-  { id: 'received', label: 'Получено' }
+  { id: 'pending', label: t('Запрос') }, { id: 'ordered', label: t('Заказано') }, { id: 'shipped', label: t('В пути') },
+  { id: 'received', label: t('Получено') }
 ];
 
 @Component
@@ -56,7 +57,7 @@ export struct AdminOrders {
       Card() {
         Row({ space: GAP }) {
           Column({ space: 2 }) {
-            Text(`Заказ №${group.ref}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+            Text(t('Заказ №{0}', group.ref)).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
             caption(`${formatDate(group.createdAt)} · ${originLabel(group.origin)}`)
           }
           .alignItems(HorizontalAlign.Start)
@@ -73,10 +74,10 @@ export struct AdminOrders {
           caption(group.breakdown)
         }
         if (group.flags.overdue) {
-          Text('Просрочена поставка').fontSize(CAPTION_SIZE).fontColor(toneText('danger'))
+          Text(t('Просрочена поставка')).fontSize(CAPTION_SIZE).fontColor(toneText('danger'))
         }
         if (group.flags.blocking) {
-          Text('Блокирует ремонт').fontSize(CAPTION_SIZE).fontColor(toneText('danger'))
+          Text(t('Блокирует ремонт')).fontSize(CAPTION_SIZE).fontColor(toneText('danger'))
         }
       }
     }
@@ -88,8 +89,8 @@ export struct AdminOrders {
       Refresh({ refreshing: $$this.loading }) {
         Scroll() {
           Column({ space: GAP }) {
-            AppButton({ label: 'Новая закупка для клиента', action: () => this.nav.pushPath({ name: 'AdminPurchase' }) })
-            SearchField({ placeholder: 'Номер заказа, клиент, деталь, артикул или VIN', onSearch: (text: string) => {
+            AppButton({ label: t('Новая закупка для клиента'), action: () => this.nav.pushPath({ name: 'AdminPurchase' }) })
+            SearchField({ placeholder: t('Номер заказа, клиент, деталь, артикул или VIN'), onSearch: (text: string) => {
               this.query = text;
               this.load();
             } })
@@ -104,12 +105,12 @@ export struct AdminOrders {
             errorLine(this.error)
             if (this.page !== null) {
               Row({ space: GAP }) {
-                metric(`${this.page.summary.groups}`, `заказов · строк ${this.page.summary.lines}`)
-                metric(formatMoney(this.page.summary.value), `сумма · себестоимость ${formatMoney(this.page.summary.cost)}`)
+                metric(`${this.page.summary.groups}`, t('заказов · строк {0}', this.page.summary.lines))
+                metric(formatMoney(this.page.summary.value), t('сумма · себестоимость {0}', formatMoney(this.page.summary.cost)))
               }
               .width('100%')
               if (this.page.groups.length === 0) {
-                caption('Заказов с такими условиями нет.')
+                caption(t('Заказов с такими условиями нет.'))
               }
               ForEach(this.page.groups, (group: OrderGroup) => {
                 this.groupCard(group)
@@ -124,7 +125,7 @@ export struct AdminOrders {
       }
       .onRefreshing(() => this.load())
     }
-    .title('Заказы')
+    .title(t('Заказы'))
     .backgroundColor($r('app.color.ground'))
   }
 }
@@ -176,7 +177,7 @@ export struct AdminOrder {
   setStatus(status: string): void {
     const body: StatePatch = { status: status };
     this.run(() => api<Object>('PATCH', `/api/admin/part-orders/${encodeURIComponent(`part_order:${this.orderId}`)}`,
-      body as Object as Record<string, Object>), `Статус: ${lineLabel(status)}`);
+      body as Object as Record<string, Object>), t('Статус: {0}', lineLabel(status)));
   }
 
   fulfil(action: string, itemIds: number[]): void {
@@ -185,7 +186,7 @@ export struct AdminOrder {
       body.itemIds = itemIds;
     }
     this.run(() => api<Object>('POST', `/api/admin/workspace/orders/${this.orderId}/fulfilment`,
-      body as Object as Record<string, Object>), action === 'handover' ? 'Отмечено: выдано клиенту' : 'Отмечено: установлено');
+      body as Object as Record<string, Object>), action === 'handover' ? t('Отмечено: выдано клиенту') : t('Отмечено: установлено'));
   }
 
   @Builder
@@ -194,21 +195,21 @@ export struct AdminOrder {
       Text(line.part.name).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
       caption(`${line.part.brand} · ${line.part.article} · ${line.quantity} × ${formatMoney(line.unitPrice)}`)
       caption(`${vendorLabel(line.supplier)}${line.warehouse !== null ? ` · ${line.warehouse}` : ''}` +
-        `${line.unitCost !== null ? ` · себестоимость ${formatMoney(line.unitCost * line.quantity)}` : ''}`)
+        `${line.unitCost !== null ? t(' · себестоимость {0}', formatMoney(line.unitCost * line.quantity)) : ''}`)
       Row({ space: 8 }) {
         StatusPill({ status: line.status, label: lineLabel(line.status) })
         if (line.eta !== null) {
-          caption(`срок ${formatDateTime(line.eta)}`)
+          caption(t('срок {0}', formatDateTime(line.eta)))
         }
       }
       if (line.handedOverAt !== null) {
-        caption(`Выдано клиенту ${formatDateTime(line.handedOverAt)}`)
+        caption(t('Выдано клиенту {0}', formatDateTime(line.handedOverAt)))
       } else {
-        Text('Выдать эту позицию ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+        Text(t('Выдать эту позицию ›')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
           .onClick(() => this.fulfil('handover', [line.id]))
       }
       if (attached && line.status === 'received') {
-        Text('Отметить установленной ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+        Text(t('Отметить установленной ›')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
           .onClick(() => this.fulfil('install', [line.id]))
       }
     }
@@ -225,22 +226,22 @@ export struct AdminOrder {
               caption(`${formatDate(this.group.createdAt)} · ${originLabel(this.group.origin)} · ${formatMoney(this.group.totals.total)}`)
               caption(`${orderStateLabel(this.group.state)} · ${paymentLabel(this.group.payment)}`)
               if (this.group.repair !== null) {
-                caption(`В счёте ремонта #${this.group.repair.id}`)
+                caption(t('В счёте ремонта #{0}', this.group.repair.id))
               }
               if (this.group.balance !== null) {
-                caption(`Оплачено ${formatMoney(this.group.balance.paid)} · остаток ${formatMoney(this.group.balance.outstanding)}`)
+                caption(t('Оплачено {0} · остаток {1}', formatMoney(this.group.balance.paid), formatMoney(this.group.balance.outstanding)))
               }
-              Text('Карточка клиента ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+              Text(t('Карточка клиента ›')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
                 .onClick(() => this.nav.pushPath({ name: 'AdminCustomer', param: this.group?.customer.id ?? 0 }))
-              Text('Подбор запчастей для заказа ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+              Text(t('Подбор запчастей для заказа ›')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
                 .onClick(() => this.nav.pushPath({ name: 'OrderSelection', param: this.orderId }))
             }
-            sectionTitle('Статус поставки для всех позиций')
+            sectionTitle(t('Статус поставки для всех позиций'))
             ChipRow({ options: LINE_STATUSES, selected: '', onSelect: (id: string) => this.setStatus(id) })
             if (this.group.handover !== 'all') {
-              AppButton({ label: 'Выдать весь заказ клиенту', loading: this.busy, action: () => this.fulfil('handover', []) })
+              AppButton({ label: t('Выдать весь заказ клиенту'), loading: this.busy, action: () => this.fulfil('handover', []) })
             }
-            sectionTitle('Позиции')
+            sectionTitle(t('Позиции'))
             ForEach(this.group.lines, (line: ProcurementLine) => {
               this.lineCard(line, this.group?.repair !== null)
             }, (line: ProcurementLine) => `${line.id}:${line.status}:${line.handedOverAt ?? ''}`)
@@ -252,7 +253,7 @@ export struct AdminOrder {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title(this.group !== null ? `Заказ №${this.group.ref}` : 'Заказ')
+    .title(this.group !== null ? t('Заказ №{0}', this.group.ref) : t('Заказ'))
     .backgroundColor($r('app.color.ground'))
   }
 }

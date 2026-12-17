@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { BODY_SIZE, CAPTION_SIZE, CONTROL_RADIUS } from '../../core/Theme';
 
 export const NO_CAR_KEY = 'none';
@@ -15,7 +16,7 @@ export interface CarOption {
 }
 
 const NO_CAR: CarOption = {
-  key: NO_CAR_KEY, title: 'Без выбора автомобиля', year: '', sub: 'Поиск без привязки к VIN', vin: false, tone: ''
+  key: NO_CAR_KEY, title: t('Без выбора автомобиля'), year: '', sub: t('Поиск без привязки к VIN'), vin: false, tone: ''
 };
 
 function subColor(option: CarOption): ResourceColor {
@@ -97,7 +98,7 @@ export struct MaxibotCarChooser {
     .padding({ left: ROW_PADDING, right: ROW_PADDING, top: 8, bottom: 8 })
     .borderRadius(CONTROL_RADIUS)
     .backgroundColor($r('app.color.panel'))
-    .accessibilityText(`Автомобиль для поиска запчастей: ${this.selected().title}, ${this.selected().sub}`)
+    .accessibilityText(t('Автомобиль для поиска запчастей: {0}, {1}', this.selected().title, this.selected().sub))
     .bindMenu(this.menu())
   }
 }

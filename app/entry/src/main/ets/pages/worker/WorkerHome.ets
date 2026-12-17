@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { api, signOut } from '../../core/ApiClient';
 import { errorText, submissionKey } from '../../core/AdminApi';
@@ -12,8 +13,8 @@ import { toneText } from '../../components/StatusPill';
 import { boxOptions } from '../repair/SessionsPanel';
 
 const STAGES: ChipOption[] = [
-  { id: 'diagnostics', label: 'Диагностика' }, { id: 'in_repair', label: 'В ремонте' }, { id: 'waiting_parts', label: 'Ждём запчасти' },
-  { id: 'testing', label: 'Проверка' }, { id: 'ready', label: 'Готово к выдаче' }
+  { id: 'diagnostics', label: t('Диагностика') }, { id: 'in_repair', label: t('В ремонте') }, { id: 'waiting_parts', label: t('Ждём запчасти') },
+  { id: 'testing', label: t('Проверка') }, { id: 'ready', label: t('Готово к выдаче') }
 ];
 
 interface WalkInCustomer {
@@ -54,7 +55,7 @@ interface PartsBody {
 }
 
 function vehicleLine(row: WorkerRepairRow): string {
-  const car = carTitle(row.vehicle.make, row.vehicle.model, 'Автомобиль');
+  const car = carTitle(row.vehicle.make, row.vehicle.model, t('Автомобиль'));
   return row.vehicle.plate !== null ? `${car} · ${row.vehicle.plate}` : car;
 }
 
@@ -107,21 +108,21 @@ export struct WorkerHome {
     Scroll() {
       Column({ space: GAP }) {
         Text('CARMAX').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
-        Text(this.data !== null ? this.data.worker.name : 'Мастер').fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold)
+        Text(this.data !== null ? this.data.worker.name : t('Мастер')).fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.copy'))
         errorLine(this.error)
         Row() {
-          sectionTitle('Мои ремонты')
+          sectionTitle(t('Мои ремонты'))
           Blank()
-          Text('Обновить').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.load())
+          Text(t('Обновить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.load())
         }
         .width('100%')
         ForEach(this.data?.repairs ?? [], (row: WorkerRepairRow) => {
           Column() {
             Card() {
               Text(vehicleLine(row)).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-              caption(`${row.customerName ?? 'Клиент'}${row.boxNumber !== null ? ` · бокс ${row.boxNumber}` : ''} · ` +
-                `${row.role === 'lead' ? 'ведущий мастер' : 'в помощь'} · ${statusLabel(row.status)}`)
+              caption(`${row.customerName ?? t('Клиент')}${row.boxNumber !== null ? t(' · бокс {0}', row.boxNumber) : ''} · ` +
+                `${row.role === 'lead' ? t('ведущий мастер') : t('в помощь')} · ${statusLabel(row.status)}`)
               if (row.stage !== null) {
                 Text(row.stage.label).fontSize(CAPTION_SIZE).fontColor(toneText('info'))
               }
@@ -130,36 +131,36 @@ export struct WorkerHome {
           .onClick(() => this.nav.pushPath({ name: 'WorkerRepair', param: row.id }))
         }, (row: WorkerRepairRow) => `${row.id}:${row.status}:${row.stage?.key ?? ''}`)
         if (!this.walkIn) {
-          AppButton({ label: 'Клиент без записи', secondary: true, action: () => {
+          AppButton({ label: t('Клиент без записи'), secondary: true, action: () => {
             this.walkIn = true;
           } })
         } else {
           Card() {
-            TextInput({ placeholder: 'Имя клиента', text: this.name }).onChange((value: string) => {
+            TextInput({ placeholder: t('Имя клиента'), text: this.name }).onChange((value: string) => {
               this.name = value;
             })
-            TextInput({ placeholder: 'Телефон', text: this.phone }).onChange((value: string) => {
+            TextInput({ placeholder: t('Телефон'), text: this.phone }).onChange((value: string) => {
               this.phone = value;
             })
-            TextInput({ placeholder: 'Госномер', text: this.plate }).onChange((value: string) => {
+            TextInput({ placeholder: t('Госномер'), text: this.plate }).onChange((value: string) => {
               this.plate = value;
             })
             Row({ space: GAP }) {
-              TextInput({ placeholder: 'Марка', text: this.make }).layoutWeight(1).onChange((value: string) => {
+              TextInput({ placeholder: t('Марка'), text: this.make }).layoutWeight(1).onChange((value: string) => {
                 this.make = value;
               })
-              TextInput({ placeholder: 'Модель', text: this.model }).layoutWeight(1).onChange((value: string) => {
+              TextInput({ placeholder: t('Модель'), text: this.model }).layoutWeight(1).onChange((value: string) => {
                 this.model = value;
               })
             }
             ChipRow({ options: boxOptions(this.data?.bays.occupiedBoxes ?? []), selected: this.box, onSelect: (id: string) => {
               this.box = this.box === id ? '' : id;
             } })
-            AppButton({ label: 'Начать ремонт', loading: this.busy,
+            AppButton({ label: t('Начать ремонт'), loading: this.busy,
               ready: this.name.trim() !== '' && this.phone.trim() !== '' && this.plate.trim() !== '', action: () => this.create() })
           }
         }
-        AppButton({ label: 'Выйти', secondary: true, action: () => signOut() })
+        AppButton({ label: t('Выйти'), secondary: true, action: () => signOut() })
       }
       .alignItems(HorizontalAlign.Start)
       .padding(PAGE_PADDING)
@@ -222,7 +223,7 @@ export struct WorkerRepair {
 
   sendParts(): void {
     const body: PartsBody = { action: 'parts_request', submissionKey: submissionKey(), lines: this.lines };
-    this.send(body as Object as Record<string, Object>, 'Список отправлен администратору');
+    this.send(body as Object as Record<string, Object>, t('Список отправлен администратору'));
     this.lines = [];
   }
 
@@ -233,45 +234,45 @@ export struct WorkerRepair {
           errorLine(this.error)
           if (this.repair !== null) {
             Text(vehicleLine(this.repair)).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-            caption(`${this.repair.customer.name ?? 'Клиент'}${this.repair.customer.phone !== null ?
+            caption(`${this.repair.customer.name ?? t('Клиент')}${this.repair.customer.phone !== null ?
               ` · ${this.repair.customer.phone}` : ''}`)
             if (this.repair.status === 'active') {
-              sectionTitle('Этап')
+              sectionTitle(t('Этап'))
               ChipRow({ options: STAGES, selected: this.repair.stage?.key ?? '', onSelect: (id: string) => {
-                this.send({ 'action': 'stage', 'stage': id }, 'Этап отмечен');
+                this.send({ 'action': 'stage', 'stage': id }, t('Этап отмечен'));
               } })
-              sectionTitle('Бокс')
+              sectionTitle(t('Бокс'))
               ChipRow({ options: boxOptions(this.bays?.occupiedBoxes ?? []), selected: `${this.repair.boxNumber ?? ''}`,
                 onSelect: (id: string) => {
-                  this.send({ 'action': 'move_box', 'boxNumber': Number(id) }, `Бокс ${id}`);
+                  this.send({ 'action': 'move_box', 'boxNumber': Number(id) }, t('Бокс {0}', id));
                 } })
-              sectionTitle('Отчёт')
-              TextArea({ placeholder: 'Что сделано или замечено', text: this.note }).onChange((value: string) => {
+              sectionTitle(t('Отчёт'))
+              TextArea({ placeholder: t('Что сделано или замечено'), text: this.note }).onChange((value: string) => {
                 this.note = value;
               })
               Row({ space: GAP }) {
-                AppButton({ label: 'Заметка', secondary: true, ready: this.note.trim() !== '', action: () => {
-                  this.send({ 'action': 'note', 'text': this.note.trim() }, 'Заметка добавлена');
+                AppButton({ label: t('Заметка'), secondary: true, ready: this.note.trim() !== '', action: () => {
+                  this.send({ 'action': 'note', 'text': this.note.trim() }, t('Заметка добавлена'));
                   this.note = '';
                 } }).layoutWeight(1)
               }
-              TextInput({ placeholder: 'Выполненная работа', text: this.workTitle }).onChange((value: string) => {
+              TextInput({ placeholder: t('Выполненная работа'), text: this.workTitle }).onChange((value: string) => {
                 this.workTitle = value;
               })
-              AppButton({ label: 'Отметить работу выполненной', secondary: true, ready: this.workTitle.trim() !== '',
+              AppButton({ label: t('Отметить работу выполненной'), secondary: true, ready: this.workTitle.trim() !== '',
                 action: () => {
-                  this.send({ 'action': 'work_done', 'title': this.workTitle.trim(), 'text': this.note.trim() }, 'Работа отмечена');
+                  this.send({ 'action': 'work_done', 'title': this.workTitle.trim(), 'text': this.note.trim() }, t('Работа отмечена'));
                   this.workTitle = '';
                 } })
-              sectionTitle('Нужны запчасти')
+              sectionTitle(t('Нужны запчасти'))
               ForEach(this.lines, (line: PartLine, index: number) => {
                 caption(`• ${line.name}${line.quantity !== null ? ` × ${line.quantity}` : ''}`)
               }, (line: PartLine, index: number) => `${index}:${line.name}`)
               Row({ space: GAP }) {
-                TextInput({ placeholder: 'Деталь', text: this.partName }).layoutWeight(2).onChange((value: string) => {
+                TextInput({ placeholder: t('Деталь'), text: this.partName }).layoutWeight(2).onChange((value: string) => {
                   this.partName = value;
                 })
-                TextInput({ placeholder: 'Кол-во', text: this.partQuantity }).type(InputType.Number).layoutWeight(1)
+                TextInput({ placeholder: t('Кол-во'), text: this.partQuantity }).type(InputType.Number).layoutWeight(1)
                   .onChange((value: string) => {
                     this.partQuantity = value;
                   })
@@ -279,28 +280,28 @@ export struct WorkerRepair {
                   .onClick(() => this.addLine())
               }
               .width('100%')
-              AppButton({ label: 'Отправить администратору', loading: this.busy, ready: this.lines.length > 0,
+              AppButton({ label: t('Отправить администратору'), loading: this.busy, ready: this.lines.length > 0,
                 action: () => this.sendParts() })
             }
             ForEach(this.repair.partsRequests, (request: WorkerPartsRequest) => {
               Card() {
-                Text(`Заявка №${request.id} · ${statusLabel(request.status)}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
+                Text(t('Заявка №{0} · {1}', request.id, statusLabel(request.status))).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
                 ForEach(request.lines, (line: RequestLine) => {
                   caption(`• ${line.name}`)
                 }, (line: RequestLine) => `${line.id}`)
               }
             }, (request: WorkerPartsRequest) => `${request.id}:${request.status}`)
             if (this.repair.works.length > 0) {
-              sectionTitle('Работы')
+              sectionTitle(t('Работы'))
               ForEach(this.repair.works, (work: WorkerWork) => {
                 caption(`• ${work.title} · ${statusLabel(work.status)}${work.worker !== null ? ` · ${work.worker}` : ''}`)
               }, (work: WorkerWork) => `${work.id}`)
             }
-            sectionTitle('Лента')
+            sectionTitle(t('Лента'))
             ForEach(this.repair.reports, (report: WorkerReport) => {
               Column({ space: 2 }) {
                 caption(`${formatDateTime(report.createdAt)} · ${report.author ?? ''}`)
-                Text(report.stage !== null ? `Этап: ${report.stage.label}` : `${report.title ?? ''}${report.title !== null &&
+                Text(report.stage !== null ? t('Этап: {0}', report.stage.label) : `${report.title ?? ''}${report.title !== null &&
                   report.text !== null && report.text !== '' ? ' — ' : ''}${report.text ?? ''}`)
                   .fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
               }
@@ -315,7 +316,7 @@ export struct WorkerRepair {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title('Ремонт')
+    .title(t('Ремонт'))
     .backgroundColor($r('app.color.ground'))
   }
 }

@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { api, ApiError } from '../../core/ApiClient';
 import { VinCar, VinLookup } from '../../core/Models';
 import {
@@ -9,8 +10,8 @@ import { AddVehicleDialog } from './AddVehicleDialog';
 
 const VIN_LENGTH = 17;
 const REASONS: Map<string, string> = new Map<string, string>([
-  ['invalid_vin', 'VIN должен состоять из 17 латинских букв и цифр без I, O и Q.'],
-  ['not_recognized', 'Производитель по этому VIN не найден. Добавьте автомобиль вручную.']
+  ['invalid_vin', t('VIN должен состоять из 17 латинских букв и цифр без I, O и Q.')],
+  ['not_recognized', t('Производитель по этому VIN не найден. Добавьте автомобиль вручную.')]
 ]);
 
 @Component
@@ -42,16 +43,16 @@ export struct Vin {
   build() {
     NavDestination() {
       Column({ space: GAP }) {
-        Text('Введите VIN, чтобы определить автомобиль и подобрать совместимые запчасти.')
+        Text(t('Введите VIN, чтобы определить автомобиль и подобрать совместимые запчасти.'))
           .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
-        TextInput({ text: this.vin, placeholder: 'VIN из 17 символов' })
+        TextInput({ text: this.vin, placeholder: t('VIN из 17 символов') })
           .maxLength(VIN_LENGTH)
           .letterSpacing(CODE_LETTER_SPACING / 4)
           .height(CONTROL_HEIGHT)
           .borderRadius(CONTROL_RADIUS)
           .onChange((value: string) => this.vin = value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
           .onSubmit(() => this.lookup())
-        AppButton({ label: this.loading ? 'Ищем…' : 'Найти автомобиль', loading: this.loading,
+        AppButton({ label: this.loading ? t('Ищем…') : t('Найти автомобиль'), loading: this.loading,
           ready: this.vin.length === VIN_LENGTH, action: () => this.lookup() })
         if (this.error !== '') {
           Text(this.error).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text'))
@@ -59,11 +60,11 @@ export struct Vin {
         if (this.car !== null) {
           Card() {
             Text(this.car.make).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-            Text(this.car.year !== null ? `Модельный год ${this.car.year}` : 'Год не определён')
+            Text(this.car.year !== null ? t('Модельный год {0}', this.car.year) : t('Год не определён'))
               .fontSize(BODY_SIZE).fontColor($r('app.color.copy_soft'))
             Text(this.car.vin).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
-            AppButton({ label: 'Добавить в гараж', action: (): void => this.dialog.open() })
-            AppButton({ label: 'Открыть каталог', secondary: true,
+            AppButton({ label: t('Добавить в гараж'), action: (): void => this.dialog.open() })
+            AppButton({ label: t('Открыть каталог'), secondary: true,
               action: () => this.nav.pushPath({ name: 'Catalog', param: this.car?.vin ?? this.vin }) })
           }
         }
@@ -71,7 +72,7 @@ export struct Vin {
       .padding(PAGE_PADDING)
       .alignItems(HorizontalAlign.Start)
     }
-    .title('Поиск по VIN')
+    .title(t('Поиск по VIN'))
     .backgroundColor($r('app.color.ground'))
   }
 }

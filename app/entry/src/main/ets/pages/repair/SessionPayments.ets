@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { api } from '../../core/ApiClient';
 import { errorText, submissionKey } from '../../core/AdminApi';
@@ -7,7 +8,7 @@ import { BODY_SIZE, CAPTION_SIZE, GAP } from '../../core/Theme';
 import { caption, ChipOption, ChipRow, errorLine, sectionTitle } from '../../components/AdminKit';
 import { Card } from '../../components/Card';
 
-const METHODS: ChipOption[] = [{ id: 'kaspi', label: 'Kaspi' }, { id: 'cash', label: 'Наличные' }, { id: 'none', label: 'Не оплачено' }];
+const METHODS: ChipOption[] = [{ id: 'kaspi', label: 'Kaspi' }, { id: 'cash', label: t('Наличные') }, { id: 'none', label: t('Не оплачено') }];
 
 interface TargetRef {
   kind: string;
@@ -76,7 +77,7 @@ export struct SessionPayments {
     this.run(async () => {
       const body: PaymentBody = { submissionKey: submissionKey(), targets: [target], paymentMethod: method === 'none' ? null : method };
       await api<Object>('POST', `/api/admin/sessions/${this.sessionId}/payments`, body as Object as Record<string, Object>);
-      promptAction.showToast({ message: 'Оплата отмечена' });
+      promptAction.showToast({ message: t('Оплата отмечена') });
     });
   }
 
@@ -115,7 +116,7 @@ export struct SessionPayments {
   build() {
     Column({ space: GAP }) {
       errorLine(this.error)
-      sectionTitle('Работы')
+      sectionTitle(t('Работы'))
       ForEach(this.page.session.currentWork, (work: VisitWork) => {
         Card() {
           Row() {
@@ -126,15 +127,15 @@ export struct SessionPayments {
           this.methodRow(work.paymentMethod, this.workTarget(work))
         }
       }, (work: VisitWork) => `${work.recordId}:${work.paymentMethod ?? ''}`)
-      sectionTitle('Запчасти визита')
+      sectionTitle(t('Запчасти визита'))
       ForEach(this.page.session.purchasedParts.filter((order: OrderFamily) => order.reservationId === this.page.session.reservationId),
         (order: OrderFamily) => {
           Card() {
             Row() {
-              Text(`Заказ ${order.sourceId}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+              Text(t('Заказ {0}', order.sourceId)).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
                 .layoutWeight(1)
               if (this.page.session.status === 'active') {
-                Text('Отвязать').fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text')).onClick(() => this.move(order, 'DELETE'))
+                Text(t('Отвязать')).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text')).onClick(() => this.move(order, 'DELETE'))
               }
             }
             .width('100%')
@@ -151,11 +152,11 @@ export struct SessionPayments {
                 .width('100%')
                 if (this.pricing === item.sourceItemId) {
                   Row({ space: GAP }) {
-                    TextInput({ placeholder: 'Цена за штуку', text: this.price }).type(InputType.Number).layoutWeight(1)
+                    TextInput({ placeholder: t('Цена за штуку'), text: this.price }).type(InputType.Number).layoutWeight(1)
                       .onChange((value: string) => {
                         this.price = value;
                       })
-                    Text('Сохранить').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+                    Text(t('Сохранить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
                       .onClick(() => this.reprice(item, order))
                   }
                 }
@@ -166,12 +167,12 @@ export struct SessionPayments {
           }
         }, (order: OrderFamily) => order.id)
       if (this.unattached.length > 0) {
-        sectionTitle('Заказы клиента за сегодня')
+        sectionTitle(t('Заказы клиента за сегодня'))
         ForEach(this.unattached, (order: OrderFamily) => {
           Card() {
-            Text(`Заказ ${order.sourceId} · ${formatMoney(order.total)}`).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
+            Text(t('Заказ {0} · {1}', order.sourceId, formatMoney(order.total))).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
             caption(formatDateTime(order.orderDate))
-            Text('Привязать к визиту').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.move(order, 'POST'))
+            Text(t('Привязать к визиту')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.move(order, 'POST'))
           }
         }, (order: OrderFamily) => order.id)
       }

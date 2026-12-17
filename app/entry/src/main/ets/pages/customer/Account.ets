@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
 import { api, ApiError, openStream } from '../../core/ApiClient';
@@ -53,22 +54,22 @@ interface Destination {
 }
 
 const DESTINATIONS: Destination[] = [
-  { id: 'home', label: 'Главная', icon: $r('sys.symbol.house'), activeIcon: $r('sys.symbol.house_fill') },
-  { id: 'orders', label: 'Заказы', icon: $r('sys.symbol.bag'), activeIcon: $r('sys.symbol.bag_fill') },
+  { id: 'home', label: t('Главная'), icon: $r('sys.symbol.house'), activeIcon: $r('sys.symbol.house_fill') },
+  { id: 'orders', label: t('Заказы'), icon: $r('sys.symbol.bag'), activeIcon: $r('sys.symbol.bag_fill') },
   { id: 'maxibot', label: 'Maxibot', icon: $r('sys.symbol.paperplane'), activeIcon: $r('sys.symbol.paperplane_fill') },
   {
-    id: 'sessions', label: 'Ремонт онлайн', icon: $r('sys.symbol.play_circle'),
+    id: 'sessions', label: t('Ремонт онлайн'), icon: $r('sys.symbol.play_circle'),
     activeIcon: $r('sys.symbol.play_circle_fill')
   },
-  { id: 'garage', label: 'Гараж', icon: $r('sys.symbol.car'), activeIcon: $r('sys.symbol.car_fill') }
+  { id: 'garage', label: t('Гараж'), icon: $r('sys.symbol.car'), activeIcon: $r('sys.symbol.car_fill') }
 ];
 
 const GUEST_TABS = ['home', 'maxibot'];
 const GUEST_LOCKED_FEATURES = [
-  'Гараж и данные автомобилей', 'Заказы запчастей', 'Записи в сервис', 'Ремонт онлайн', 'История обслуживания',
-  'Скидочная карта'
+  t('Гараж и данные автомобилей'), t('Заказы запчастей'), t('Записи в сервис'), t('Ремонт онлайн'), t('История обслуживания'),
+  t('Скидочная карта')
 ];
-const LOCKED_HINT = 'доступно после входа';
+const LOCKED_HINT = t('доступно после входа');
 
 interface SearchQuery {
   kind: string;
@@ -289,25 +290,25 @@ export struct Account {
     Card() {
       Row({ space: GAP }) {
         Column({ space: 6 }) {
-          Text('Добро пожаловать').fontSize(HEADING_SIZE).fontColor($r('app.color.copy'))
-          Text('в Carmax.').fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent_text'))
+          Text(t('Добро пожаловать')).fontSize(HEADING_SIZE).fontColor($r('app.color.copy'))
+          Text(t('в Carmax.')).fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent_text'))
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
         Image($r('app.media.maxibot')).width(MASCOT_SIZE).height(MASCOT_SIZE).accessibilityText('Maxibot')
       }
-      Text('Это ваш личный кабинет Carmax. Войдите по номеру телефона или email, чтобы увидеть свои данные.')
+      Text(t('Это ваш личный кабинет Carmax. Войдите по номеру телефона или email, чтобы увидеть свои данные.'))
         .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       Row({ space: 8 }) {
         SymbolGlyph($r('sys.symbol.lock')).fontSize(CAPTION_SIZE).fontColor([$r('app.color.accent_text')])
-        Text('Войдите, чтобы открыть').fontSize(CAPTION_SIZE).fontWeight(FontWeight.Medium)
+        Text(t('Войдите, чтобы открыть')).fontSize(CAPTION_SIZE).fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.accent_text'))
       }
       ForEach(GUEST_LOCKED_FEATURES, (feature: string) => {
         Text(`• ${feature}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
       }, (feature: string) => feature)
-      AppButton({ label: 'Войти или создать аккаунт', action: () => this.signIn() })
-      AppButton({ label: 'Спросить Maxibot', secondary: true, action: () => this.nav.pushPath({ name: 'Maxibot' }) })
+      AppButton({ label: t('Войти или создать аккаунт'), action: () => this.signIn() })
+      AppButton({ label: t('Спросить Maxibot'), secondary: true, action: () => this.nav.pushPath({ name: 'Maxibot' }) })
     }
   }
 
@@ -315,10 +316,10 @@ export struct Account {
   notificationSheet() {
     Column({ space: GAP }) {
       Row() {
-        Text('Уведомления').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+        Text(t('Уведомления')).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
           .layoutWeight(1)
         if (this.unread > 0) {
-          Button('Прочитать все', { type: ButtonType.Normal })
+          Button(t('Прочитать все'), { type: ButtonType.Normal })
             .backgroundColor(Color.Transparent)
             .fontColor($r('app.color.accent_text'))
             .onClick(() => this.markAllRead())
@@ -326,7 +327,7 @@ export struct Account {
       }
       .width('100%')
       if (this.notifications.length === 0) {
-        EmptyState({ title: 'Уведомлений нет', text: 'Здесь появятся новости о заказах и ремонте.' })
+        EmptyState({ title: t('Уведомлений нет'), text: t('Здесь появятся новости о заказах и ремонте.') })
       }
       List({ space: GAP }) {
         ForEach(this.notifications, (item: AppNotification) => {
@@ -361,16 +362,16 @@ export struct Account {
           .letterSpacing(1)
       }
       .layoutWeight(1)
-      .accessibilityText('Перейти на главную страницу личного кабинета Carmax')
+      .accessibilityText(t('Перейти на главную страницу личного кабинета Carmax'))
       .onClick(() => this.selectTab('home'))
       if (!this.guest) {
         Badge({ count: this.unread, position: BadgePosition.RightTop, style: { badgeSize: 16 } }) {
-          this.action($r('sys.symbol.bell'), `Уведомления: ${this.unread}`, () => this.openNotifications())
+          this.action($r('sys.symbol.bell'), t('Уведомления: {0}', this.unread), () => this.openNotifications())
         }
         .bindSheet($$this.showNotifications, this.notificationSheet(), { detents: [SheetSize.MEDIUM, SheetSize.LARGE] })
-        this.action($r('sys.symbol.cart'), 'Корзина', () => this.nav.pushPath({ name: 'Order' }))
+        this.action($r('sys.symbol.cart'), t('Корзина'), () => this.nav.pushPath({ name: 'Order' }))
       }
-      this.action($r('sys.symbol.person'), this.guest ? 'Войти' : 'Мой профиль', () => {
+      this.action($r('sys.symbol.person'), this.guest ? t('Войти') : t('Мой профиль'), () => {
         if (this.guest) {
           this.signIn();
         } else {
@@ -378,7 +379,7 @@ export struct Account {
         }
       }, $r('app.color.accent_text'))
       this.action(this.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ?
-        $r('sys.symbol.sun_max') : $r('sys.symbol.moon'), 'Сменить тему', () => this.toggleTheme())
+        $r('sys.symbol.sun_max') : $r('sys.symbol.moon'), t('Сменить тему'), () => this.toggleTheme())
     }
     .width('100%')
     .height(64)
@@ -392,7 +393,7 @@ export struct Account {
       Row({ space: 8 }) {
         SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(ICON_SIZE).fontColor([$r('app.color.muted')])
           .margin({ left: 14 })
-        TextInput({ text: this.query, placeholder: 'Введите VIN автомобиля или артикул детали' })
+        TextInput({ text: this.query, placeholder: t('Введите VIN автомобиля или артикул детали') })
           .layoutWeight(1)
           .height(SEARCH_HEIGHT - 8)
           .padding(0)
@@ -412,7 +413,7 @@ export struct Account {
         .borderRadius(12)
         .margin({ right: 5 })
         .backgroundColor($r('app.color.accent'))
-        .accessibilityText('Найти')
+        .accessibilityText(t('Найти'))
         .onClick(() => this.search())
       }
       .width('100%')
@@ -421,12 +422,12 @@ export struct Account {
       .border({ width: 1, color: $r('app.color.line'), radius: SEARCH_RADIUS })
       if (this.choice !== null) {
         Row({ space: 8 }) {
-          Text('VIN или артикул?').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted')).layoutWeight(1)
+          Text(t('VIN или артикул?')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted')).layoutWeight(1)
           Button('VIN', { type: ButtonType.Normal })
             .height(32).borderRadius(10).fontSize(CAPTION_SIZE)
             .backgroundColor($r('app.color.accent_wash')).fontColor($r('app.color.accent_text'))
             .onClick(() => this.searchVin(this.choice!.vin))
-          Button('Артикул', { type: ButtonType.Normal })
+          Button(t('Артикул'), { type: ButtonType.Normal })
             .height(32).borderRadius(10).fontSize(CAPTION_SIZE)
             .backgroundColor($r('app.color.accent_wash')).fontColor($r('app.color.accent_text'))
             .onClick(() => this.searchArticle(this.choice!.query))
@@ -479,14 +480,14 @@ export struct Account {
   scopeStrip(pinnedHint: string, allHint: string) {
     Row({ space: GAP }) {
       Column({ space: 2 }) {
-        Text(carTitle(this.pinnedCar()?.make ?? null, this.pinnedCar()?.model ?? null, 'Все автомобили'))
+        Text(carTitle(this.pinnedCar()?.make ?? null, this.pinnedCar()?.model ?? null, t('Все автомобили')))
           .fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
         Text(this.pinnedCar() === null ? allHint : pinnedHint).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       if (this.pinnedCar() !== null) {
-        Button('Показать все', { type: ButtonType.Normal })
+        Button(t('Показать все'), { type: ButtonType.Normal })
           .backgroundColor(Color.Transparent)
           .fontColor($r('app.color.accent_text'))
           .onClick(() => this.focus(null))
@@ -503,7 +504,7 @@ export struct Account {
       if (this.error === '') {
         Skeleton({ blocks: PORTAL_SKELETON })
       } else {
-        EmptyState({ title: 'Не удалось загрузить кабинет', text: this.error, actionLabel: 'Повторить',
+        EmptyState({ title: t('Не удалось загрузить кабинет'), text: this.error, actionLabel: t('Повторить'),
           action: () => this.load() })
       }
     } else {
@@ -533,13 +534,13 @@ export struct Account {
         }
       })
     } else if (this.tab === 'orders') {
-      this.scopeStrip('Заказы для выбранного автомобиля', 'Сначала новые заказы по всему гаражу')
+      this.scopeStrip(t('Заказы для выбранного автомобиля'), t('Сначала новые заказы по всему гаражу'))
       OrdersTab({ orders: this.overview!.orders })
     } else if (this.tab === 'visits') {
-      this.scopeStrip('Визиты для выбранного автомобиля', 'Сначала новые визиты по всему гаражу')
+      this.scopeStrip(t('Визиты для выбранного автомобиля'), t('Сначала новые визиты по всему гаражу'))
       VisitsTab({ visits: this.overview!.visits })
     } else {
-      this.scopeStrip('Сеансы ремонта выбранного автомобиля', 'Текущие сеансы показаны первыми')
+      this.scopeStrip(t('Сеансы ремонта выбранного автомобиля'), t('Текущие сеансы показаны первыми'))
       SessionsTab({ sessions: this.overview!.sessions })
     }
   }

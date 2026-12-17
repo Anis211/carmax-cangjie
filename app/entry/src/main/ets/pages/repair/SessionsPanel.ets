@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { api } from '../../core/ApiClient';
 import { errorText, submissionKey } from '../../core/AdminApi';
 import { ArrivalCandidate, ArrivalOutcome, NamedRef, SessionList, SessionSummary, StartedSession } from '../../core/RepairModels';
@@ -31,7 +32,7 @@ interface WalkInBody {
 
 export function boxOptions(occupied: number[]): ChipOption[] {
   return BOXES.map((box: number): ChipOption => {
-    const option: ChipOption = { id: `${box}`, label: occupied.includes(box) ? `Бокс ${box} · занят` : `Бокс ${box}` };
+    const option: ChipOption = { id: `${box}`, label: occupied.includes(box) ? t('Бокс {0} · занят', box) : t('Бокс {0}', box) };
     return option;
   });
 }
@@ -44,7 +45,7 @@ export function workerOptions(workers: NamedRef[]): ChipOption[] {
 }
 
 export function plateLine(session: SessionSummary): string {
-  const car = carTitle(session.car.make, session.car.model, 'Автомобиль');
+  const car = carTitle(session.car.make, session.car.model, t('Автомобиль'));
   return session.car.licensePlate !== null ? `${car} · ${session.car.licensePlate}` : car;
 }
 
@@ -179,46 +180,46 @@ export struct SessionsPanel {
   @Builder
   confirmCard(outcome: ArrivalOutcome) {
     Card() {
-      Text(`${outcome.plate ?? ''} · ${outcome.clientName ?? 'Клиент'}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold)
+      Text(`${outcome.plate ?? ''} · ${outcome.clientName ?? t('Клиент')}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.copy'))
-      caption(outcome.carLabel ?? 'Автомобиль')
-      caption('Бокс')
+      caption(outcome.carLabel ?? t('Автомобиль'))
+      caption(t('Бокс'))
       ChipRow({ options: boxOptions(outcome.occupiedBoxes ?? []), selected: this.box, onSelect: (id: string) => {
         this.box = this.box === id ? '' : id;
       } })
-      caption('Мастер')
+      caption(t('Мастер'))
       ChipRow({ options: workerOptions(outcome.workers ?? []), selected: this.worker, onSelect: (id: string) => {
         this.worker = this.worker === id ? '' : id;
       } })
-      AppButton({ label: 'Начать визит', loading: this.busy, action: () => this.start() })
+      AppButton({ label: t('Начать визит'), loading: this.busy, action: () => this.start() })
     }
   }
 
   @Builder
   walkInCard() {
     Card() {
-      Text('Клиент без записи').fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-      this.field('Имя клиента', this.name, (value: string) => {
+      Text(t('Клиент без записи')).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+      this.field(t('Имя клиента'), this.name, (value: string) => {
         this.name = value;
       })
-      this.field('Телефон', this.phone, (value: string) => {
+      this.field(t('Телефон'), this.phone, (value: string) => {
         this.phone = value;
       })
-      this.field('Госномер', this.plate, (value: string) => {
+      this.field(t('Госномер'), this.plate, (value: string) => {
         this.plate = value;
       })
       Row({ space: GAP }) {
-        TextInput({ placeholder: 'Марка', text: this.make }).layoutWeight(1).onChange((value: string) => {
+        TextInput({ placeholder: t('Марка'), text: this.make }).layoutWeight(1).onChange((value: string) => {
           this.make = value;
         })
-        TextInput({ placeholder: 'Модель', text: this.model }).layoutWeight(1).onChange((value: string) => {
+        TextInput({ placeholder: t('Модель'), text: this.model }).layoutWeight(1).onChange((value: string) => {
           this.model = value;
         })
       }
       ChipRow({ options: boxOptions([]), selected: this.box, onSelect: (id: string) => {
         this.box = this.box === id ? '' : id;
       } })
-      AppButton({ label: 'Открыть визит', loading: this.busy,
+      AppButton({ label: t('Открыть визит'), loading: this.busy,
         ready: this.name.trim() !== '' && this.phone.trim() !== '' && this.plate.trim() !== '',
         action: () => this.createWalkIn() })
     }
@@ -227,16 +228,16 @@ export struct SessionsPanel {
   build() {
     Scroll() {
       Column({ space: GAP }) {
-        sectionTitle('Прибытие')
-        TextArea({ placeholder: 'Например: «Камри 123ABC02 приехала в бокс 2, Ерлан»', text: this.text })
+        sectionTitle(t('Прибытие'))
+        TextArea({ placeholder: t('Например: «Камри 123ABC02 приехала в бокс 2, Ерлан»'), text: this.text })
           .height(BODY_SIZE * NOTE_LINES * 2)
           .onChange((value: string) => {
             this.text = value;
           })
         Row({ space: GAP }) {
-          AppButton({ label: 'Разобрать', loading: this.busy, ready: this.text.trim() !== '', action: () => this.resolve() })
+          AppButton({ label: t('Разобрать'), loading: this.busy, ready: this.text.trim() !== '', action: () => this.resolve() })
             .layoutWeight(1)
-          AppButton({ label: 'Без записи', secondary: true, action: () => {
+          AppButton({ label: t('Без записи'), secondary: true, action: () => {
             this.walkIn = true;
             this.outcome = null;
           } }).layoutWeight(1)
@@ -246,13 +247,13 @@ export struct SessionsPanel {
           this.confirmCard(this.outcome)
         }
         if (this.outcome !== null && this.outcome.outcome === 'selection_required') {
-          caption((this.outcome.candidates ?? []).length === 0 ? 'Запись не найдена — откройте визит без записи' :
-            'Выберите запись')
+          caption((this.outcome.candidates ?? []).length === 0 ? t('Запись не найдена — откройте визит без записи') :
+            t('Выберите запись'))
           ForEach(this.outcome.candidates ?? [], (candidate: ArrivalCandidate) => {
             Card() {
-              Text(`${candidate.plate} · ${candidate.clientName ?? 'Клиент'}`).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
-              caption(`${candidate.carLabel ?? 'Автомобиль'} · ${formatDateTime(candidate.appointmentAt)}`)
-              Text('Выбрать ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.pick(candidate))
+              Text(`${candidate.plate} · ${candidate.clientName ?? t('Клиент')}`).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
+              caption(`${candidate.carLabel ?? t('Автомобиль')} · ${formatDateTime(candidate.appointmentAt)}`)
+              Text(t('Выбрать ›')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.pick(candidate))
             }
           }, (candidate: ArrivalCandidate) => `${candidate.reservationId}`)
         }
@@ -260,21 +261,21 @@ export struct SessionsPanel {
           this.walkInCard()
         }
         Row() {
-          sectionTitle('Визиты в работе')
+          sectionTitle(t('Визиты в работе'))
           Blank()
-          Text('Обновить').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.load())
+          Text(t('Обновить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.load())
         }
         .width('100%')
         if (this.sessions.length === 0) {
-          caption('Активных визитов нет')
+          caption(t('Активных визитов нет'))
         }
         ForEach(this.sessions, (session: SessionSummary) => {
           Card({ live: session.unreadCount > 0 }) {
             Row({ space: GAP }) {
               Column({ space: 2 }) {
                 Text(plateLine(session)).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-                caption(`${session.client.name ?? 'Клиент'}${session.boxNumber !== null ? ` · бокс ${session.boxNumber}` : ''}`)
-                caption(session.assignedWorker !== null ? `Мастер: ${session.assignedWorker.name}` : 'Мастер не назначен')
+                caption(`${session.client.name ?? t('Клиент')}${session.boxNumber !== null ? t(' · бокс {0}', session.boxNumber) : ''}`)
+                caption(session.assignedWorker !== null ? t('Мастер: {0}', session.assignedWorker.name) : t('Мастер не назначен'))
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
@@ -282,7 +283,7 @@ export struct SessionsPanel {
                 Text(`${session.unreadCount}`).fontSize(HEADING_SIZE).fontColor(toneText('danger'))
               }
               if (session.status === 'ended') {
-                Text('Завершён').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+                Text(t('Завершён')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
               }
             }
             .width('100%')

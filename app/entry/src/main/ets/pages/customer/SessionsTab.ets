@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { LiveSession, SessionActivity, SessionPart, SessionWork } from '../../core/Models';
 import { carTitle, formatDateTime, formatMoney, statusLabel } from '../../core/Format';
 import { BODY_SIZE, CAPTION_SIZE, GAP, HEADING_SIZE, KICKER_SIZE, TITLE_SIZE } from '../../core/Theme';
@@ -8,7 +9,7 @@ import { StatusPill } from '../../components/StatusPill';
 
 const MARKER_SIZE = 28;
 const STAGE_LABELS: Record<string, string> = {
-  'current': 'Выполняется сейчас', 'next': 'Следующая работа', 'done': 'Выполнено', 'queued': 'В очереди'
+  'current': t('Выполняется сейчас'), 'next': t('Следующая работа'), 'done': t('Выполнено'), 'queued': t('В очереди')
 };
 
 @Component
@@ -33,21 +34,21 @@ export struct SessionsTab {
     if (current !== null) {
       return current.name;
     }
-    return this.live(session) ? 'Осмотр автомобиля и согласование плана' : 'Все работы по этому сеансу закрыты';
+    return this.live(session) ? t('Осмотр автомобиля и согласование плана') : t('Все работы по этому сеансу закрыты');
   }
 
   @Builder
   part(part: SessionPart) {
     Row({ space: GAP }) {
       Column({ space: 2 }) {
-        Text(part.brand ?? 'Бренд уточняется').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+        Text(part.brand ?? t('Бренд уточняется')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
         Text(part.name).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
-        Text(`${part.quantity} шт. · ${statusLabel(part.status)}`).fontSize(CAPTION_SIZE)
+        Text(t('{0} шт. · {1}', part.quantity, statusLabel(part.status))).fontSize(CAPTION_SIZE)
           .fontColor($r('app.color.copy_soft'))
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      Text(part.price_status === 'pending' ? 'Цена уточняется' : formatMoney(part.price)).fontSize(CAPTION_SIZE)
+      Text(part.price_status === 'pending' ? t('Цена уточняется') : formatMoney(part.price)).fontSize(CAPTION_SIZE)
         .fontColor($r('app.color.copy'))
     }
     .width('100%')
@@ -80,38 +81,38 @@ export struct SessionsTab {
   @Builder
   process(session: LiveSession) {
     Column({ space: GAP }) {
-      Text(this.live(session) ? 'Сейчас в работе' : 'Сеанс завершён').fontSize(CAPTION_SIZE)
+      Text(this.live(session) ? t('Сейчас в работе') : t('Сеанс завершён')).fontSize(CAPTION_SIZE)
         .fontColor($r('app.color.muted'))
       Text(this.nowText(session)).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
       if (this.live(session) && this.nextWork(session) !== null) {
-        Text(`Далее: ${this.nextWork(session)?.name}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
+        Text(t('Далее: {0}', this.nextWork(session)?.name)).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft'))
       }
       Row({ space: GAP }) {
-        Text('Работы:').fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
+        Text(t('Работы:')).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
         Text(`${session.process.completed}`).fontSize(CAPTION_SIZE).fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.copy')).contentTransition(new NumericTextTransition())
-        Text(`из ${session.process.total}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
+        Text(t('из {0}', session.process.total)).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
         Progress({ value: session.process.completed, total: Math.max(session.process.total, 1),
           type: ProgressType.Linear })
           .color($r('app.color.accent'))
           .layoutWeight(1)
-          .accessibilityText(`Выполнено работ: ${session.process.completed} из ${session.process.total}`)
+          .accessibilityText(t('Выполнено работ: {0} из {1}', session.process.completed, session.process.total))
       }
       .width('100%')
       if (session.works.length === 0 && session.unassigned_parts.length === 0) {
         Text(this.live(session) ?
-          'Мастер осматривает автомобиль. План работ появится здесь сразу после согласования.' :
-          'По этому сеансу работы не записаны.').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+          t('Мастер осматривает автомобиль. План работ появится здесь сразу после согласования.') :
+          t('По этому сеансу работы не записаны.')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       }
       ForEach(session.works, (work: SessionWork, index: number) => {
         Column({ space: 6 }) {
           this.step(work.stage === 'done' ? '✓' : `${index + 1}`, work.stage, STAGE_LABELS[work.stage], work.name,
-            work.cost_status === 'pending' ? 'Цена уточняется' : formatMoney(work.cost))
+            work.cost_status === 'pending' ? t('Цена уточняется') : formatMoney(work.cost))
           if (work.description !== '' && work.description !== work.name) {
             Text(work.description).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
           }
           if (work.parts.length === 0) {
-            Text(work.stage === 'done' ? 'Выполнено без замены запчастей.' : 'Запчасти для этой работы ещё не подобраны.')
+            Text(work.stage === 'done' ? t('Выполнено без замены запчастей.') : t('Запчасти для этой работы ещё не подобраны.'))
               .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
           }
           ForEach(work.parts, (part: SessionPart) => {
@@ -124,8 +125,8 @@ export struct SessionsTab {
       }, (work: SessionWork) => work.id)
       if (session.unassigned_parts.length > 0) {
         Column({ space: 6 }) {
-          this.step('□', 'parts', 'Запчасти визита', 'Куплено для автомобиля', '')
-          Text('Эти запчасти закуплены по вашему автомобилю, работа для них ещё не назначена.').fontSize(CAPTION_SIZE)
+          this.step('□', 'parts', t('Запчасти визита'), t('Куплено для автомобиля'), '')
+          Text(t('Эти запчасти закуплены по вашему автомобилю, работа для них ещё не назначена.')).fontSize(CAPTION_SIZE)
             .fontColor($r('app.color.muted'))
           ForEach(session.unassigned_parts, (part: SessionPart) => {
             this.part(part)
@@ -142,11 +143,11 @@ export struct SessionsTab {
   @Builder
   totals(session: LiveSession) {
     Column({ space: 4 }) {
-      this.totalRow('Работы', session.totals.repair)
-      this.totalRow('Запчасти', session.totals.parts)
-      this.totalRow('Текущая сумма', session.totals.total)
+      this.totalRow(t('Работы'), session.totals.repair)
+      this.totalRow(t('Запчасти'), session.totals.parts)
+      this.totalRow(t('Текущая сумма'), session.totals.total)
       if (session.totals.pending_lines > 0) {
-        Text(`Ещё не согласовано цен: ${session.totals.pending_lines}.`).fontSize(CAPTION_SIZE)
+        Text(t('Ещё не согласовано цен: {0}.', session.totals.pending_lines)).fontSize(CAPTION_SIZE)
           .fontColor($r('app.color.warning_text'))
       }
     }
@@ -165,7 +166,7 @@ export struct SessionsTab {
 
   @Builder
   activity(session: LiveSession) {
-    Text('Ход ремонта').fontSize(KICKER_SIZE).fontColor($r('app.color.muted'))
+    Text(t('Ход ремонта')).fontSize(KICKER_SIZE).fontColor($r('app.color.muted'))
     ForEach(session.activity.slice().reverse(), (event: SessionActivity) => {
       Row({ space: GAP }) {
         Text(event.label).fontSize(CAPTION_SIZE).fontColor($r('app.color.copy')).layoutWeight(1)
@@ -177,29 +178,29 @@ export struct SessionsTab {
 
   build() {
     Column({ space: GAP }) {
-      Text('Ход работ в сервисе').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
-      Text('Ремонты в реальном времени').fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold)
+      Text(t('Ход работ в сервисе')).fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
+      Text(t('Ремонты в реальном времени')).fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.copy'))
-      Text('Изменения появляются здесь сразу после сохранения мастером.').fontSize(CAPTION_SIZE)
+      Text(t('Изменения появляются здесь сразу после сохранения мастером.')).fontSize(CAPTION_SIZE)
         .fontColor($r('app.color.muted'))
       if (this.sessions.length === 0) {
-        EmptyState({ title: 'Сеансов ремонта пока нет',
-          text: 'Когда мастер Carmax начнёт сеанс, его ход появится здесь в реальном времени.' })
+        EmptyState({ title: t('Сеансов ремонта пока нет'),
+          text: t('Когда мастер Carmax начнёт сеанс, его ход появится здесь в реальном времени.') })
       }
       ForEach(this.sessions, (session: LiveSession) => {
         Card({ live: this.live(session) }) {
           Row() {
-            Text(carTitle(session.vehicle.make, session.vehicle.model, 'Сеанс ремонта'))
+            Text(carTitle(session.vehicle.make, session.vehicle.model, t('Сеанс ремонта')))
               .fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy')).layoutWeight(1)
             StatusPill({ status: this.live(session) ? 'in-progress' : 'completed',
-              label: this.live(session) ? 'В работе' : 'Завершён' })
+              label: this.live(session) ? t('В работе') : t('Завершён') })
           }
           .width('100%')
           if (this.openId !== session.id) {
-            Text('Следующий этап').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+            Text(t('Следующий этап')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
             Text(session.next_step).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
             Text(formatDateTime(session.updated_at)).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
-            AppButton({ label: this.live(session) ? 'Войти в сеанс' : 'Посмотреть сеанс', secondary: true,
+            AppButton({ label: this.live(session) ? t('Войти в сеанс') : t('Посмотреть сеанс'), secondary: true,
               action: () => this.openId = session.id })
           } else {
             this.process(session)
@@ -207,7 +208,7 @@ export struct SessionsTab {
             if (session.activity.length > 0) {
               this.activity(session)
             }
-            AppButton({ label: 'Свернуть', secondary: true, action: () => this.openId = 0 })
+            AppButton({ label: t('Свернуть'), secondary: true, action: () => this.openId = 0 })
           }
         }
       }, (session: LiveSession) => `${session.id}:${session.updated_at}`)

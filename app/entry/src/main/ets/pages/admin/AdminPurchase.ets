@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { promptAction } from '@kit.ArkUI';
 import { api } from '../../core/ApiClient';
 import { errorText, submissionKey, vendorLabel, withQuery } from '../../core/AdminApi';
@@ -87,7 +88,7 @@ export struct AdminPurchase {
       const body: ArticleBody = { article: text };
       this.products = (await api<ArticleResult>('POST', '/api/admin/workspace/procurement/article',
         body as Object as Record<string, Object>)).products;
-      this.error = this.products.length === 0 ? 'Поставщик не нашёл этот артикул' : '';
+      this.error = this.products.length === 0 ? t('Поставщик не нашёл этот артикул') : '';
     } catch (e) {
       this.error = errorText(e);
     } finally {
@@ -124,7 +125,7 @@ export struct AdminPurchase {
         offer: { guid: this.guid, offerKey: picked.offer.key, stockKey: picked.stock.key, quantity: this.quantity,
           price: picked.stock.price } };
       await api<Object>('POST', '/api/admin/workspace/procurement', body as Object as Record<string, Object>);
-      promptAction.showToast({ message: 'Закупка создана' });
+      promptAction.showToast({ message: t('Закупка создана') });
       this.nav.pop();
     } catch (e) {
       this.error = errorText(e);
@@ -135,17 +136,17 @@ export struct AdminPurchase {
   }
 
   vehicleChips(): ChipOption[] {
-    const options: ChipOption[] = [{ id: '', label: 'Без автомобиля' }];
+    const options: ChipOption[] = [{ id: '', label: t('Без автомобиля') }];
     (this.context?.vehicles ?? []).forEach((vehicle: CustomerVehicle) => {
-      options.push({ id: vehicle.vin, label: `${vehicle.label ?? 'Автомобиль'} · ${vehicle.vin}` });
+      options.push({ id: vehicle.vin, label: `${vehicle.label ?? t('Автомобиль')} · ${vehicle.vin}` });
     });
     return options;
   }
 
   visitChips(): ChipOption[] {
-    const options: ChipOption[] = [{ id: '', label: 'Без ремонта' }];
+    const options: ChipOption[] = [{ id: '', label: t('Без ремонта') }];
     (this.context?.visits ?? []).forEach((visit: PurchaseVisit) => {
-      options.push({ id: `${visit.id}`, label: `Ремонт #${visit.id}${visit.label !== null ? ` · ${visit.label}` : ''}` });
+      options.push({ id: `${visit.id}`, label: t('Ремонт #{0}{1}', visit.id, visit.label !== null ? ` · ${visit.label}` : '') });
     });
     return options;
   }
@@ -158,13 +159,13 @@ export struct AdminPurchase {
       ForEach(offer.stocks, (stock: CostStock) => {
         Row({ space: GAP }) {
           Column({ space: 2 }) {
-            Text(`${formatMoney(stock.price)}${stock.margin !== null ? ` · маржа ${formatMoney(stock.margin)}` : ''}`)
+            Text(`${formatMoney(stock.price)}${stock.margin !== null ? t(' · маржа {0}', formatMoney(stock.margin)) : ''}`)
               .fontSize(CAPTION_SIZE).fontColor($r('app.color.copy'))
-            caption(`${stock.warehouse ?? stock.city} · ${stock.delivery}${stock.inventory !== null ? ` · ${stock.inventory} шт.` : ''}`)
+            caption(`${stock.warehouse ?? stock.city} · ${stock.delivery}${stock.inventory !== null ? t(' · {0} шт.', stock.inventory) : ''}`)
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          Text(this.picked?.offer.key === offer.key && this.picked?.stock.key === stock.key ? 'Выбрано' : 'Выбрать')
+          Text(this.picked?.offer.key === offer.key && this.picked?.stock.key === stock.key ? t('Выбрано') : t('Выбрать'))
             .fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
         }
         .width('100%')
@@ -181,18 +182,18 @@ export struct AdminPurchase {
       Scroll() {
         Column({ space: GAP }) {
           errorLine(this.error)
-          sectionTitle('1. Клиент')
+          sectionTitle(t('1. Клиент'))
           if (this.customer === null) {
-            SearchField({ placeholder: 'Имя, телефон или VIN клиента', onSearch: (text: string) => this.findCustomers(text) })
+            SearchField({ placeholder: t('Имя, телефон или VIN клиента'), onSearch: (text: string) => this.findCustomers(text) })
             ForEach(this.customers, (customer: CustomerRow) => {
               Row() {
                 Column({ space: 2 }) {
                   Text(customer.name).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
-                  caption(customer.phone ?? 'без телефона')
+                  caption(customer.phone ?? t('без телефона'))
                 }
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
-                Text('Выбрать').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+                Text(t('Выбрать')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
               }
               .width('100%')
               .onClick(() => this.choose(customer))
@@ -201,22 +202,22 @@ export struct AdminPurchase {
             Row() {
               Text(`${this.customer.name} · ${this.customer.phone ?? ''}`).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
                 .layoutWeight(1)
-              Text('Сменить').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => {
+              Text(t('Сменить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => {
                 this.customer = null;
                 this.context = null;
               })
             }
             .width('100%')
-            caption('Автомобиль')
+            caption(t('Автомобиль'))
             ChipRow({ options: this.vehicleChips(), selected: this.vin, onSelect: (id: string) => {
               this.vin = id;
             } })
-            caption('Привязать к ремонту')
+            caption(t('Привязать к ремонту'))
             ChipRow({ options: this.visitChips(), selected: this.visit, onSelect: (id: string) => {
               this.visit = id;
             } })
-            sectionTitle('2. Деталь')
-            SearchField({ placeholder: 'Артикул детали', onSearch: (text: string) => this.searchArticle(text) })
+            sectionTitle(t('2. Деталь'))
+            SearchField({ placeholder: t('Артикул детали'), onSearch: (text: string) => this.searchArticle(text) })
             if (this.busy) {
               LoadingProgress().width(32).height(32).color($r('app.color.accent'))
             }
@@ -225,33 +226,33 @@ export struct AdminPurchase {
                 Row() {
                   Column({ space: 2 }) {
                     Text(`${product.brand} ${product.article}`).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
-                    caption(`${product.name}${product.exact ? ' · точное совпадение' : ''} · складов ${product.stockCount}`)
+                    caption(t('{0}{1} · складов {2}', product.name, product.exact ? t(' · точное совпадение') : '', product.stockCount))
                   }
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
-                  Text('Цены ›').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+                  Text(t('Цены ›')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
                 }
                 .width('100%')
                 .onClick(() => this.openProduct(product))
               }, (product: ArticleProduct) => product.guid)
             } else {
-              Text('‹ К списку деталей').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => {
+              Text(t('‹ К списку деталей')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => {
                 this.offers = null;
               })
               if (this.offers.discountPercent > 0) {
-                caption(`Цены со скидкой клиента ${this.offers.discountPercent}%`)
+                caption(t('Цены со скидкой клиента {0}%', this.offers.discountPercent))
               }
               ForEach(this.offers.originals.concat(this.offers.analogs), (offer: CostOffer) => {
                 this.offerCard(offer)
               }, (offer: CostOffer) => offer.key)
             }
             if (this.picked !== null) {
-              sectionTitle('3. Количество')
+              sectionTitle(t('3. Количество'))
               Row({ space: GAP }) {
                 AppButton({ label: '−', secondary: true, ready: this.quantity > 1, action: () => {
                   this.quantity -= 1;
                 } }).width(56)
-                Text(`${this.quantity} шт. · ${formatMoney(this.picked.stock.price * this.quantity)}`).fontSize(BODY_SIZE)
+                Text(t('{0} шт. · {1}', this.quantity, formatMoney(this.picked.stock.price * this.quantity))).fontSize(BODY_SIZE)
                   .fontColor($r('app.color.copy')).layoutWeight(1).textAlign(TextAlign.Center)
                 AppButton({ label: '+', secondary: true, ready: this.quantity < 99, action: () => {
                   this.quantity += 1;
@@ -260,7 +261,7 @@ export struct AdminPurchase {
               .width('100%')
               .height(CONTROL_HEIGHT)
               .borderRadius(CONTROL_RADIUS)
-              AppButton({ label: 'Создать закупку', loading: this.busy, action: () => this.buy() })
+              AppButton({ label: t('Создать закупку'), loading: this.busy, action: () => this.buy() })
             }
           }
         }
@@ -270,7 +271,7 @@ export struct AdminPurchase {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title('Новая закупка')
+    .title(t('Новая закупка'))
     .backgroundColor($r('app.color.ground'))
   }
 }

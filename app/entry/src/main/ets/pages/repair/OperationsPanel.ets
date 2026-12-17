@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { api } from '../../core/ApiClient';
 import { errorText } from '../../core/AdminApi';
 import { DashboardSession, EarnedWork, OperationsDashboard, RecentOrder, WorkerEarning } from '../../core/RepairModels';
@@ -7,15 +8,15 @@ import { caption, ChipOption, ChipRow, errorLine, metric, sectionTitle } from '.
 import { Card } from '../../components/Card';
 
 const PERIODS: ChipOption[] = [
-  { id: 'today', label: 'Сегодня' }, { id: 'week', label: '7 дней' }, { id: 'month', label: '30 дней' }, { id: 'all', label: 'Всё время' }
+  { id: 'today', label: t('Сегодня') }, { id: 'week', label: t('7 дней') }, { id: 'month', label: t('30 дней') }, { id: 'all', label: t('Всё время') }
 ];
 const PERCENT = 100;
 
 function sessionLine(session: DashboardSession): string {
-  const car = carTitle(session.car.make, session.car.model, 'Автомобиль');
+  const car = carTitle(session.car.make, session.car.model, t('Автомобиль'));
   const plate = session.car.plate ?? (session.car.vinTail !== null ? `…${session.car.vinTail}` : '');
-  const minutes = session.durationMinutes !== null ? ` · ${session.durationMinutes} мин` : '';
-  return `${car} ${plate}${session.boxNumber !== null ? ` · бокс ${session.boxNumber}` : ''}${minutes}`;
+  const minutes = session.durationMinutes !== null ? t(' · {0} мин', session.durationMinutes) : '';
+  return `${car} ${plate}${session.boxNumber !== null ? t(' · бокс {0}', session.boxNumber) : ''}${minutes}`;
 }
 
 @Component
@@ -47,29 +48,29 @@ export struct OperationsPanel {
         errorLine(this.error)
         if (this.dashboard !== null) {
           Row({ space: GAP }) {
-            metric(formatMoney(this.dashboard.revenue.total), 'Выручка')
-            metric(formatMoney(this.dashboard.revenue.repair), 'Работы')
-            metric(formatMoney(this.dashboard.revenue.parts), 'Запчасти')
+            metric(formatMoney(this.dashboard.revenue.total), t('Выручка'))
+            metric(formatMoney(this.dashboard.revenue.repair), t('Работы'))
+            metric(formatMoney(this.dashboard.revenue.parts), t('Запчасти'))
           }
           Row({ space: GAP }) {
-            metric(formatMoney(this.dashboard.parts.margin), 'Маржа запчастей')
-            metric(formatMoney(this.dashboard.parts.unpaid), 'Не оплачено')
-            metric(`${Math.round(this.dashboard.revenue.partsShare * PERCENT)}%`, 'Доля запчастей')
+            metric(formatMoney(this.dashboard.parts.margin), t('Маржа запчастей'))
+            metric(formatMoney(this.dashboard.parts.unpaid), t('Не оплачено'))
+            metric(`${Math.round(this.dashboard.revenue.partsShare * PERCENT)}%`, t('Доля запчастей'))
           }
           Row({ space: GAP }) {
-            metric(`${this.dashboard.repair.workCount}`, 'Работ')
-            metric(formatMoney(this.dashboard.repair.inProgress), 'В процессе')
-            metric(`${this.dashboard.parts.orderCount}`, 'Заказов')
+            metric(`${this.dashboard.repair.workCount}`, t('Работ'))
+            metric(formatMoney(this.dashboard.repair.inProgress), t('В процессе'))
+            metric(`${this.dashboard.parts.orderCount}`, t('Заказов'))
           }
-          sectionTitle(`В работе: ${this.dashboard.sessions.activeCount}`)
+          sectionTitle(t('В работе: {0}', this.dashboard.sessions.activeCount))
           ForEach(this.dashboard.sessions.active, (session: DashboardSession) => {
             caption(`• ${sessionLine(session)}${session.worker !== null ? ` · ${session.worker.name}` : ''}`)
           }, (session: DashboardSession) => `${session.id}`)
-          sectionTitle(`Завершено: ${this.dashboard.sessions.closedCount}`)
+          sectionTitle(t('Завершено: {0}', this.dashboard.sessions.closedCount))
           ForEach(this.dashboard.sessions.closed, (session: DashboardSession) => {
             caption(`• ${formatDateTime(session.endedAt)} · ${sessionLine(session)}`)
           }, (session: DashboardSession) => `${session.id}`)
-          sectionTitle(`Заработок мастеров: ${formatMoney(this.dashboard.workers.totalEarned)}`)
+          sectionTitle(t('Заработок мастеров: {0}', formatMoney(this.dashboard.workers.totalEarned)))
           ForEach(this.dashboard.workers.workers, (worker: WorkerEarning) => {
             Card() {
               Row() {
@@ -77,15 +78,15 @@ export struct OperationsPanel {
                 Text(formatMoney(worker.earned)).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
               }
               .width('100%')
-              caption(`${worker.speciality} · работ ${worker.workCount} · к выплате ${formatMoney(worker.outstanding)}`)
+              caption(t('{0} · работ {1} · к выплате {2}', worker.speciality, worker.workCount, formatMoney(worker.outstanding)))
               ForEach(worker.works, (work: EarnedWork) => {
-                caption(`• ${formatDateTime(work.completedAt)} · ${work.title ?? 'Работа'} · ${formatMoney(work.amount)}`)
+                caption(`• ${formatDateTime(work.completedAt)} · ${work.title ?? t('Работа')} · ${formatMoney(work.amount)}`)
               }, (work: EarnedWork) => work.workId)
             }
           }, (worker: WorkerEarning) => `${worker.id}`)
-          sectionTitle('Последние заказы')
+          sectionTitle(t('Последние заказы'))
           ForEach(this.dashboard.recentOrders, (order: RecentOrder) => {
-            caption(`• ${order.sourceId} · ${order.client.name ?? 'Клиент'} · ${order.itemCount} поз. · ${formatMoney(order.total)}`)
+            caption(t('• {0} · {1} · {2} поз. · {3}', order.sourceId, order.client.name ?? t('Клиент'), order.itemCount, formatMoney(order.total)))
           }, (order: RecentOrder) => `${order.recordId}`)
         }
       }

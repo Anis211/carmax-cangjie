@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { api, ApiError } from '../../core/ApiClient';
 import { OrderItem, PartOrder } from '../../core/Models';
 import { formatDate, formatMoney } from '../../core/Format';
@@ -34,14 +35,14 @@ export struct OrderDetails {
       if (this.detail !== null) {
         Text(this.detail.name).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
         StatusPill({ status: this.detail.status })
-        fact('Бренд', this.detail.brand)
-        fact('Артикул', this.detail.article)
-        fact('Количество', `${this.detail.quantity} шт.`)
-        fact('Цена', formatMoney(this.detail.price))
-        fact('Сумма', formatMoney(this.detail.price * this.detail.quantity))
-        fact('Поступление', this.detail.arrival_date !== null ? formatDate(this.detail.arrival_date) :
-          (this.detail.delivery_label ?? 'Срок уточняется'))
-        fact('Оплата', this.detail.paid ? 'Оплачено' : 'Не оплачено')
+        fact(t('Бренд'), this.detail.brand)
+        fact(t('Артикул'), this.detail.article)
+        fact(t('Количество'), t('{0} шт.', this.detail.quantity))
+        fact(t('Цена'), formatMoney(this.detail.price))
+        fact(t('Сумма'), formatMoney(this.detail.price * this.detail.quantity))
+        fact(t('Поступление'), this.detail.arrival_date !== null ? formatDate(this.detail.arrival_date) :
+          (this.detail.delivery_label ?? t('Срок уточняется')))
+        fact(t('Оплата'), this.detail.paid ? t('Оплачено') : t('Не оплачено'))
       }
       if (this.detailError !== '') {
         Text(this.detailError).fontSize(CAPTION_SIZE).fontColor($r('app.color.danger_text'))
@@ -85,7 +86,7 @@ export struct OrderDetails {
       .height('100%')
       .bindSheet($$this.showDetail, this.detailSheet(), { detents: [SheetSize.MEDIUM] })
     }
-    .title(`Заказ №${this.order.order_id}`)
+    .title(t('Заказ №{0}', this.order.order_id))
     .backgroundColor($r('app.color.ground'))
   }
 }

@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { api } from '../../core/ApiClient';
 import { errorText, withQuery } from '../../core/AdminApi';
 import { BookingDetail, BookingPage, BookingResult, BookingSummary, OrderFamily, OrderItem, OrderPage, PastRepair,
@@ -10,14 +11,14 @@ import { Card } from '../../components/Card';
 import { StatusPill } from '../../components/StatusPill';
 
 const STATUSES: ChipOption[] = [
-  { id: 'all', label: 'Все' }, { id: 'scheduled', label: 'Запланированы' }, { id: 'overdue', label: 'Просрочены' },
-  { id: 'in-progress', label: 'В работе' }, { id: 'completed', label: 'Завершены' }, { id: 'cancelled', label: 'Отменены' }
+  { id: 'all', label: t('Все') }, { id: 'scheduled', label: t('Запланированы') }, { id: 'overdue', label: t('Просрочены') },
+  { id: 'in-progress', label: t('В работе') }, { id: 'completed', label: t('Завершены') }, { id: 'cancelled', label: t('Отменены') }
 ];
 const PAGE_SIZE = 20;
-const ORDER_SCOPES: ChipOption[] = [{ id: 'today', label: 'Сегодня' }, { id: 'all', label: 'Все заказы' }];
+const ORDER_SCOPES: ChipOption[] = [{ id: 'today', label: t('Сегодня') }, { id: 'all', label: t('Все заказы') }];
 
 function bookingCar(booking: BookingSummary): string {
-  const car = carTitle(booking.car.make, booking.car.model, 'Автомобиль');
+  const car = carTitle(booking.car.make, booking.car.model, t('Автомобиль'));
   const plate = booking.car.licensePlate ?? null;
   return plate !== null ? `${car} · ${plate}` : car;
 }
@@ -27,16 +28,16 @@ export function bookingCard(booking: BookingSummary, open: (id: number) => void)
   Card() {
     Row({ space: GAP }) {
       Column({ space: 2 }) {
-        Text(`${formatDateTime(booking.appointmentAt)} · ${booking.client.name ?? 'Клиент'}`).fontSize(BODY_SIZE)
+        Text(`${formatDateTime(booking.appointmentAt)} · ${booking.client.name ?? t('Клиент')}`).fontSize(BODY_SIZE)
           .fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
         caption(bookingCar(booking))
         if (booking.payment !== null) {
-          caption(`Итого ${formatMoney(booking.payment.total)} · к оплате ${formatMoney(booking.payment.outstanding)}`)
+          caption(t('Итого {0} · к оплате {1}', formatMoney(booking.payment.total), formatMoney(booking.payment.outstanding)))
         }
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      StatusPill({ status: booking.isOverdue ? 'overdue' : booking.status, label: booking.isOverdue ? 'Просрочена' : '' })
+      StatusPill({ status: booking.isOverdue ? 'overdue' : booking.status, label: booking.isOverdue ? t('Просрочена') : '' })
     }
     .width('100%')
     .onClick(() => open(booking.id))
@@ -90,7 +91,7 @@ export struct BookingsPanel {
   build() {
     Scroll() {
       Column({ space: GAP }) {
-        SearchField({ placeholder: 'Клиент, телефон, VIN, госномер', onSearch: (text: string) => {
+        SearchField({ placeholder: t('Клиент, телефон, VIN, госномер'), onSearch: (text: string) => {
           this.search = text;
           this.loadArchive(true);
         } })
@@ -101,9 +102,9 @@ export struct BookingsPanel {
         errorLine(this.error)
         if (this.showArchive) {
           Row() {
-            sectionTitle('Все записи')
+            sectionTitle(t('Все записи'))
             Blank()
-            Text('Сегодня').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => {
+            Text(t('Сегодня')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => {
               this.showArchive = false;
             })
           }
@@ -112,18 +113,18 @@ export struct BookingsPanel {
             bookingCard(booking, (id: number) => this.open(id))
           }, (booking: BookingSummary) => `${booking.id}`)
           if (this.hasMore) {
-            AppButton({ label: 'Показать ещё', secondary: true, action: () => this.loadArchive(false) })
+            AppButton({ label: t('Показать ещё'), secondary: true, action: () => this.loadArchive(false) })
           }
         } else if (this.today !== null) {
-          sectionTitle('Сегодня')
+          sectionTitle(t('Сегодня'))
           if (this.today.active.length === 0) {
-            caption('Записей на сегодня нет')
+            caption(t('Записей на сегодня нет'))
           }
           ForEach(this.today.active, (booking: BookingSummary) => {
             bookingCard(booking, (id: number) => this.open(id))
           }, (booking: BookingSummary) => `${booking.id}:${booking.status}`)
           if (this.today.completed.length > 0) {
-            sectionTitle('Завершены сегодня')
+            sectionTitle(t('Завершены сегодня'))
             ForEach(this.today.completed, (booking: BookingSummary) => {
               bookingCard(booking, (id: number) => this.open(id))
             }, (booking: BookingSummary) => `${booking.id}`)
@@ -144,9 +145,9 @@ export function orderCard(order: OrderFamily) {
   Card() {
     Row({ space: GAP }) {
       Column({ space: 2 }) {
-        Text(`Заказ ${order.sourceId} · ${formatMoney(order.total)}`).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold)
+        Text(t('Заказ {0} · {1}', order.sourceId, formatMoney(order.total))).fontSize(BODY_SIZE).fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.copy'))
-        caption(`${order.client?.name ?? 'Клиент'} · ${formatDate(order.orderDate)}${order.reservationId !== null ? ' · в визите' : ''}`)
+        caption(`${order.client?.name ?? t('Клиент')} · ${formatDate(order.orderDate)}${order.reservationId !== null ? t(' · в визите') : ''}`)
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
@@ -154,7 +155,7 @@ export function orderCard(order: OrderFamily) {
     }
     .width('100%')
     ForEach(order.items, (item: OrderItem) => {
-      caption(`• ${item.name} × ${item.quantity} · ${statusLabel(item.status)}${item.paid ? ' · оплачено' : ''}`)
+      caption(`• ${item.name} × ${item.quantity} · ${statusLabel(item.status)}${item.paid ? t(' · оплачено') : ''}`)
     }, (item: OrderItem) => `${item.sourceItemId}`)
   }
 }
@@ -193,13 +194,13 @@ export struct OrdersPanel {
           } })
         errorLine(this.error)
         if (this.orders.length === 0) {
-          caption('Заказов нет')
+          caption(t('Заказов нет'))
         }
         ForEach(this.orders, (order: OrderFamily) => {
           orderCard(order)
         }, (order: OrderFamily) => order.id)
         if (this.hasMore && this.scope === 'all') {
-          AppButton({ label: 'Показать ещё', secondary: true, action: () => this.load(false) })
+          AppButton({ label: t('Показать ещё'), secondary: true, action: () => this.load(false) })
         }
       }
       .alignItems(HorizontalAlign.Start)
@@ -238,25 +239,25 @@ export struct BookingDetailPage {
             Text(`${this.booking.reservationCode} · ${formatDateTime(this.booking.appointmentAt)}`).fontSize(BODY_SIZE)
               .fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
             StatusPill({ status: this.booking.isOverdue ? 'overdue' : this.booking.status,
-              label: this.booking.isOverdue ? 'Просрочена' : '' })
-            caption(`${this.booking.client.name ?? 'Клиент'} · ${this.booking.client.phone ?? ''}`)
+              label: this.booking.isOverdue ? t('Просрочена') : '' })
+            caption(`${this.booking.client.name ?? t('Клиент')} · ${this.booking.client.phone ?? ''}`)
             caption(bookingCar(this.booking))
             if (this.booking.payment !== null) {
-              caption(`Итого ${formatMoney(this.booking.payment.total)} · оплачено ${formatMoney(this.booking.payment.amountPaid)}`)
+              caption(t('Итого {0} · оплачено {1}', formatMoney(this.booking.payment.total), formatMoney(this.booking.payment.amountPaid)))
             }
             ForEach(this.booking.notes, (note: string) => {
-              caption(`Заметка: ${note}`)
+              caption(t('Заметка: {0}', note))
             }, (note: string) => note)
-            sectionTitle('Работы')
+            sectionTitle(t('Работы'))
             ForEach(this.booking.currentWork, (work: VisitWork) => {
               caption(`• ${work.name} · ${formatMoney(work.cost)} · ${statusLabel(work.status)}`)
             }, (work: VisitWork) => `${work.recordId}`)
-            sectionTitle('Запчасти')
+            sectionTitle(t('Запчасти'))
             ForEach(this.booking.purchasedParts, (order: OrderFamily) => {
               orderCard(order)
             }, (order: OrderFamily) => order.id)
             if (this.booking.pastRepairs.length > 0) {
-              sectionTitle('Прошлые ремонты')
+              sectionTitle(t('Прошлые ремонты'))
               ForEach(this.booking.pastRepairs, (repair: PastRepair) => {
                 caption(`• ${formatDate(repair.appointmentAt)} · ${repair.name} · ${formatMoney(repair.cost)}`)
               }, (repair: PastRepair) => `${repair.reservationId}:${repair.id}`)
@@ -270,7 +271,7 @@ export struct BookingDetailPage {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title('Запись')
+    .title(t('Запись'))
     .backgroundColor($r('app.color.ground'))
   }
 }

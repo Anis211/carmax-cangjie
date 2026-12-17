@@ -1,4 +1,5 @@
 import { GAP, PANEL_RADIUS } from '../core/Theme';
+import { t } from '../core/I18n';
 
 const PULSE_MS = 900;
 const DIM_OPACITY = 0.45;
@@ -18,6 +19,6 @@ export struct Skeleton {
     .opacity(this.dim ? DIM_OPACITY : 1)
     .animation({ duration: PULSE_MS, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut })
     .onAppear(() => this.dim = true)
-    .accessibilityText('Загрузка')
+    .accessibilityText(t('Загрузка'))
   }
 }

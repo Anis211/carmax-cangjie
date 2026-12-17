@@ -1,3 +1,4 @@
+import { t } from '../core/I18n';
 import { common, Want } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
 import { LoyaltyTier } from '../core/Models';
@@ -52,14 +53,14 @@ interface Figure {
 const CONTACTS_KEY = 'shopContacts';
 const DEFAULT_CONTACTS: ShopContacts = {
   phones: [
-    { id: 'parts', label: 'Подбор запчастей', display: '+7 701 300 5755', whatsapp: 'https://wa.me/77013005755',
+    { id: 'parts', label: t('Подбор запчастей'), display: '+7 701 300 5755', whatsapp: 'https://wa.me/77013005755',
       tel: 'tel:+77013005755' },
-    { id: 'app', label: 'Помощь по приложению', display: '+7 771 528 6005', whatsapp: 'https://wa.me/77715286005',
+    { id: 'app', label: t('Помощь по приложению'), display: '+7 771 528 6005', whatsapp: 'https://wa.me/77715286005',
       tel: 'tel:+77715286005' }
   ],
   instagram: { handle: 'lim_auto_service', href: 'https://instagram.com/lim_auto_service' },
   email: null,
-  workHours: 'Пн–Пт: 9:00–18:00',
+  workHours: t('Пн–Пт: 9:00–18:00'),
   address: null
 };
 
@@ -74,49 +75,45 @@ export async function loadShopContacts(): Promise<void> {
   }
 }
 const COMPANY_FIGURES: Figure[] = [
-  { value: '20 лет', caption: 'снабжаем запчастями жителей Астаны' },
-  { value: 'Подбор по VIN', caption: 'находим запчасти по VIN автомобиля или артикулу детали' },
-  { value: 'Запчасти + установка', caption: 'покупайте запчасти в CARMAX и устанавливайте в нашем сервисе' }
+  { value: t('20 лет'), caption: t('снабжаем запчастями жителей Астаны') },
+  { value: t('Подбор по VIN'), caption: t('находим запчасти по VIN автомобиля или артикулу детали') },
+  { value: t('Запчасти + установка'), caption: t('покупайте запчасти в CARMAX и устанавливайте в нашем сервисе') }
 ];
 const BENEFITS: Benefit[] = [
-  { id: 'stock', icon: $r('sys.symbol.storagebox'), title: 'Запчасти всегда в наличии', contacts: false, ladder: false,
-    paragraphs: ['Подбираем запчасти по VIN или по марке и модели вашего автомобиля — среди складов наших поставщиков.',
-      'Maxibot показывает найденные варианты с ценой и тем, где деталь находится. Если нужной детали нет, предложим аналог.'] },
-  { id: 'repair-discount', icon: $r('sys.symbol.percent_coupon'), title: 'Скидка на запчасти при замене в нашем сервисе', contacts: false,
-    ladder: false, paragraphs: [`Если замену запчасти делаем у нас в сервисе, в предложении действует скидка за ремонт в нашем ` +
-      `сервисе — ${REPAIR_DISCOUNT_PERCENT}%.`, 'Перед подбором Maxibot спросит, будете ли вы делать ремонт у нас в сервисе. ' +
-      'Рядом с вашей ценой вы увидите зачёркнутую обычную цену.'] },
-  { id: 'experts', icon: $r('sys.symbol.headphones'), title: 'Помощь экспертов 24/7', contacts: true, ladder: false,
-    paragraphs: ['Maxibot на вкладке «Maxibot» отвечает о запчастях, совместимости и ценах в любое время.',
-      'Чтобы поговорить со специалистом, напишите нам в WhatsApp: один номер — для подбора запчастей, другой — для помощи по ' +
-        'приложению.'] },
-  { id: 'fast', icon: $r('sys.symbol.timer'), title: 'Быстрая замена', contacts: false, ladder: false,
-    paragraphs: ['Запишитесь на ремонт через Maxibot — запись появится на главной странице в блоке «Запись на ремонт».',
-      'Запчасти, заказанные для ремонта, привязываются к вашему визиту, а ход работ видно онлайн на вкладке «Ремонт онлайн».'] },
-  { id: 'budget', icon: $r('sys.symbol.wallet'), title: 'Запчасти на любой кошелёк', contacts: false, ladder: false,
-    paragraphs: ['На одну деталь Maxibot показывает и оригинал, и аналоги, сгруппированные по стране производителя.',
-      'У каждого варианта своя цена — выбирайте то, что подходит по бюджету.'] },
-  { id: 'card', icon: $r('sys.symbol.creditcard'), title: 'Дисконтная карта для постоянных клиентов', contacts: false,
-    ladder: true, paragraphs: ['Карта выдаётся с первой покупки и даёт настоящую скидку: процент вычитается из цены запчастей, ' +
-      'а на ремонт — из итоговой суммы визита.', 'Покупками считаются выполненные заказы запчастей и завершённые визиты в ' +
-      'сервис. Следующий уровень открывается по числу покупок или по сумме — что наступит раньше.'] }
+  { id: 'stock', icon: $r('sys.symbol.storagebox'), title: t('Запчасти всегда в наличии'), contacts: false, ladder: false,
+    paragraphs: [t('Подбираем запчасти по VIN или по марке и модели вашего автомобиля — среди складов наших поставщиков.'),
+      t('Maxibot показывает найденные варианты с ценой и тем, где деталь находится. Если нужной детали нет, предложим аналог.')] },
+  { id: 'repair-discount', icon: $r('sys.symbol.percent_coupon'), title: t('Скидка на запчасти при замене в нашем сервисе'), contacts: false,
+    ladder: false, paragraphs: [t('Если замену запчасти делаем у нас в сервисе, в предложении действует скидка за ремонт в нашем ') +
+      t('сервисе — {0}%.', REPAIR_DISCOUNT_PERCENT), t('Перед подбором Maxibot спросит, будете ли вы делать ремонт у нас в сервисе. Рядом с вашей ценой вы увидите зачёркнутую обычную цену.')] },
+  { id: 'experts', icon: $r('sys.symbol.headphones'), title: t('Помощь экспертов 24/7'), contacts: true, ladder: false,
+    paragraphs: [t('Maxibot на вкладке «Maxibot» отвечает о запчастях, совместимости и ценах в любое время.'),
+      t('Чтобы поговорить со специалистом, напишите нам в WhatsApp: один номер — для подбора запчастей, другой — для помощи по приложению.')] },
+  { id: 'fast', icon: $r('sys.symbol.timer'), title: t('Быстрая замена'), contacts: false, ladder: false,
+    paragraphs: [t('Запишитесь на ремонт через Maxibot — запись появится на главной странице в блоке «Запись на ремонт».'),
+      t('Запчасти, заказанные для ремонта, привязываются к вашему визиту, а ход работ видно онлайн на вкладке «Ремонт онлайн».')] },
+  { id: 'budget', icon: $r('sys.symbol.wallet'), title: t('Запчасти на любой кошелёк'), contacts: false, ladder: false,
+    paragraphs: [t('На одну деталь Maxibot показывает и оригинал, и аналоги, сгруппированные по стране производителя.'),
+      t('У каждого варианта своя цена — выбирайте то, что подходит по бюджету.')] },
+  { id: 'card', icon: $r('sys.symbol.creditcard'), title: t('Дисконтная карта для постоянных клиентов'), contacts: false,
+    ladder: true, paragraphs: [t('Карта выдаётся с первой покупки и даёт настоящую скидку: процент вычитается из цены запчастей, а на ремонт — из итоговой суммы визита.'), t('Покупками считаются выполненные заказы запчастей и завершённые визиты в сервис. Следующий уровень открывается по числу покупок или по сумме — что наступит раньше.')] }
 ];
 
 function purchases(count: number): string {
-  return `${count} ${pluralRu(count, 'покупка', 'покупки', 'покупок')}`;
+  return `${count} ${pluralRu(count, t('покупка'), t('покупки'), t('покупок'))}`;
 }
 
 function ladderCondition(tier: LoyaltyTier): string {
   if (tier.spend === null) {
-    return `с ${tier.purchases === 1 ? 'первой покупки' : purchases(tier.purchases)}`;
+    return t('с {0}', tier.purchases === 1 ? t('первой покупки') : purchases(tier.purchases));
   }
-  return `${purchases(tier.purchases)} или ${formatMoney(tier.spend)}`;
+  return t('{0} или {1}', purchases(tier.purchases), formatMoney(tier.spend));
 }
 
 function openLink(context: common.UIAbilityContext, uri: string): void {
   const want: Want = { action: 'ohos.want.action.viewData', uri: uri };
   context.startAbility(want).catch(() => {
-    promptAction.showToast({ message: 'Не удалось открыть ссылку' });
+    promptAction.showToast({ message: t('Не удалось открыть ссылку') });
   });
 }
 
@@ -145,7 +142,7 @@ export struct ContactLinks {
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
           .onClick(() => openLink(getContext(this) as common.UIAbilityContext, contact.whatsapp))
-          Text('Позвонить').fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
+          Text(t('Позвонить')).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
             .onClick(() => openLink(getContext(this) as common.UIAbilityContext, contact.tel))
         }
         .width('100%')
@@ -244,18 +241,18 @@ export struct HomeBenefits {
       }
       .width('100%')
       Card() {
-        Text('Не знаете, какую запчасть выбрать?').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-        Text('Специалисты CARMAX помогут подобрать подходящие запчасти для вашего автомобиля с учётом марки, модели и бюджета.')
+        Text(t('Не знаете, какую запчасть выбрать?')).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+        Text(t('Специалисты CARMAX помогут подобрать подходящие запчасти для вашего автомобиля с учётом марки, модели и бюджета.'))
           .fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
-        AppButton({ label: 'Обратиться к эксперту', action: () => openLink(getContext(this) as common.UIAbilityContext,
+        AppButton({ label: t('Обратиться к эксперту'), action: () => openLink(getContext(this) as common.UIAbilityContext,
           this.contacts.phones[0].whatsapp) })
-        Text(`WhatsApp · ${this.contacts.phones[0].label} ${this.contacts.phones[0].display} · или спросите Maxibot`)
+        Text(t('WhatsApp · {0} {1} · или спросите Maxibot', this.contacts.phones[0].label, this.contacts.phones[0].display))
           .fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text')).onClick(() => this.askMaxibot())
       }
       Card() {
         Text('CARMAX').fontSize(KICKER_SIZE).fontColor($r('app.color.muted'))
-        Text('О нас').fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
-        Text('Контакты').fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
+        Text(t('О нас')).fontSize(HEADING_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+        Text(t('Контакты')).fontSize(BODY_SIZE).fontWeight(FontWeight.Medium).fontColor($r('app.color.copy'))
         ContactLinks()
       }
     }

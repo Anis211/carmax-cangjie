@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { signOut } from '../../core/ApiClient';
 import { AppButton } from '../../components/AppButton';
 import { BODY_SIZE, CAPTION_SIZE, GAP, KICKER_SIZE, PAGE_PADDING, PANEL_RADIUS, TITLE_SIZE } from '../../core/Theme';
@@ -15,31 +16,31 @@ interface MenuGroup {
 }
 
 const MENU: MenuGroup[] = [
-  { title: '', items: [{ page: 'AdminDashboard', title: 'Главная', hint: 'Что требует внимания сейчас', icon: $r('sys.symbol.house') }] },
-  { title: 'Операции', items: [
-    { page: 'AdminDay', title: 'Общая', hint: 'Все заказы и ремонты выбранного дня', icon: $r('sys.symbol.calendar') },
-    { page: 'Repair', title: 'Командный центр', hint: 'Визиты, прибытие, ассистент', icon: $r('sys.symbol.car_side_and_tool_lineweight_4') },
-    { page: 'AdminOrders', title: 'Заказы', hint: 'Закупки, поставки и выдача', icon: $r('sys.symbol.cart') },
-    { page: 'PartsRequests', title: 'Подбор запчастей', hint: 'Заявки мастеров', icon: $r('sys.symbol.magnifyingglass') },
-    { page: 'AdminRepairs', title: 'Работы в процессе', hint: 'Доска ремонта и боксы', icon: $r('sys.symbol.car_side_and_tool_lineweight_4') },
-    { page: 'AdminBalances', title: 'Баланс', hint: 'Долги клиентов и оплаты', icon: $r('sys.symbol.wallet') },
-    { page: 'AdminMedia', title: 'Медиа', hint: 'Истории и баннеры главной', icon: $r('sys.symbol.film') }
+  { title: '', items: [{ page: 'AdminDashboard', title: t('Главная'), hint: t('Что требует внимания сейчас'), icon: $r('sys.symbol.house') }] },
+  { title: t('Операции'), items: [
+    { page: 'AdminDay', title: t('Общая'), hint: t('Все заказы и ремонты выбранного дня'), icon: $r('sys.symbol.calendar') },
+    { page: 'Repair', title: t('Командный центр'), hint: t('Визиты, прибытие, ассистент'), icon: $r('sys.symbol.car_side_and_tool_lineweight_4') },
+    { page: 'AdminOrders', title: t('Заказы'), hint: t('Закупки, поставки и выдача'), icon: $r('sys.symbol.cart') },
+    { page: 'PartsRequests', title: t('Подбор запчастей'), hint: t('Заявки мастеров'), icon: $r('sys.symbol.magnifyingglass') },
+    { page: 'AdminRepairs', title: t('Работы в процессе'), hint: t('Доска ремонта и боксы'), icon: $r('sys.symbol.car_side_and_tool_lineweight_4') },
+    { page: 'AdminBalances', title: t('Баланс'), hint: t('Долги клиентов и оплаты'), icon: $r('sys.symbol.wallet') },
+    { page: 'AdminMedia', title: t('Медиа'), hint: t('Истории и баннеры главной'), icon: $r('sys.symbol.film') }
   ] },
-  { title: 'Магазин', items: [
-    { page: 'Catalog', title: 'Подбор по категориям', hint: 'Каталог по VIN', icon: $r('sys.symbol.list_bullet') },
-    { page: 'AdminReference', title: 'База VIN', hint: 'Справочник автомобилей', icon: $r('sys.symbol.doc_text') },
-    { page: 'AdminStock', title: 'Складские остатки', hint: 'Наш склад', icon: $r('sys.symbol.storagebox') },
-    { page: 'AdminSupplierStock', title: 'Наличие у поставщиков', hint: 'Поиск по артикулу', icon: $r('sys.symbol.magnifyingglass') },
-    { page: 'AdminVinHistory', title: 'История поиска', hint: 'Сохранённые подборы по VIN', icon: $r('sys.symbol.clock') }
+  { title: t('Магазин'), items: [
+    { page: 'Catalog', title: t('Подбор по категориям'), hint: t('Каталог по VIN'), icon: $r('sys.symbol.list_bullet') },
+    { page: 'AdminReference', title: t('База VIN'), hint: t('Справочник автомобилей'), icon: $r('sys.symbol.doc_text') },
+    { page: 'AdminStock', title: t('Складские остатки'), hint: t('Наш склад'), icon: $r('sys.symbol.storagebox') },
+    { page: 'AdminSupplierStock', title: t('Наличие у поставщиков'), hint: t('Поиск по артикулу'), icon: $r('sys.symbol.magnifyingglass') },
+    { page: 'AdminVinHistory', title: t('История поиска'), hint: t('Сохранённые подборы по VIN'), icon: $r('sys.symbol.clock') }
   ] },
-  { title: 'Клиенты и команда', items: [
-    { page: 'AdminCrm', title: 'Клиенты CRM', hint: 'Карточки клиентов и автомобили', icon: $r('sys.symbol.person_2') },
-    { page: 'AdminAddCustomer', title: 'Добавить клиента', hint: 'Новая карточка вручную', icon: $r('sys.symbol.person_badge_plus') },
-    { page: 'AdminWorkers', title: 'Мастера', hint: 'Журнал работ и выплаты', icon: $r('sys.symbol.person') }
+  { title: t('Клиенты и команда'), items: [
+    { page: 'AdminCrm', title: t('Клиенты CRM'), hint: t('Карточки клиентов и автомобили'), icon: $r('sys.symbol.person_2') },
+    { page: 'AdminAddCustomer', title: t('Добавить клиента'), hint: t('Новая карточка вручную'), icon: $r('sys.symbol.person_badge_plus') },
+    { page: 'AdminWorkers', title: t('Мастера'), hint: t('Журнал работ и выплаты'), icon: $r('sys.symbol.person') }
   ] },
-  { title: 'Система', items: [
-    { page: 'AdminShopSettings', title: 'Настройки магазина', hint: 'Уведомления о заказах и контакты', icon: $r('sys.symbol.bell') },
-    { page: 'ServerSettings', title: 'Настройки', hint: 'Адрес сервера', icon: $r('sys.symbol.gearshape') }
+  { title: t('Система'), items: [
+    { page: 'AdminShopSettings', title: t('Настройки магазина'), hint: t('Уведомления о заказах и контакты'), icon: $r('sys.symbol.bell') },
+    { page: 'ServerSettings', title: t('Настройки'), hint: t('Адрес сервера'), icon: $r('sys.symbol.gearshape') }
   ] }
 ];
 
@@ -52,7 +53,7 @@ export struct AdminShell {
     Scroll() {
       Column({ space: GAP }) {
         Text('CARMAX').fontSize(KICKER_SIZE).fontColor($r('app.color.accent_text'))
-        Text('Панель администратора').fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
+        Text(t('Панель администратора')).fontSize(TITLE_SIZE).fontWeight(FontWeight.Bold).fontColor($r('app.color.copy'))
         Text(this.userName).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
         ForEach(MENU, (group: MenuGroup) => {
           Column({ space: 6 }) {
@@ -80,7 +81,7 @@ export struct AdminShell {
           .alignItems(HorizontalAlign.Start)
           .width('100%')
         }, (group: MenuGroup) => group.title)
-        AppButton({ label: 'Выйти', secondary: true, action: () => signOut() })
+        AppButton({ label: t('Выйти'), secondary: true, action: () => signOut() })
       }
       .alignItems(HorizontalAlign.Start)
       .padding(PAGE_PADDING)

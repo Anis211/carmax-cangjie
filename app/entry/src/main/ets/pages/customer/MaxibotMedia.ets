@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { image } from '@kit.ImageKit';
 import { media } from '@kit.MediaKit';
@@ -274,7 +275,7 @@ export struct MaxibotAttachmentTray {
         Text(`${this.files.length}/${MAX_ATTACHMENTS}`).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       }
       .width('100%')
-      .accessibilityText(`Вложения: ${this.files.length}. ${this.open ? 'Скрыть' : 'Посмотреть и удалить'}`)
+      .accessibilityText(t('Вложения: {0}. {1}', this.files.length, this.open ? t('Скрыть') : t('Посмотреть и удалить')))
       .onClick(() => {
         this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
           this.open = !this.open;
@@ -283,9 +284,9 @@ export struct MaxibotAttachmentTray {
       if (this.open) {
         Column({ space: 8 }) {
           Row() {
-            Text('Будут отправлены вместе с сообщением').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+            Text(t('Будут отправлены вместе с сообщением')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
               .layoutWeight(1)
-            Button('Готово', { type: ButtonType.Normal })
+            Button(t('Готово'), { type: ButtonType.Normal })
               .fontSize(CAPTION_SIZE)
               .height(CONTROL_HEIGHT)
               .backgroundColor(Color.Transparent)
@@ -311,7 +312,7 @@ export struct MaxibotAttachmentTray {
                 .margin(4)
                 .backgroundColor('#99000000')
                 .enabled(!this.disabled)
-                .accessibilityText(`Убрать вложение ${index + 1}`)
+                .accessibilityText(t('Убрать вложение {0}', index + 1))
                 .onClick(() => {
                   this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseIn }, () => {
                     this.files = this.files.filter((item: Attachment) => item.id !== entry.id);
@@ -320,7 +321,7 @@ export struct MaxibotAttachmentTray {
               }
               .margin({ right: 8, bottom: 8 })
               .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.82, y: 0.82 })))
-              .accessibilityText(`Открыть ${entry.kind === 'video' ? 'видео' : 'фото'} ${index + 1}`)
+              .accessibilityText(t('Открыть {0} {1}', entry.kind === 'video' ? t('видео') : t('фото'), index + 1))
               .onClick(() => {
                 if (entry.preview !== null) {
                   this.onOpen(index);
@@ -463,7 +464,7 @@ export struct MaxibotMediaViewer {
           .width(CONTROL_HEIGHT)
           .height(CONTROL_HEIGHT)
           .backgroundColor('#33FFFFFF')
-          .accessibilityText('Закрыть')
+          .accessibilityText(t('Закрыть'))
           .onClick(() => this.onClose())
         }
         .padding(PAGE_PADDING)

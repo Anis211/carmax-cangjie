@@ -1,12 +1,13 @@
+import { t } from '../core/I18n';
 const money = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 const day = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: 'short', year: 'numeric' });
 const dayTime = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 const STATUS_LABELS: Map<string, string> = new Map<string, string>([
-  ['active', 'Активен'], ['ended', 'Завершён'], ['scheduled', 'Запланировано'], ['appointed', 'Назначено'],
-  ['pending', 'Ожидает'], ['estimated', 'Предварительно'], ['final', 'Итоговая цена'], ['in-progress', 'В работе'],
-  ['ordered', 'Заказано'], ['shipped', 'В доставке'], ['received', 'Получено'], ['installed', 'Установлено'],
-  ['delivered', 'Доставлено'], ['completed', 'Завершено'], ['cancelled', 'Отменено']
+  ['active', t('Активен')], ['ended', t('Завершён')], ['scheduled', t('Запланировано')], ['appointed', t('Назначено')],
+  ['pending', t('Ожидает')], ['estimated', t('Предварительно')], ['final', t('Итоговая цена')], ['in-progress', t('В работе')],
+  ['ordered', t('Заказано')], ['shipped', t('В доставке')], ['received', t('Получено')], ['installed', t('Установлено')],
+  ['delivered', t('Доставлено')], ['completed', t('Завершено')], ['cancelled', t('Отменено')]
 ]);
 const SUCCESS = ['completed', 'delivered', 'received', 'installed', 'ended', 'fresh', 'steady'];
 const INFO = ['in-progress', 'ordered', 'shipped', 'active'];
@@ -16,7 +17,7 @@ export function formatMoney(value: number): string {
 }
 
 export function formatDate(value: string | null): string {
-  return value ? day.format(new Date(value)) : 'Дата не указана';
+  return value ? day.format(new Date(value)) : t('Дата не указана');
 }
 
 export function formatDateTime(value: string | null): string {

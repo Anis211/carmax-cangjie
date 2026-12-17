@@ -1,3 +1,4 @@
+import { t } from '../../core/I18n';
 import { common } from '@kit.AbilityKit';
 import { api, ApiError } from '../../core/ApiClient';
 import { BODY_SIZE, CAPTION_SIZE, GAP, PAGE_PADDING, PANEL_RADIUS } from '../../core/Theme';
@@ -7,7 +8,7 @@ const PAGE = 40;
 const STATUS_PATH = '/api/account/telegram';
 const MESSAGES_PATH = '/api/account/telegram/messages';
 const ATTACHMENT_LABELS: Record<string, string> = {
-  'photo': '📷 Фото', 'voice': '🎤 Голосовое сообщение', 'audio': '🎵 Аудио', 'video': '🎬 Видео'
+  'photo': t('📷 Фото'), 'voice': t('🎤 Голосовое сообщение'), 'audio': t('🎵 Аудио'), 'video': t('🎬 Видео')
 };
 
 interface TelegramStatus {
@@ -52,7 +53,7 @@ function clock(value: string): string {
 }
 
 function attachmentLabel(attachment: TelegramAttachment): string {
-  return attachment.fileName ?? ATTACHMENT_LABELS[attachment.kind] ?? attachment.label ?? '📎 Вложение';
+  return attachment.fileName ?? ATTACHMENT_LABELS[attachment.kind] ?? attachment.label ?? t('📎 Вложение');
 }
 
 @Component
@@ -140,7 +141,7 @@ export struct TelegramHistory {
       if (failure.data['code'] === 'already_linked') {
         await this.loadStatus();
       } else {
-        this.error = failure.message || 'Не удалось создать ссылку. Попробуйте ещё раз.';
+        this.error = failure.message || t('Не удалось создать ссылку. Попробуйте ещё раз.');
       }
     } finally {
       this.busy = false;
@@ -150,7 +151,7 @@ export struct TelegramHistory {
   open(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     context.openLink(this.link).catch(() => {
-      this.error = 'Не удалось открыть Telegram. Скопируйте ссылку вручную.';
+      this.error = t('Не удалось открыть Telegram. Скопируйте ссылку вручную.');
     });
   }
 
@@ -163,7 +164,7 @@ export struct TelegramHistory {
       this.confirming = false;
       this.state = 'not_linked';
     } catch (e) {
-      this.error = 'Не удалось отключить Telegram. Попробуйте ещё раз.';
+      this.error = t('Не удалось отключить Telegram. Попробуйте ещё раз.');
     } finally {
       this.busy = false;
     }
@@ -184,13 +185,13 @@ export struct TelegramHistory {
         if (message.text !== '') {
           Text(message.text).fontSize(BODY_SIZE).fontColor($r('app.color.copy'))
         } else if (message.attachment === null && message.type === 'unsupported') {
-          Text('Сообщение этого типа здесь не отображается').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+          Text(t('Сообщение этого типа здесь не отображается')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
         }
         ForEach(message.buttons, (label: string) => {
           Text(label).fontSize(CAPTION_SIZE).fontColor($r('app.color.accent_text'))
         }, (label: string, index: number) => `${index}-${label}`)
-        Text(`${clock(message.sentAt)}${message.editedAt !== null ? ' · изменено' : ''}` +
-          `${message.status === 'failed' ? ' · не доставлено' : ''}`)
+        Text(`${clock(message.sentAt)}${message.editedAt !== null ? t(' · изменено') : ''}` +
+          `${message.status === 'failed' ? t(' · не доставлено') : ''}`)
           .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
       }
       .alignItems(HorizontalAlign.Start)
@@ -207,45 +208,43 @@ export struct TelegramHistory {
     NavDestination() {
       Column({ space: GAP }) {
         if (this.state === 'loading') {
-          this.notice('Проверяем подключение Telegram…')
+          this.notice(t('Проверяем подключение Telegram…'))
         } else if (this.state === 'error') {
-          this.notice('Не удалось проверить подключение Telegram.')
-          AppButton({ label: 'Повторить', secondary: true, action: () => this.loadStatus() })
+          this.notice(t('Не удалось проверить подключение Telegram.'))
+          AppButton({ label: t('Повторить'), secondary: true, action: () => this.loadStatus() })
         } else if (this.state === 'unconfigured') {
-          this.notice('Telegram сейчас недоступен: интеграция не настроена на сервере.')
+          this.notice(t('Telegram сейчас недоступен: интеграция не настроена на сервере.'))
         } else if (this.state === 'not_linked') {
-          this.notice('Подключите Telegram, чтобы видеть вашу переписку с Maxibot.')
+          this.notice(t('Подключите Telegram, чтобы видеть вашу переписку с Maxibot.'))
           if (this.link !== '') {
-            AppButton({ label: 'Открыть Telegram', action: () => this.open() })
-            Text('Нажмите «Подключить» в чате с ботом. Ссылка одноразовая и действует 10 минут. Затем вернитесь сюда.')
+            AppButton({ label: t('Открыть Telegram'), action: () => this.open() })
+            Text(t('Нажмите «Подключить» в чате с ботом. Ссылка одноразовая и действует 10 минут. Затем вернитесь сюда.'))
               .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
-            AppButton({ label: 'Я подключил', secondary: true, action: () => this.loadStatus() })
+            AppButton({ label: t('Я подключил'), secondary: true, action: () => this.loadStatus() })
           } else {
-            AppButton({ label: this.busy ? 'Создаём ссылку…' : 'Подключить Telegram', loading: this.busy,
+            AppButton({ label: this.busy ? t('Создаём ссылку…') : t('Подключить Telegram'), loading: this.busy,
               action: () => this.connect() })
           }
         } else {
-          Text(`Telegram подключён${this.name !== '' ? ` (${this.name})` : ''}. Переписка синхронизируется.`)
+          Text(t('Telegram подключён{0}. Переписка синхронизируется.', this.name !== '' ? ` (${this.name})` : ''))
             .fontSize(CAPTION_SIZE).fontColor($r('app.color.copy_soft')).width('100%')
           if (this.confirming) {
-            Text('Переписка в приложении не пострадает, а история в Telegram останется в Telegram. Здесь она перестанет ' +
-              'отображаться.').fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
+            Text(t('Переписка в приложении не пострадает, а история в Telegram останется в Telegram. Здесь она перестанет отображаться.')).fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
             Row({ space: GAP }) {
-              AppButton({ label: 'Отключить', ready: !this.busy, action: () => this.disconnect() })
-              AppButton({ label: 'Отмена', secondary: true, action: () => this.confirming = false })
+              AppButton({ label: t('Отключить'), ready: !this.busy, action: () => this.disconnect() })
+              AppButton({ label: t('Отмена'), secondary: true, action: () => this.confirming = false })
             }
           } else {
-            AppButton({ label: 'Отключить Telegram', secondary: true, action: () => this.confirming = true })
+            AppButton({ label: t('Отключить Telegram'), secondary: true, action: () => this.confirming = true })
           }
           List({ space: GAP, scroller: this.scroller }) {
             if (this.hasMoreBefore) {
               ListItem() {
-                AppButton({ label: 'Показать более ранние сообщения', secondary: true, action: () => this.loadOlder() })
+                AppButton({ label: t('Показать более ранние сообщения'), secondary: true, action: () => this.loadOlder() })
               }
             } else if (this.backfilled > 0) {
               ListItem() {
-                Text('Начало переписки перенесено из сохранённой истории Maxibot: фото и вложения тех сообщений не ' +
-                  'сохранились, а несколько подряд отправленных сообщений могли быть объединены в одно.')
+                Text(t('Начало переписки перенесено из сохранённой истории Maxibot: фото и вложения тех сообщений не сохранились, а несколько подряд отправленных сообщений могли быть объединены в одно.'))
                   .fontSize(CAPTION_SIZE).fontColor($r('app.color.muted'))
               }
             }
