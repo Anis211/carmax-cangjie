@@ -30,7 +30,7 @@ insert into users (id, phone, name, email, is_verified, chat_source, chat_extern
 insert into cars (id, user_id, vin, make, model, color, license_plate, engine, transmission,
                   drive_type, fuel_type, year, mileage) values
     (1, 1, 'JT2BF22K1W0123456', 'Toyota', 'Camry', 'Белый', '123ABC02', '2.5L', 'Автомат', 'Передний', 'Бензин', 2019, 118400),
-    (2, 2, 'KMHJ3815AKU887701', 'Hyundai', 'Tucson', 'Серый', '456DEF02', '2.0L', 'Автомат', 'Полный', 'Бензин', 2021, 61200),
+    (2, 2, 'Z94C241BBKR112247', 'Kia', 'Rio', 'Белый', '456DEF02', '1.6L', 'Автомат', 'Передний', 'Бензин', 2019, 61200),
     (3, 3, 'KNAPB81ABJ7654321', 'Kia', 'Sportage', null, '789GHI02', null, 'Автомат', null, 'Бензин', 2018, 143700),
     (4, 4, 'JTJBM7FX5K5099887', 'Lexus', 'RX350', 'Чёрный', '012JKL02', '3.5L', 'Автомат', 'Полный', 'Бензин', 2020, 74300),
     (5, 5, 'WVWZZZ6RZHY223344', 'Volkswagen', 'Polo', 'Красный', '345MNO02', '1.6L', 'Автомат', null, 'Бензин', 2017, 96800),

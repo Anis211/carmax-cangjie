@@ -21,14 +21,19 @@ public struct WebReply {
     }
 }
 
-let LOCAL_HOSTS = ["localhost", "127.0.0.1", "::1"]
 const HTTPS_PORT: UInt16 = 443
 const HTTP_PORT: UInt16 = 80
 const TUNNEL_HEADER_END = "\r\n\r\n"
 
+func bypassesProxy(host: String): Bool {
+    let entries = (getVariable("NO_PROXY") ?? getVariable("no_proxy") ?? "").split(",")
+    entries |> map { entry: String => entry.trimAscii().trimStart(".") } |> filter { entry: String => entry != "" } |>
+        any { entry: String => host == entry || host.endsWith(".${entry}") }
+}
+
 func outboundProxy(host: String): ?String {
     let proxy = (getVariable("HTTPS_PROXY") ?? getVariable("https_proxy") ?? "").trimAscii()
-    if (proxy == "" || LOCAL_HOSTS.contains(host)) { None } else { proxy }
+    if (proxy == "" || bypassesProxy(host)) { None } else { proxy }
 }
 
 func tunnel(proxy: String, host: String, port: UInt16, timeout: Duration): TcpSocket {
