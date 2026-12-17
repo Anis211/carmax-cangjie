@@ -1,4 +1,4 @@
-import { api, ApiError, SendCodeResult } from '../../core/ApiClient';
+import { api, ApiError, SendCodeResult, signOut } from '../../core/ApiClient';
 import { NotificationList, NotificationPreferences, PreferencesResult, Profile, ProfileResult } from '../../core/Models';
 import { CAPTION_SIZE, CONTROL_HEIGHT, CONTROL_RADIUS, GAP, HEADING_SIZE, KICKER_SIZE } from '../../core/Theme';
 import { AppButton } from '../../components/AppButton';
@@ -208,10 +208,12 @@ export struct ProfileSheet {
           }
           .width('100%')
         }, (channel: NoticeChannel) => channel.key)
+        AppButton({ label: 'Выйти из аккаунта', secondary: true, action: () => signOut() })
       }
       .alignItems(HorizontalAlign.Start)
       .padding(GAP * 2)
     }
+    .height('100%')
     .align(Alignment.Top)
   }
 }

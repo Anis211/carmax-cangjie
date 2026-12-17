@@ -20,14 +20,14 @@ export struct Card {
     .width('100%')
     .alignItems(HorizontalAlign.Start)
     .padding(PAGE_PADDING)
-    .borderRadius(PANEL_RADIUS)
-    .backgroundColor($r('app.color.panel'))
-    .border({ width: this.live ? 2 : 1, color: this.live ? $r('app.color.accent') : $r('app.color.line') })
     .shadow({ radius: this.live && this.glow ? GLOW_RADIUS : 0, color: $r('app.color.accent_wash') })
     .animation({ duration: GLOW_MS, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut })
     .opacity(this.seen ? 1 : 0)
     .translate({ y: this.seen ? 0 : REVEAL_SHIFT })
     .animation({ duration: REVEAL_MS, curve: Curve.EaseOut })
+    .backgroundColor($r('app.color.panel'))
+    .border({ width: this.live ? 2 : 1, color: this.live ? $r('app.color.accent') : $r('app.color.line'),
+      radius: PANEL_RADIUS })
     .onVisibleAreaChange([REVEAL_RATIO], (visible: boolean) => {
       if (visible) {
         this.seen = true;

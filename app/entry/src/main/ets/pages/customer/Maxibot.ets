@@ -117,6 +117,7 @@ function searchArgs(query: string): Record<string, Object> {
 @Component
 export struct Maxibot {
   @Consume('nav') nav: NavPathStack;
+  @Prop opening: string = '';
   @State bubbles: Bubble[] = [];
   @State draft: string = '';
   @State busy: boolean = false;
@@ -347,6 +348,9 @@ export struct Maxibot {
       this.show(history);
       if (history.liveTurn !== undefined) {
         this.watch(history.liveTurn.stage);
+      } else if (this.opening !== '') {
+        this.draft = this.opening;
+        this.send();
       }
     } catch (e) {
       this.error = (e as ApiError).message;

@@ -95,7 +95,7 @@ struct Index {
     } else if (name === 'Order') {
       Order()
     } else if (name === 'Maxibot') {
-      Maxibot()
+      Maxibot({ opening: typeof param === 'string' ? param as string : '' })
     } else if (name === 'MaxibotProduct') {
       MaxibotProduct({ query: param as RowProductQuery })
     } else if (name === 'TelegramHistory') {
