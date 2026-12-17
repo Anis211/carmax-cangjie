@@ -16,6 +16,7 @@ selectreactor.install()
 # === END SETUP ===
 
 import os
+import re
 import json
 import time
 import logging
@@ -34,11 +35,36 @@ BASE_URL = "https://shate-m.kz"
 LOGIN_PAGE_URL = f"{BASE_URL}/"
 AUTH_URL = f"{BASE_URL}/api/auth/Login"
 
-load_dotenv(dotenv_path=".env.local")
+# Relative to this file, not the cwd: the bridge may spawn us from python/.
+load_dotenv(dotenv_path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env.local"))
 LOGIN = os.getenv("SHATEM_LOGIN", "").strip()
 PASSWORD = os.getenv("SHATEM_PASSWORD", "").strip()
 REMEMBER = os.getenv("SHATEM_REMEMBER", "false").strip()
 DEBUG_MODE = os.getenv("SHATEM_DEBUG", "0") == "1"  # ← Toggle debug output
+
+# Seconds per request. A reachable shate-m.kz answers in well under a second
+# from KZ; an unreachable one never completes the TCP handshake, so waiting
+# longer only delays the error the catalog shows.
+CONNECT_TIMEOUT_S = 10
+UNREACHABLE_ERRORS = {
+    "TimeoutError", "TCPTimedOutError", "ConnectError", "ConnectionRefusedError",
+    "DNSLookupError", "NoRouteError", "ResponseNeverReceived", "TunnelError",
+}
+
+
+def _route():
+    """How requests to shate-m.kz leave this machine, for the error message."""
+    from urllib.request import getproxies, proxy_bypass
+    if proxy_bypass("shate-m.kz"):
+        return "direct"
+    proxy = getproxies().get("https")
+    return "proxy " + proxy.split("@")[-1] if proxy else "direct"
+
+
+def _verification_token(html: str) -> str:
+    """The ASP.NET antiforgery token the login form carries, if any."""
+    match = re.search(r'name="__RequestVerificationToken"[^>]*value="([^"]+)"', html or "")
+    return match.group(1) if match else ""
 
 
 def _debug(msg: str):
@@ -112,14 +138,19 @@ class ShateAuthSpider(scrapy.Spider):
         finally:
             os._exit(0)
 
-    def _output_error_and_exit(self, error_code: str, details: dict = None):
+    def _output_error_and_exit(self, error_code: str, details: dict = None, retryable=None, message=None):
         """Output structured error to stderr and exit"""
         self._completed = True
         if DEBUG_MODE:
             _debug(f"ERROR: {error_code}")
+        details = details or {}
+        if retryable is None:
+            retryable = bool(details.get("retryable", False))
         error_payload = {
             "error": error_code,
-            "details": details or {},
+            "message": message or details.get("message") or error_code,
+            "retryable": retryable,
+            "details": details,
             "timestamp": time.time(),
             "pid": os.getpid()
         }
@@ -206,16 +237,27 @@ class ShateAuthSpider(scrapy.Spider):
             meta={
                 "dont_redirect": False,
                 "handle_httpstatus_list": [200, 302, 400, 401, 403, 429, 500],
-                "download_timeout": 12,
+                "download_timeout": CONNECT_TIMEOUT_S,
             },
         )
 
     def _request_errback(self, failure):
-        _debug(f"ERRBACK: {failure.type.__name__}: {failure.value}")
+        error_type = failure.type.__name__
+        _debug(f"ERRBACK: {error_type}: {failure.value}")
+        # A connect timeout / refused / DNS failure is the network, not the
+        # site: shate-m.kz accepts TCP only from KZ/RU addresses (check-host
+        # 2026-12-13: kz1, ru1 connect; de1, us1 time out). Retrying from the
+        # same route cannot help, so say so once and fast.
+        if error_type in UNREACHABLE_ERRORS:
+            self._output_error_and_exit("shatem_unreachable", {
+                "error_type": error_type,
+                "route": _route(),
+                "hint": "shate-m.kz only accepts connections from KZ/RU IPs; set SHATEM_PROXY_URL to a KZ/RU http proxy",
+            }, retryable=False, message=f"shate-m.kz is not reachable from this network ({error_type} via {_route()})")
+            return
         self._output_error_and_exit("request_failed", {
-            "error_type": failure.type.__name__,
-            "retryable": True
-        })
+            "error_type": error_type,
+        }, retryable=True, message=f"shate-m.kz request failed: {error_type}")
 
     def parse_login_page(self, response):
         _debug(f"PARSE_LOGIN: status={response.status}")
@@ -251,13 +293,20 @@ class ShateAuthSpider(scrapy.Spider):
                 _debug(f"PARSE_LOGIN: Set-Cookie: {len(cookies)} headers")
         
         self._collect_cookies_from_response(response)
-        
-        # Prepare auth request
+        self._verification_token = _verification_token(response.text)
+
+        # Prepare auth request. The login form on the June 2026 page (web
+        # archive; the live site is not reachable from here to re-check) names
+        # the field `userName` and carries an ASP.NET antiforgery token; the old
+        # `login` field is sent too until a live capture says which one wins.
         form_data = {
             "login": LOGIN,
+            "userName": LOGIN,
             "password": PASSWORD,
             "rememberMe": REMEMBER.lower() == "true",  # Convert to boolean if needed
         }
+        if self._verification_token:
+            form_data["__RequestVerificationToken"] = self._verification_token
         
         _debug(f"STEP: Submitting auth to {AUTH_URL}")
         yield scrapy.FormRequest(
@@ -271,7 +320,7 @@ class ShateAuthSpider(scrapy.Spider):
             meta={
                 "dont_redirect": False,
                 "handle_httpstatus_list": [200, 302, 400, 401, 403, 429, 500],
-                "download_timeout": 12,
+                "download_timeout": CONNECT_TIMEOUT_S,
             },
         )
 
@@ -396,6 +445,9 @@ class ShateAuthSpider(scrapy.Spider):
             "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
             "X-Requested-With": "XMLHttpRequest",
         })
+        token = getattr(self, "_verification_token", "")
+        if token:
+            headers["RequestVerificationToken"] = token
         return headers
 
     # ---- Cleanup ----

@@ -1,454 +1,269 @@
-# === REACTOR SETUP (MUST BE FIRST - before any scrapy/twisted imports) ===
-import sys
-from twisted.internet import selectreactor
-selectreactor.install()
-# === END REACTOR SETUP ===
+"""Log in to etp.alatrade.kz and print the session cookies as JSON.
 
-import os
+stdout (exit 0): a JSON array of cookies [{name, value, domain, path, expires,
+expires_epoch, max_age, secure, http_only, same_site}], ci_sessions among them.
+stderr (exit 1): one JSON line {"error": <code>, "message", "retryable",
+"details"} -- see AlatradeError. The Node bridge routes on `error`/`retryable`.
+
+The request sequence is the one the site's own login page runs; see
+alatrade_client.py for what each step is and why.
+"""
+
 import json
-import base64
+import os
+import sys
 import time
-import logging
-import scrapy
-import requests
-from scrapy.crawler import CrawlerProcess
-from http.cookies import SimpleCookie
-from urllib.parse import urlparse
-from email.utils import parsedate_to_datetime
-from dotenv import load_dotenv
-from twisted.internet import reactor
+import base64
+from datetime import datetime, timezone
 
-# --- Configuration ---
-BASE_URL = "https://etp.alatrade.kz"
-AUTH_URL = f"{BASE_URL}/authorization/auth/"
-LOGIN_PAGE_URL = f"{BASE_URL}/"
-CAPTCHA_IMAGE_URL = f"{BASE_URL}/captcha/getCaptcha/"
-CONFIRM_CAPTCHA_URL = f"{BASE_URL}/captcha/confirmCaptcha/"
+import requests
+from dotenv import load_dotenv
+
+from alatrade_client import (
+    AUTH_URL,
+    BASE_URL,
+    CAPTCHA_IMAGE_URL,
+    CONFIRM_CAPTCHA_URL,
+    FINGERPRINT_COOKIE,
+    HOST,
+    TIMEOUT,
+    USER_AGENT,
+    AlatradeError,
+    ajax_headers,
+    build_auth_form,
+    build_confirm_captcha_form,
+    fingerprint_cookie_value,
+    parse_auth_response,
+    pick_kunnr,
+)
+
 CREATE_TASK_URL = "https://api.anti-captcha.com/createTask"
 GET_RESULT_URL = "https://api.anti-captcha.com/getTaskResult"
+CAPTCHA_POLL_SECONDS = 45
+# A wrong anti-captcha answer gets a fresh captcha from the site; one more try
+# is worth it, an endless loop is not.
+MAX_CAPTCHA_ROUNDS = 2
 
-load_dotenv(dotenv_path=".env.local")
+# The bridge spawns this with cwd=python/; .env.local lives one level up. Values
+# already in the environment (Next.js loads .env.local) win.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(_HERE, "..", ".env.local"))
 
-LOGIN = os.getenv("ALATRADE_LOGIN", "").strip()
-PASSWORD = os.getenv("ALATRADE_PASSWORD", "").strip()
-ANTICAPTCHA_API_KEY = os.getenv("ANTICAPTCHA_API_KEY", "").strip()
-DEBUG_MODE = os.getenv("ALATRADE_DEBUG", "0") == "1"  # Default: OFF for production
+DEBUG_MODE = os.getenv("ALATRADE_DEBUG", "0") == "1"
 
 
-def _log(msg: str):
-    """Write to stderr only if DEBUG_MODE is enabled"""
+def _log(message):
     if DEBUG_MODE:
-        sys.stderr.write(f"[DEBUG] {msg}\n")
+        sys.stderr.write(f"[DEBUG] {message}\n")
         sys.stderr.flush()
 
 
-class AlatradeAuthSpider(scrapy.Spider):
-    name = "alatrade_auth_spider"
-
-    custom_settings = {
-        'LOG_ENABLED': DEBUG_MODE,
-        'LOG_LEVEL': 'DEBUG' if DEBUG_MODE else 'CRITICAL',
-        'USER_AGENT': ('Mozilla/5.0 (Linux; Android 6.0; Nexus 5 Build/MRA58N) '
-                       'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36'),
-        'ROBOTSTXT_OBEY': False,
-        'DOWNLOAD_DELAY': 1,
-        'COOKIES_ENABLED': True,
-        'COOKIES_DEBUG': DEBUG_MODE,
-        'TELNETCONSOLE_ENABLED': False,
-        'TWISTED_REACTOR': 'twisted.internet.selectreactor.SelectReactor',
-    }
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._cookie_index = {}
-        self._completed = False
-        self._timeout_handle = None
-        _log(f"Spider init: LOGIN={bool(LOGIN)}, PASSWORD={bool(PASSWORD)}, API_KEY={bool(ANTICAPTCHA_API_KEY)}")
-        if not LOGIN or not PASSWORD:
-            self._output_error_and_exit("Missing ALATRADE_LOGIN or ALATRADE_PASSWORD")
-        if not ANTICAPTCHA_API_KEY:
-            self._output_error_and_exit("Missing ANTICAPTCHA_API_KEY")
-
-    def _output_success_and_exit(self, cookies_list: list):
-        _log(f"SUCCESS: collected {len(cookies_list)} cookies")
-        self._completed = True
-        if self._timeout_handle:
-            self._timeout_handle.cancel()
-        try:
-            sys.stdout.write(json.dumps(cookies_list, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
-        finally:
-            os._exit(0)
-
-    def _output_error_and_exit(self, message: str, details: dict = None):
-        _log(f"ERROR: {message}")
-        self._completed = True
-        if self._timeout_handle:
-            self._timeout_handle.cancel()
-        error_payload = {
-            "error": message,
-            "details": details or {},
-            "timestamp": time.time(),
-            "python_pid": os.getpid()
-        }
-        try:
-            sys.stderr.write(json.dumps(error_payload, ensure_ascii=False) + "\n")
-            sys.stderr.flush()
-        finally:
-            os._exit(1)
-
-    def _collect_cookies_from_response(self, response):
-        set_cookie_headers = response.headers.getlist('Set-Cookie') or []
-        for raw_header in set_cookie_headers:
-            raw = raw_header.decode('utf-8') if isinstance(raw_header, (bytes, bytearray)) else str(raw_header)
-            sc = SimpleCookie()
-            try:
-                sc.load(raw)
-            except Exception:
-                continue
-            for name, morsel in sc.items():
-                domain = morsel['domain'] or urlparse(response.url).hostname
-                path = morsel['path'] or "/"
-                expires_str = morsel['expires'] or None
-                expires_epoch = None
-                if expires_str:
-                    try:
-                        expires_epoch = int(parsedate_to_datetime(expires_str).timestamp())
-                    except Exception:
-                        pass
-                max_age = None
-                if morsel['max-age']:
-                    try:
-                        max_age = int(morsel['max-age'])
-                    except Exception:
-                        pass
-                cookie_obj = {
-                    "name": name, "value": morsel.value, "domain": domain, "path": path,
-                    "expires": expires_str, "expires_epoch": expires_epoch, "max_age": max_age,
-                    "secure": bool(morsel['secure']), "http_only": bool(morsel['httponly']),
-                    "same_site": morsel['samesite'] or None,
-                }
-                self._cookie_index[(name, domain, path)] = cookie_obj
-
-    def _gather_cookie_dict(self):
-        return {c["name"]: c["value"] for c in self._cookie_index.values()}
-
-    # === Scrapy 2.13+ compatibility: async start() method ===
-    async def start(self):
-        """Async alternative to start_requests for Scrapy 2.13+"""
-        _log("start() called (async)")
-        self._timeout_handle = reactor.callLater(90, self._handle_timeout)
-        yield scrapy.Request(
-            url=LOGIN_PAGE_URL,
-            callback=self.parse_login_page,
-            dont_filter=True,
-            meta={'dont_redirect': True, 'handle_httpstatus_list': [301, 302, 403, 429]}
-        )
-
-    # === Keep start_requests() for backward compatibility ===
-    def start_requests(self):
-        _log("start_requests() called")
-        self._timeout_handle = reactor.callLater(90, self._handle_timeout)
-        yield scrapy.Request(
-            url=LOGIN_PAGE_URL,
-            callback=self.parse_login_page,
-            dont_filter=True,
-            meta={'dont_redirect': True, 'handle_httpstatus_list': [301, 302, 403, 429]}
-        )
-
-    def _handle_timeout(self):
-        if not self._completed:
-            _log("TIMEOUT: 90 seconds elapsed")
-            self._output_error_and_exit("Spider timed out after 90 seconds", {
-                "cookies_collected": len(self._cookie_index),
-                "completed_flag": self._completed
-            })
-
-    def parse_login_page(self, response):
-        _log(f"parse_login_page: status={response.status}")
-        if response.status not in [200, 403, 429]:
-            self._output_error_and_exit(f"Login page unexpected status: {response.status}", {
-                "url": response.url,
-                "body_preview": response.text[:200]
-            })
-            return
-        if response.status in [403, 429]:
-            self._output_error_and_exit(f"Login page blocked: {response.status}", {
-                "url": response.url,
-                "headers": {k: v.decode() if isinstance(v, bytes) else v for k, v in response.headers.items()}
-            })
-            return
-        self._collect_cookies_from_response(response)
-        _log(f"Cookies after login page: {len(self._cookie_index)}")
-        yield self.make_auth_request("", "")
-
-    def make_auth_request(self, captcha_code: str, captcha_hash: str):
-        _log(f"make_auth_request: captcha_hash={'present' if captcha_hash else 'none'}")
-        return scrapy.FormRequest(
-            url=AUTH_URL,
-            formdata={'LOGIN': LOGIN, 'PASSWORD': PASSWORD, 'REMEMBER': '0', 'CAPTCHA': captcha_code, 'KUNNR': '', 'CAPTCHA_HASH': captcha_hash},
-            headers=self._get_headers(),
-            callback=self.parse_auth,
-            dont_filter=True,
-            meta={'captcha_hash': captcha_hash, 'dont_redirect': True, 'handle_httpstatus_list': [400, 401, 403, 429]}
-        )
-
-    def _get_headers(self):
-        return {
-            "Accept": "application/json, text/javascript, */*; q=0.01",
-            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-            "Referer": LOGIN_PAGE_URL,
-            "User-Agent": self.custom_settings['USER_AGENT'],
-            "X-Requested-With": "XMLHttpRequest",
-        }
-
-    def parse_auth(self, response):
-        _log(f"parse_auth: status={response.status}")
-        if response.status not in [200, 400, 401]:
-            self._output_error_and_exit(f"Auth request failed: {response.status}", {
-                "url": response.url,
-                "body_preview": response.text[:200]
-            })
-            return
-        self._collect_cookies_from_response(response)
-        try:
-            data = json.loads(response.text)
-        except json.JSONDecodeError as e:
-            self._output_error_and_exit("Failed to parse auth response as JSON", {
-                "error": str(e),
-                "response_preview": response.text[:300]
-            })
-            return
-
-        # Handle both dict and list responses
-        if isinstance(data, list):
-            _log(f"Auth response is a list")
-            if len(data) >= 2 and isinstance(data[0], bool):
-                status = data[0]
-                payload = data[1] if len(data) > 1 else {}
-            else:
-                self._output_error_and_exit("Auth response is unexpected list format", {"data": data})
-                return
-        elif isinstance(data, dict):
-            status = data.get("status")
-            payload = data.get("data", {})
-        else:
-            self._output_error_and_exit("Auth response is neither dict nor list", {
-                "type": type(data).__name__
-            })
-            return
-
-        _log(f"Auth parsed: status={status}, has_captcha={bool(isinstance(payload, dict) and payload.get('captchaHash'))}")
-
-        # SUCCESS - no captcha required
-        if status is True:
-            captcha_hash = payload.get("captchaHash") if isinstance(payload, dict) else None
-            if not captcha_hash:
-                cookies_list = list(self._cookie_index.values())
-                if not cookies_list:
-                    self._output_error_and_exit("Auth succeeded but no cookies collected")
-                    return
-                self._output_success_and_exit(cookies_list)
-                return
-            # Captcha required
-            _log("Captcha required, fetching image")
-            yield self.fetch_captcha_image(captcha_hash, self._gather_cookie_dict())
-            return
-
-        # FAILURE
-        error_info = {"status": status}
-        if isinstance(payload, dict):
-            error_info["message"] = payload.get("message") or payload.get("error")
-        self._output_error_and_exit("Auth failed", error_info)
-
-    def fetch_captcha_image(self, captcha_hash: str, cookies: dict):
-        return scrapy.FormRequest(
-            url=CAPTCHA_IMAGE_URL,
-            formdata={"captchaHash": captcha_hash},
-            headers=self._get_headers(),
-            cookies=cookies,
-            callback=self.parse_captcha_image,
-            meta={'captcha_hash': captcha_hash, 'login_cookies': cookies, 'dont_redirect': True},
-            dont_filter=True
-        )
-
-    def parse_captcha_image(self, response):
-        _log(f"parse_captcha_image: status={response.status}, body_len={len(response.body) if response.body else 0}")
-        if response.status != 200 or not response.body:
-            self._output_error_and_exit("Failed to fetch captcha image", {
-                "status": response.status,
-                "url": CAPTCHA_IMAGE_URL
-            })
-            return
-        self._collect_cookies_from_response(response)
-        captcha_hash = response.meta['captcha_hash']
-        login_cookies = response.meta['login_cookies']
-        b64_image = base64.b64encode(response.body).decode('utf-8')
-        _log("Uploading captcha to Anti-Captcha")
-        try:
-            create_resp = requests.post(
-                CREATE_TASK_URL,
-                json={
-                    "clientKey": ANTICAPTCHA_API_KEY,
-                    "task": {
-                        "type": "ImageToTextTask",
-                        "body": b64_image,
-                        "phrase": False, "case": False, "numeric": False, "math": False,
-                        "minLength": 4, "maxLength": 8
-                    }
-                },
-                timeout=15
-            )
-            create_resp.raise_for_status()
-            create_data = create_resp.json()
-        except Exception as e:
-            self._output_error_and_exit("Anti-Captcha createTask request failed", {"error": str(e)})
-            return
-        if create_data.get('errorId') != 0:
-            self._output_error_and_exit("Anti-Captcha returned error", {
-                "errorId": create_data.get('errorId'),
-                "description": create_data.get('errorDescription')
-            })
-            return
-        task_id = create_data.get('taskId')
-        if not task_id:
-            self._output_error_and_exit("Anti-Captcha response missing taskId")
-            return
-        _log(f"Anti-Captcha task created: {task_id}")
-        poll_start = time.time()
-        while time.time() - poll_start < 45:
-            time.sleep(1.5)
-            try:
-                result_resp = requests.post(
-                    GET_RESULT_URL,
-                    json={"clientKey": ANTICAPTCHA_API_KEY, "taskId": task_id},
-                    timeout=10
-                )
-                result_resp.raise_for_status()
-                result_data = result_resp.json()
-            except Exception:
-                continue
-            if result_data.get('status') == 'ready':
-                captcha_text = result_data.get('solution', {}).get('text', '').strip()
-                if not captcha_text:
-                    self._output_error_and_exit("Anti-Captcha returned empty solution")
-                    return
-                _log(f"Captcha solved")
-                yield self.confirm_captcha(captcha_hash, captcha_text, login_cookies)
-                return
-            if result_data.get('errorId', 0) != 0:
-                self._output_error_and_exit("Anti-Captcha poll error", {
-                    "errorId": result_data.get('errorId')
-                })
-                return
-            if result_data.get('status') == 'processing':
-                continue
-            self._output_error_and_exit("Anti-Captcha unknown status", {"status": result_data.get('status')})
-            return
-        self._output_error_and_exit("Anti-Captcha solution timed out", {"task_id": task_id})
-
-    def confirm_captcha(self, captcha_hash: str, captcha_value: str, cookies: dict):
-        _log("confirm_captcha called")
-        return scrapy.FormRequest(
-            url=CONFIRM_CAPTCHA_URL,
-            formdata={'captchaHash': captcha_hash, 'captchaValue': captcha_value, 'login': LOGIN, 'FORMAT': 'json', 'LANG': 'ru'},
-            headers=self._get_headers(),
-            cookies=cookies,
-            callback=self.after_captcha_confirm,
-            meta={'login_cookies': cookies, 'captcha_hash': captcha_hash, 'dont_redirect': True},
-            dont_filter=True
-        )
-
-    def after_captcha_confirm(self, response):
-        _log(f"after_captcha_confirm: status={response.status}")
-        if response.status != 200:
-            self._output_error_and_exit(f"Captcha confirm failed: {response.status}", {
-                "url": CONFIRM_CAPTCHA_URL
-            })
-            return
-        self._collect_cookies_from_response(response)
-        try:
-            data = json.loads(response.text)
-        except json.JSONDecodeError as e:
-            self._output_error_and_exit("Failed to parse captcha confirm response", {"error": str(e)})
-            return
-        if data.get("status") is not True:
-            self._output_error_and_exit("Captcha confirmation failed", {"status": data.get("status")})
-            return
-        captcha_hash = response.meta['captcha_hash']
-        _log("Captcha confirmed, submitting final auth")
-        yield scrapy.FormRequest(
-            url=AUTH_URL,
-            formdata={'LOGIN': LOGIN, 'PASSWORD': PASSWORD, 'REMEMBER': '0', 'KUNNR': '', 'CAPTCHA': '', 'CAPTCHA_HASH': captcha_hash},
-            headers=self._get_headers(),
-            cookies=response.meta.get('login_cookies', {}),
-            callback=self.parse_final_auth,
-            dont_filter=True,
-            meta={'dont_redirect': True}
-        )
-
-    def parse_final_auth(self, response):
-        _log(f"parse_final_auth: status={response.status}")
-        if response.status != 200:
-            self._output_error_and_exit(f"Final auth failed: {response.status}", {
-                "url": AUTH_URL
-            })
-            return
-        self._collect_cookies_from_response(response)
-        try:
-            data = json.loads(response.text)
-        except json.JSONDecodeError as e:
-            self._output_error_and_exit("Failed to parse final auth response", {"error": str(e)})
-            return
-        if data.get("status") is True:
-            cookies_list = list(self._cookie_index.values())
-            if not cookies_list:
-                self._output_error_and_exit("Final auth succeeded but no cookies collected")
-                return
-            self._output_success_and_exit(cookies_list)
-        else:
-            self._output_error_and_exit("Final auth failed", {"status": data.get("status")})
-
-    def closed(self, reason):
-        """Fallback: if spider closes without outputting anything"""
-        _log(f"Spider closed: reason={reason}, completed={self._completed}")
-        if not self._completed:
-            self._output_error_and_exit("Spider closed without completing", {
-                "reason": reason,
-                "cookies_collected": len(self._cookie_index)
-            })
+def new_session():
+    session = requests.Session()
+    # trust_env stays on: HTTPS_PROXY / NO_PROXY decide the route (see
+    # scripts/dev-cn.sh -- .alatrade.kz is in NO_PROXY).
+    session.headers["User-Agent"] = USER_AGENT
+    session.cookies.set(FINGERPRINT_COOKIE, fingerprint_cookie_value(), domain=HOST, path="/")
+    return session
 
 
-# --- Entry Point ---
-if __name__ == "__main__":
-    _log("=== SCRIPT STARTED ===")
-    
-    # Silence all logs in production mode
-    if not DEBUG_MODE:
-        logging.getLogger("scrapy").setLevel(logging.CRITICAL)
-        logging.getLogger("twisted").setLevel(logging.CRITICAL)
-        logging.getLogger("asyncio").setLevel(logging.CRITICAL)
-        logging.getLogger().setLevel(logging.CRITICAL)
+def _transport_error(step, exc):
+    unreachable = isinstance(exc, (requests.ConnectTimeout, requests.ConnectionError))
+    return AlatradeError(
+        "alatrade_unreachable" if unreachable else "alatrade_timeout",
+        f"etp.alatrade.kz did not answer at {step}: {type(exc).__name__}",
+        retryable=not unreachable,
+        details={"step": step, "proxy": _route()},
+    )
 
-    process = CrawlerProcess({
-        'LOG_ENABLED': DEBUG_MODE,
-        'LOG_LEVEL': 'DEBUG' if DEBUG_MODE else 'CRITICAL',
-        'TELNETCONSOLE_ENABLED': False,
-        'TWISTED_REACTOR': 'twisted.internet.selectreactor.SelectReactor',
-    })
-    _log("Starting CrawlerProcess...")
-    process.crawl(AlatradeAuthSpider)
+
+def _route():
+    """Which way requests went for this host -- for the error message only."""
+    proxies = requests.utils.get_environ_proxies(BASE_URL)
+    proxy = proxies.get("https") or proxies.get("all")
+    if not proxy:
+        return "direct"
+    return "proxy " + proxy.split("@")[-1]
+
+
+def _request(session, method, url, step, **kwargs):
     try:
-        process.start()
-    except Exception as e:
-        _log(f"CrawlerProcess exception: {e}")
-        sys.stderr.write(json.dumps({"error": "CrawlerProcess failed", "details": str(e)}, ensure_ascii=False) + "\n")
+        return session.request(method, url, timeout=TIMEOUT, **kwargs)
+    except requests.RequestException as exc:
+        raise _transport_error(step, exc)
+
+
+def _json(response, step):
+    if response.status_code in (403, 429):
+        raise AlatradeError(
+            "alatrade_blocked",
+            f"Alatrade answered HTTP {response.status_code} at {step}",
+            retryable=response.status_code == 429,
+            details={"step": step, "status": response.status_code, "server": response.headers.get("server")},
+        )
+    try:
+        return response.json()
+    except ValueError:
+        raise AlatradeError(
+            "alatrade_bad_response",
+            f"Alatrade answered non-JSON at {step} (HTTP {response.status_code})",
+            retryable=response.status_code >= 500,
+            details={"step": step, "status": response.status_code, "preview": response.text[:200]},
+        )
+
+
+def solve_captcha(session, captcha_hash, login, api_key):
+    image = _request(
+        session, "POST", CAPTCHA_IMAGE_URL, "captcha_image",
+        data={"captchaHash": captcha_hash}, headers=ajax_headers(),
+    )
+    if image.status_code != 200 or not image.content:
+        raise AlatradeError(
+            "captcha_image_failed", f"Alatrade captcha image HTTP {image.status_code}", retryable=True,
+        )
+    if not api_key:
+        raise AlatradeError(
+            "captcha_required_no_key",
+            "Alatrade asks for a captcha and ANTICAPTCHA_API_KEY is not set",
+        )
+    try:
+        created = requests.post(CREATE_TASK_URL, json={
+            "clientKey": api_key,
+            "task": {
+                "type": "ImageToTextTask",
+                "body": base64.b64encode(image.content).decode("ascii"),
+                "phrase": False, "case": False, "numeric": False, "math": False,
+                "minLength": 4, "maxLength": 8,
+            },
+        }, timeout=(8, 20)).json()
+    except (requests.RequestException, ValueError) as exc:
+        raise AlatradeError("anticaptcha_unavailable", f"anti-captcha createTask failed: {type(exc).__name__}", retryable=True)
+    if created.get("errorId") != 0 or not created.get("taskId"):
+        raise AlatradeError(
+            "anticaptcha_error",
+            f"anti-captcha refused the task: {created.get('errorCode') or created.get('errorDescription') or created.get('errorId')}",
+        )
+    task_id = created["taskId"]
+    deadline = time.monotonic() + CAPTCHA_POLL_SECONDS
+    answer = ""
+    while time.monotonic() < deadline:
+        time.sleep(2)
+        try:
+            result = requests.post(GET_RESULT_URL, json={"clientKey": api_key, "taskId": task_id}, timeout=(8, 15)).json()
+        except (requests.RequestException, ValueError):
+            continue
+        if result.get("errorId"):
+            raise AlatradeError("anticaptcha_error", f"anti-captcha task failed: {result.get('errorCode')}", retryable=True)
+        if result.get("status") == "ready":
+            answer = str((result.get("solution") or {}).get("text") or "").strip()
+            break
+    if not answer:
+        raise AlatradeError("captcha_solve_failed", "anti-captcha gave no answer in time", retryable=True)
+    _log("captcha solved")
+
+    confirm = _request(
+        session, "POST", f"{CONFIRM_CAPTCHA_URL}?{time.time()}", "captcha_confirm",
+        data=build_confirm_captcha_form(captcha_hash, answer, login), headers=ajax_headers(),
+    )
+    body = _json(confirm, "captcha_confirm")
+    if body.get("status") is not True:
+        # Wrong answer: the caller logs in again and gets a fresh captcha.
+        return False
+    return True
+
+
+def login(session, user, password, api_key, kunnr_preference=""):
+    _request(session, "GET", f"{BASE_URL}/", "login_page")
+    captcha_hash, kunnr = "", ""
+    captcha_rounds = 0
+    for _ in range(MAX_CAPTCHA_ROUNDS + 3):
+        response = _request(
+            session, "POST", AUTH_URL, "auth",
+            data=build_auth_form(user, password, captcha_hash, kunnr), headers=ajax_headers(),
+        )
+        verdict = parse_auth_response(_json(response, "auth"))
+        _log(f"auth verdict: {verdict['kind']}")
+        kind = verdict["kind"]
+        if kind == "ok":
+            return
+        if kind == "captcha":
+            if captcha_rounds >= MAX_CAPTCHA_ROUNDS:
+                raise AlatradeError("captcha_solve_failed", "Alatrade kept rejecting the solved captcha", retryable=True)
+            captcha_rounds += 1
+            captcha_hash = verdict["captcha_hash"]
+            if not solve_captcha(session, captcha_hash, user, api_key):
+                captcha_hash = ""  # rejected answer -> ask for a new captcha
+            continue
+        if kind == "client_choice" and not kunnr:
+            kunnr = pick_kunnr(verdict["choices"], kunnr_preference)
+            if kunnr:
+                continue
+        if kind == "two_factor":
+            raise AlatradeError(
+                "alatrade_2fa_required",
+                f"Alatrade account needs a two-factor code, which cannot be automated: {verdict['message']}",
+            )
+        raise AlatradeError("alatrade_login_rejected", f"Alatrade refused the login: {verdict['message']}")
+    raise AlatradeError("alatrade_login_loop", "Alatrade login did not settle", retryable=True)
+
+
+def finish_session(session):
+    """Load "/" once so the site can run its setVkorgInfo hop (303/307) for the
+    new session -- search answers "Нет доступа" until it has."""
+    response = _request(session, "GET", f"{BASE_URL}/", "post_login", allow_redirects=True)
+    hops = [h.headers.get("location") for h in response.history]
+    _log(f"post-login hops: {hops}")
+    return hops
+
+
+def cookie_list(session):
+    out = []
+    for cookie in session.cookies:
+        expires_epoch = int(cookie.expires) if cookie.expires else None
+        out.append({
+            "name": cookie.name,
+            "value": cookie.value,
+            "domain": cookie.domain,
+            "path": cookie.path or "/",
+            # ISO so `new Date(expires)` on the Node side parses it.
+            "expires": datetime.fromtimestamp(expires_epoch, tz=timezone.utc).isoformat() if expires_epoch else None,
+            "expires_epoch": expires_epoch,
+            "max_age": None,
+            "secure": bool(cookie.secure),
+            "http_only": bool(cookie.has_nonstandard_attr("HttpOnly")),
+            "same_site": cookie.get_nonstandard_attr("SameSite"),
+        })
+    return out
+
+
+def main():
+    user = os.getenv("ALATRADE_LOGIN", "").strip()
+    password = os.getenv("ALATRADE_PASSWORD", "").strip()
+    api_key = os.getenv("ANTICAPTCHA_API_KEY", "").strip()
+    if not user or not password:
+        raise AlatradeError("missing_credentials", "ALATRADE_LOGIN or ALATRADE_PASSWORD is not set")
+
+    session = new_session()
+    login(session, user, password, api_key, os.getenv("ALATRADE_KUNNR", ""))
+    finish_session(session)
+    cookies = cookie_list(session)
+    if not any(c["name"] == "ci_sessions" and c["value"] for c in cookies):
+        raise AlatradeError("alatrade_no_session_cookie", "Alatrade login succeeded but set no ci_sessions cookie", retryable=True)
+    return cookies
+
+
+if __name__ == "__main__":
+    try:
+        result = main()
+    except AlatradeError as error:
+        sys.stderr.write(json.dumps(error.payload(), ensure_ascii=False) + "\n")
         sys.stderr.flush()
-        os._exit(1)
-    
-    # Fallback exit
-    if not hasattr(sys, '_completed') or not globals().get('_completed', False):
-        _log("Process ended without completion")
-        sys.stderr.write(json.dumps({"error": "Spider ended without output"}, ensure_ascii=False) + "\n")
-        sys.stderr.flush()
-    os._exit(0)
+        sys.exit(1)
+    except Exception as error:  # a bug, not the vendor
+        sys.stderr.write(json.dumps({
+            "error": "alatrade_auth_crash", "message": f"{type(error).__name__}: {error}",
+            "retryable": False, "details": {},
+        }, ensure_ascii=False) + "\n")
+        sys.exit(1)
+    sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
