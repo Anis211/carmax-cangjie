@@ -53,8 +53,7 @@ public func rosskoCatalog(db: Db, vin: String, includeCategories!: Bool = true, 
     lookupInput.put("auth_session", JsonString(session))
     let vinResult = try {
         withVendorRetries(stopCatalogRetries) { =>
-            callPython(scraper("rossko_vin.py"), deadline: deadlineIn(CATALOG_ATTEMPT_TIMEOUT), stdin: lookupInput,
-                redact: [session])
+            callRossko("rossko_vin.py", deadline: deadlineIn(CATALOG_ATTEMPT_TIMEOUT), stdin: lookupInput)
         }
     } catch (e: VendorError) {
         if (jsonText((e.payload as JsonObject) ?? JsonObject(), "reason") == "vin_not_found") {
@@ -138,8 +137,8 @@ public func rosskoDetails(db: Db, ssd: String, vehicleId: String, catalogId: Str
     meta.put("requestedParentGroupId", if (parentGroupId.trimAscii() == "") { JsonNull() } else { JsonString(parentGroupId.trimAscii()) })
     meta.put("vehicleId", JsonString(vehicleId.trimAscii()))
     meta.put("catalogId", JsonString(catalogId.trimAscii()))
-    withParsedResponse(callPython(scraper("rossko_details.py"), deadline: deadlineIn(PAGE_TIMEOUT), stdin: input,
-        redact: [session, ssd.trimAscii()]), meta, requireText: true)
+    withParsedResponse(callRossko("rossko_details.py", deadline: deadlineIn(PAGE_TIMEOUT), stdin: input), meta,
+        requireText: true)
 }
 
 public func rosskoUnit(db: Db, ssd: String, catalogId: String, unitId: String): JsonObject {
@@ -153,8 +152,8 @@ public func rosskoUnit(db: Db, ssd: String, catalogId: String, unitId: String): 
     let meta = JsonObject()
     meta.put("catalogId", JsonString(catalogId.trimAscii()))
     meta.put("unitId", JsonString(unitId.trimAscii()))
-    withParsedResponse(callPython(scraper("rossko_unit.py"), deadline: deadlineIn(PAGE_TIMEOUT), stdin: input,
-        redact: [session, ssd.trimAscii()]), meta, requireText: false)
+    withParsedResponse(callRossko("rossko_unit.py", deadline: deadlineIn(PAGE_TIMEOUT), stdin: input), meta,
+        requireText: false)
 }
 
 public func rosskoLink(db: Db, partNumber: String, partName!: String = "", candidates!: Array<String> = [],
@@ -267,21 +266,14 @@ public func recognizeVin(db: Db, vin: String, deadline!: MonoTime = deadlineIn(V
     input.put("vin", JsonString(cleanVin))
     input.put("auth_session", JsonString(session))
     onStage("lookup")
-    let stdout = try {
-        runPython(scraper("rossko_vin.py"), deadline: deadline, timeout: VIN_TIMEOUT, stdin: input, redact: [session],
-            maxStdoutBytes: VIN_MAX_STDOUT_BYTES)
+    let document = try {
+        rosskoVinDocument(input, deadline, VIN_TIMEOUT)
     } catch (e: VendorError) {
-        throw VendorError(if (e.code.startsWith("spawn_error")) {
-            "spawn_error"
-        } else if (e.code == "deadline_exceeded") {
-            "timeout"
-        } else {
-            "network_error"
-        }, false)
+        throw VendorError(if (e.code == "deadline_exceeded") { "timeout" } else { "network_error" }, false)
     }
     onStage("parse")
     let envelope = try {
-        parseContract(stdout)
+        parseContract(document.toString())
     } catch (e: VendorError) {
         let reason = jsonText((e.payload as JsonObject) ?? JsonObject(), "reason")
         throw VendorError(if (reason == "vin_not_found") {
@@ -323,7 +315,7 @@ func stopCatalogRetries(error: VendorError): Bool {
 func optionalPage(script: String, input: JsonObject, session: String): JsonValue {
     try {
         let page = withVendorRetries(stopCatalogRetries) { =>
-            callPython(scraper(script), deadline: deadlineIn(CATALOG_ATTEMPT_TIMEOUT), stdin: input, redact: [session])
+            callRossko(script, deadline: deadlineIn(CATALOG_ATTEMPT_TIMEOUT), stdin: input)
         }
         match (page.get("data")) {
             case Some(data) => data
@@ -341,8 +333,11 @@ func scraperWithRetries(script: String, args: Array<String>, attempts: Int64, de
     let secrets = env |> map { pair: (String, String) => pair[1] } |> collectArray
     for (attempt in 1..=attempts) {
         try {
-            return callPython(scraper(script), deadline: deadline, timeout: attemptTimeout, args: args,
-                env: env, redact: secrets)
+            return if (ROSSKO_HTTP_SCRIPTS.contains(script)) {
+                callRossko(script, deadline: deadline, timeout: attemptTimeout, args: args, env: env)
+            } else {
+                callPython(scraper(script), deadline: deadline, timeout: attemptTimeout, args: args, env: env, redact: secrets)
+            }
         } catch (e: VendorError) {
             if (!e.retryable || attempt == attempts) {
                 throw e

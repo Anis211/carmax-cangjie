@@ -128,8 +128,7 @@ func jsonOf(fields: Array<(String, String)>): JsonObject {
 }
 
 func innerResponse(script: String, input: JsonObject, secrets: Array<String>, deadline: MonoTime): JsonObject {
-    let envelope = callPython(scraper(script), deadline: deadline, timeout: SELECTION_ATTEMPT_TIMEOUT, stdin: input,
-        redact: secrets)
+    let envelope = callRossko(script, deadline: deadline, timeout: SELECTION_ATTEMPT_TIMEOUT, stdin: input)
     let raw = jsonText(envelope, "response_text")
     if (raw.trimAscii() == "") {
         throw VendorError("unexpected", false)
