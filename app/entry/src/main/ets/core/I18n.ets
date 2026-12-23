@@ -11,3 +11,7 @@ export function t(text: string, ...values: (Object | null | undefined)[]): strin
   });
   return shown;
 }
+
+export function uiLanguage(): string {
+  return CHINESE_UI ? 'zh' : RUSSIAN;
+}

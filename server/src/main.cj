@@ -49,6 +49,7 @@ func prepare(db: Db): Unit {
 func routes(db: Db, auth: Auth, events: Events, account: Account, maxibot: Maxibot, media: AdminMedia,
     telegram: TelegramBot): Router {
     let router = Router()
+    router.finish = localizeResponse
     auth.register(router)
     account.register(router)
     Images(db).register(router)

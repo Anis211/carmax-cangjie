@@ -152,6 +152,7 @@ func splitPath(path: String): Array<String> {
 
 public class Router {
     let routes = ArrayList<Route>()
+    public var finish: (Request, Response) -> Response = { _, response => response }
 
     public func get(pattern: String, handler: Handler): Unit {
         routes.add(Route("GET", splitPath(pattern), handler))
@@ -192,13 +193,13 @@ public class Router {
     }
 
     func run(handler: Handler, request: Request): Response {
-        try {
+        finish(request, try {
             handler(request)
         } catch (e: ApiError) {
             fail(e.status, e.message, data: e.data)
         } catch (e: Exception) {
             eprintln("${request.method} ${request.path} failed: ${e}")
             fail(500, "internal error")
-        }
+        })
     }
 }

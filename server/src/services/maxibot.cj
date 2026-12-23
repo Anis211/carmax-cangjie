@@ -229,14 +229,14 @@ public class Maxibot {
                 }
             }
         }
-        let response = try {
+        let response = localizeResponse(request, try {
             settle(turn)
         } catch (e: ApiError) {
             fail(e.status, e.message, data: e.data)
         } catch (e: Exception) {
             eprintln("POST ${USER_QUESTION_PATH} failed: ${e}")
             fail(500, "Internal server error")
-        }
+        })
         finished.store(true)
         liveTurns.end(key)
         let payload = try { JsonValue.fromStr(response.body) } catch (_: Exception) { JsonNull() }

@@ -1,4 +1,4 @@
-import { t } from '../core/I18n';
+import { t, uiLanguage } from './I18n';
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { MOCK_TRANSCRIPT, mockRequest } from './MockApi';
@@ -55,7 +55,7 @@ async function send(method: string, path: string, body: Record<string, Object>):
   if (AppStorage.get<boolean>('mockApi')) {
     return mockRequest(method, path, body, token);
   }
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Accept-Language': uiLanguage() };
   if (token !== '') {
     headers['Authorization'] = `Bearer ${token}`;
   }
@@ -100,7 +100,7 @@ export async function postAudio(path: string, body: ArrayBuffer, contentType: st
     return canned;
   }
   const token = AppStorage.get<string>('token') ?? '';
-  const headers: Record<string, string> = { 'Content-Type': contentType };
+  const headers: Record<string, string> = { 'Content-Type': contentType, 'Accept-Language': uiLanguage() };
   if (token !== '') {
     headers['Authorization'] = `Bearer ${token}`;
   }
@@ -216,7 +216,7 @@ export function postStream(path: string, body: Record<string, Object>, timeoutMs
       }
     });
     const token = AppStorage.get<string>('token') ?? '';
-    const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' };
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'Accept-Language': uiLanguage() };
     if (token !== '') {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -260,7 +260,7 @@ export function openStream(path: string, onEvent: (name: string) => void, onEnd:
   client.on('dataEnd', finish);
   client.requestInStream(`${AppStorage.get<string>('serverUrl')}${path}`, {
     method: http.RequestMethod.GET,
-    header: { 'Authorization': `Bearer ${AppStorage.get<string>('token') ?? ''}`, 'Accept': 'text/event-stream' },
+    header: { 'Authorization': `Bearer ${AppStorage.get<string>('token') ?? ''}`, 'Accept': 'text/event-stream', 'Accept-Language': uiLanguage() },
     readTimeout: STREAM_IDLE_MS,
     connectTimeout: TIMEOUT_MS
   }).catch(finish);
@@ -272,7 +272,7 @@ export function openStream(path: string, onEvent: (name: string) => void, onEnd:
 
 export function authHeaders(): Record<string, string> {
   const token = AppStorage.get<string>('token') ?? '';
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { 'Accept-Language': uiLanguage() };
   if (token !== '') {
     headers['Authorization'] = `Bearer ${token}`;
   }
