@@ -49,7 +49,7 @@ class AdminBoardTest {
         let dashboard = workspaceDashboard(db)
         let metrics = objectAt(dashboard.get("metrics"))
         @Expect(jsonScalar(objectAt(metrics.get("inRepair")).get("count")), "2")
-        @Expect(jsonObjects(dashboard.get("suppliers")).size >= 4, true)
+        @Expect(jsonObjects(dashboard.get("suppliers")).size >= 2, true)
         @Expect(jsonObjects(dashboard.get("workers")).size > 0, true)
     }
 

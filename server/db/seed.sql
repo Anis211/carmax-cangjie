@@ -109,9 +109,9 @@ insert into part_order_items (id, part_order_id, part_id, name, brand, article, 
     (1, 1, 'DEMO-PO-1-A', 'Колодки тормозные передние', 'TOYOTA', '04465-33471', 1, 18500, 'rossko',
         now() - interval '1 day', 'received'),
     (2, 1, 'DEMO-PO-1-B', 'Диск тормозной передний', 'BREMBO', '09.A532.11', 2, 22000, 'rossko', null, 'ordered'),
-    (3, 2, 'DEMO-PO-2-A', 'Комплект ТО-60000', 'LEXUS', '04152-YZZA1', 1, 46000, 'shatem',
+    (3, 2, 'DEMO-PO-2-A', 'Комплект ТО-60000', 'LEXUS', '04152-YZZA1', 1, 46000, 'alatrade',
         now() - interval '2 days', 'installed'),
-    (4, 2, 'DEMO-PO-2-B', 'Фильтр салонный угольный', 'MANN', 'CUK-2939', 1, 9800, 'shatem',
+    (4, 2, 'DEMO-PO-2-B', 'Фильтр салонный угольный', 'MANN', 'CUK-2939', 1, 9800, 'alatrade',
         now() - interval '2 days', 'installed'),
     (5, 3, 'DEMO-PO-3-A', 'Фильтр масляный', 'HYUNDAI', '26300-35505', 1, 3200, 'rossko', now(), 'received'),
     (6, 3, 'DEMO-PO-3-B', 'Масло моторное 5W-30 4л', 'SHELL', '550046387', 1, 17800, 'manual', null, 'pending'),
@@ -169,7 +169,7 @@ insert into session_part_proposals (id, session_id, draft_id, local_item_id, par
 insert into session_part_analog_offers (id, proposal_id, rank, brand, article, name, source, price, delivery_label) values
     (1, 2, 1, 'BREMBO', '09.A532.11', 'Диск тормозной передний вентилируемый', 'rossko', 22000, '1-2 дня'),
     (2, 2, 2, 'TRW', 'DF4381', 'Диск тормозной передний', 'rossko', 18400, '2-3 дня'),
-    (3, 2, 3, 'NIBK', 'RN1284', 'Диск тормозной передний', 'shatem', 15900, '3-5 дней'),
+    (3, 2, 3, 'NIBK', 'RN1284', 'Диск тормозной передний', 'alatrade', 15900, '3-5 дней'),
     (4, 3, 1, 'DENSO', 'DSN-2210', 'Датчик износа тормозных колодок', 'rossko', 7400, '1-2 дня');
 update session_part_proposals set selected_offer_id = 4 where id = 3;
 

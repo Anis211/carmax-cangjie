@@ -75,12 +75,6 @@ class RetailMarginTest {
         @Expect(reverseRetailMargin(3700.0).getOrThrow() > 2453.0, true)
         @Expect(reverseRetailMargin(3625.65).isNone(), true)
         @Expect(reverseRetailMargin(0.0).isNone(), true)
-        @Expect(sourcePriceFactor(" Autotrade "), 0.93)
-        @Expect(sourcePriceFactor("rossko"), 1.0)
-        @Expect(factoredRetail(12000.0, 1.0)[0], 16800.0)
-        @Expect(factoredRetail(12000.0, 0.93)[0], 15700.0)
-        @Expect(factoredRetail(12000.0, 0.93)[1], 11160.0)
-        @Expect(factoredRetail(0.0, 0.93)[0], 0.0)
     }
 }
 
@@ -91,8 +85,8 @@ class AnalogRankingTest {
         let ranked = rankSessionAnalogOffers([
             stocked("rossko", "Bosch", " 0 986-494-590 ", 22000.0, 2, "2026-08-03"),
             stocked("alatrade", " BOSCH ", "0986494590", 20000.0, 5, "2026-08-02"),
-            stocked("shatem", "ATE", "A-1", 0.0, 5, "2026-08-01"),
-            stocked("autotrade", "TRW", "T-1", 18000.0, 0, "2026-08-01")])
+            stocked("alatrade", "ATE", "A-1", 0.0, 5, "2026-08-01"),
+            stocked("rossko", "TRW", "T-1", 18000.0, 0, "2026-08-01")])
         @Expect(ranked.size, 1)
         @Expect(ranked[0].brand, "BOSCH")
         @Expect(ranked[0].article, "0986494590")
@@ -135,18 +129,6 @@ class AnalogRankingTest {
 @Test
 class VendorOfferNormalizationTest {
     @TestCase
-    func normalizesAutotradeObjectItemsAndStockCollections(): Unit {
-        let result = mapAutotradeOffers(JsonValue.fromStr("{\"items\": {\"first\": {\"article\": \"54812-1G100\", \"brand\": \"HYUNDAI\", \"name\": \"Stabilizer bushing\", \"price\": 4100, \"stocks\": {\"astana\": {\"name\": \"Астана\", \"quantity\": 3, \"delivery\": \"2026-07-23\"}, \"transit\": {\"name\": \"Transit warehouse\", \"price\": 3900, \"delivery\": \"2026-07-29\"}}}}}"),
-            "548121G100")
-        @Expect(result.analogs.size, 1)
-        @Expect(result.analogs[0].source, "autotrade")
-        @Expect(result.analogs[0].isOriginal, true)
-        @Expect(result.analogs[0].stocks.size, 2)
-        @Expect(result.analogs[0].stocks[1].deliveryStart, "2026-07-29")
-        @Expect(numeric(result.analogs[0].stocks[0].partPrice), 4100.0)
-    }
-
-    @TestCase
     func surfacesAStockedRosskoOemBesideItsAnalogs(): Unit {
         let result = mapRosskoOffers(json("{\"products\": [{\"id\": \"oem-1\", \"article\": \"54812-1G100\", \"brand\": \"HYUNDAI\", \"name\": \"Original bushing\", \"stocks\": [{\"basePrice\": 8000, \"name\": \"Астана\", \"tariffDeliveryTimingWithTimezone\": {\"start\": \"2026-07-22\", \"end\": \"2026-07-22\"}}]}], \"analogs\": [{\"article\": \"CVKH-88\", \"brand\": \"CTR\", \"name\": \"Bushing analog\", \"stocks\": [{\"basePrice\": 3500, \"name\": \"Transit\", \"tariffDeliveryTimingWithTimezone\": {\"start\": \"2026-07-28\", \"end\": \"2026-07-30\"}}]}]}"),
             "548121G100")
@@ -154,16 +136,6 @@ class VendorOfferNormalizationTest {
         @Expect(result.analogs.size, 2)
         @Expect(result.analogs[0].isOriginal, true)
         @Expect(result.analogs[1].isOriginal, false)
-    }
-
-    @TestCase
-    func keepsShatemOriginalPricesAndFutureAnalogPrices(): Unit {
-        let result = mapShatemOffers(json("{\"selected_part\": {\"partId\": 10, \"article\": \"54812-1G100\", \"tradeMark\": \"HYUNDAI\"}, \"original_prices\": [{\"partInfo\": {\"id\": 10, \"article\": \"54812-1G100\", \"tradeMarkName\": \"HYUNDAI\", \"description\": \"Original bushing\"}, \"prices\": [{\"price\": 7600, \"city\": \"Астана\", \"deliveryDate\": \"2026-07-24\"}]}], \"analogs\": [{\"article\": \"SB-100\", \"brand\": \"FEBEST\", \"name\": \"Bushing analog\", \"price\": 2800, \"city\": \"Астана\", \"deliveryDate\": \"2026-08-01\"}]}"),
-            "54812-1G100")
-        @Expect(result.analogs.size, 2)
-        @Expect(result.analogs[0].isOriginal, true)
-        @Expect(result.analogs[0].brand, "HYUNDAI")
-        @Expect(result.analogs[1].stocks[0].deliveryStart, "2026-08-01")
     }
 
     @TestCase
@@ -191,11 +163,11 @@ class VendorOfferNormalizationTest {
     @TestCase
     func mergesOnePartFromTwoVendorsIntoOneChoice(): Unit {
         let rossko = stocked("rossko", "CTR", "CVKH-88", 3500.0, 1, "2026-08-01")
-        let shatem = stocked("shatem", "ctr", "cvkh-88", 3400.0, 2, "2026-08-02")
+        let alatrade = stocked("alatrade", "ctr", "cvkh-88", 3400.0, 2, "2026-08-02")
         let merged = mergeOfferResults([VendorResult(None, ArrayList<VendorOffer>([rossko])),
-            VendorResult(None, ArrayList<VendorOffer>([shatem]))])
+            VendorResult(None, ArrayList<VendorOffer>([alatrade]))])
         @Expect(merged.analogs.size, 1)
-        @Expect(merged.analogs[0].sources.toArray(), ["rossko", "shatem"])
+        @Expect(merged.analogs[0].sources.toArray(), ["rossko", "alatrade"])
         @Expect(merged.analogs[0].stocks.size, 2)
     }
 
@@ -255,7 +227,7 @@ class VendorBreakerTest {
 
     @TestCase
     func sharesOneBreakerPerVendorAndIgnoresDeadlineAborts(): Unit {
-        @Expect(refEq(vendorBreaker("shatem"), vendorBreaker("shatem")), true)
+        @Expect(refEq(vendorBreaker("alatrade"), vendorBreaker("alatrade")), true)
         let breaker = vendorBreaker("deadline-test")
         for (_ in 0..5) {
             try {
@@ -277,7 +249,7 @@ class VendorRetryTest {
         @Expect(isRetryableVendorError(VendorError("auth_expired", true)), true)
         @Expect(isRetryableVendorError(VendorError("nonzero_exit", true)), true)
         @Expect(isRetryableVendorError(VendorError("circuit_open", false)), false)
-        @Expect(isRetryableVendorError(VendorError("selection_failed", false)), false)
+        @Expect(isRetryableVendorError(VendorError("invalid_part_number", true)), false)
         @Expect(isRetryableVendorError(VendorError("blocked", true, diagnostic: "ddos-guard")), false)
         @Expect(isRetryableVendorError(VendorError("login_failed", false)), false)
     }
@@ -337,9 +309,7 @@ class VendorFanOutTest {
         File.writeTo("${dir}/calls", Array<Byte>())
         let answers = [("rossko_link", "{\"ok\": true, \"products\": [{\"id\": 1, \"article\": \"0446533471\", \"brand\": \"TOYOTA\", \"stocks\": [{\"basePrice\": 30000, \"name\": \"Астана\"}]}], \"analogs\": []}"),
             ("rossko_analogs", "{\"ok\": true, \"analogs\": [{\"article\": \"GDB3425\", \"brand\": \"TRW\", \"stocks\": [{\"basePrice\": 12000, \"name\": \"Астана\"}]}]}"),
-            ("alatrade_analogs", "[{\"PIN\": \"GDB3425\", \"BRAND\": \"TRW\", \"NAME\": \"Колодки\", \"PRICER1\": \"11 500\", \"SNAME\": \"Алматы\"}]"),
-            ("shatem_part_selector", "{\"error\": \"car not supported\"}"),
-            ("autotrade_json", "{\"items\": []}")]
+            ("alatrade_analogs", "[{\"PIN\": \"GDB3425\", \"BRAND\": \"TRW\", \"NAME\": \"Колодки\", \"PRICER1\": \"11 500\", \"SNAME\": \"Алматы\"}]")]
         for ((script, stdout) in answers) {
             File.writeTo("${dir}/${script}.stdout", stdout.toArray())
         }
@@ -347,11 +317,9 @@ class VendorFanOutTest {
         setVariable("FAKE_PYTHON_DIR", dir)
         let db = Db(getVariable("TEST_DATABASE_URL") ?? "postgresql://carmax:carmax@localhost:5432/carmax_cj_test")
         db.exec("set client_min_messages = warning; create schema if not exists parts_test; set search_path to parts_test; ${String.fromUtf8(File.readFrom("db/schema.sql"))}")
-        db.exec("truncate rossko_auth, shatem_auth, alatrade, autotrade_auth")
+        db.exec("truncate rossko_auth, alatrade")
         db.exec("insert into rossko_auth (auth_value, auth_expires) values ('K-live', now() + interval '1 day')")
         db.exec("insert into alatrade (ci_session_value, ci_session_expires) values ('ci-live', now() + interval '1 day')")
-        db.exec("insert into shatem_auth (antiforgery_value, antiforgery_expires, x_access_token_value, x_access_token_expires, x_refresh_token_value, x_refresh_token_expires) values ('af', now() + interval '1 day', 'acc', now() + interval '1 day', 'ref', now() + interval '1 day')")
-        db.exec("insert into autotrade_auth (cookie_jar_value, cookie_jar_expires) values ('{\"sessid\": \"s1\"}', now() + interval '1 day')")
         let merged = try {
             fetchVendorOffers(db, "0446533471", "колодки тормозные")
         } finally {
@@ -363,9 +331,6 @@ class VendorFanOutTest {
         let calls = String.fromUtf8(File.readFrom("${dir}/calls"))
         @Expect(calls.contains("rossko_link"), true)
         @Expect(calls.contains("ci-live"), true)
-        @Expect(calls.contains("shatem_part_selector"), true)
-        @Expect(calls.contains("autotrade_json"), true)
-        @Expect(calls.contains("shatem_analogs"), false)
         let ranked = rankSessionAnalogOffers(merged.analogs)
         @Expect(ranked[0].brand, "TRW")
         @Expect(ranked[0].vendorPrice, 11500.0)
@@ -398,7 +363,7 @@ class OfferUnionTest {
     @TestCase
     func keepsWhatTheCustomerReadAndMakesRoomForNewOffers(): Unit {
         let prior = ["A1", "B2", "C3", "D4"] |> map { a: String => stocked("rossko", "BR${a}", a, 1000.0, 1, "2026-08-01") } |> collectArray
-        let again = stocked("shatem", "BRA1", "A1", 900.0, 2, "2026-08-02")
+        let again = stocked("alatrade", "BRA1", "A1", 900.0, 2, "2026-08-02")
         again.name = "другое имя"
         let fresh = [stocked("rossko", "NEW", "X9", 1000.0, 1, "2026-08-01"), again]
         let union = unionProgressiveOffers(prior, fresh, pageSize: 3)
@@ -429,7 +394,7 @@ class VendorOfferCacheTest {
         @Expect((offer.brand, offer.article, offer.source, offer.stocks[0].place, offer.stocks[0].deliveryStart) ==
             ("TRW", "GDB3425", "rossko", "Astana", "2026-08-01"), true)
         @Expect(rankSessionAnalogOffers(served.analogs)[0].vendorPrice, 12000.0)
-        @Expect(withOfferCacheFallback(db, "shatem", "0446533471", failed).failed, true)
+        @Expect(withOfferCacheFallback(db, "alatrade", "0446533471", failed).failed, true)
         @Expect(writeVendorOfferCache(db, "rossko", "0446533471", VendorResult(None, ArrayList<VendorOffer>())), false)
         @Expect(db.json("select count(*) from ai_cache where key like 'offers:%' and expires_at < now() + interval '11 minutes'", []).asInt().getValue(), 1)
     }

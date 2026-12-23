@@ -53,7 +53,7 @@ export function errorText(e: Object): string {
 }
 
 const VENDOR_LABELS: Map<string, string> = new Map<string, string>([
-  ['rossko', 'Rossko'], ['alatrade', 'Alatrade'], ['shatem', 'Shatem'], ['autotrade', 'Autotrade']
+  ['rossko', 'Rossko'], ['alatrade', 'Alatrade']
 ]);
 const ORDER_STATE_LABELS: Map<string, string> = new Map<string, string>([
   ['pending', t('Запрос · не закуплено')], ['ordered', t('Заказано у поставщика')], ['in_transit', t('В пути')],

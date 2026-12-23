@@ -12,7 +12,6 @@ const VENDOR_MIN_SAMPLES = 10
 const VENDOR_CONSECUTIVE_FAILURES = 3
 let STATS_WINDOW = Duration.minute
 let VENDOR_COOLDOWN = Duration.second * 30
-let SHATEM_COOLDOWN = Duration.minute
 
 public enum CircuitState {
     | Closed | Open | HalfOpen
@@ -167,7 +166,7 @@ public func vendorBreaker(name: String): CircuitBreaker {
         if (let Some(existing) <- vendorBreakers.get(name)) {
             return existing
         }
-        let created = CircuitBreaker(name, cooldown: if (name == "shatem") { SHATEM_COOLDOWN } else { VENDOR_COOLDOWN },
+        let created = CircuitBreaker(name, cooldown: VENDOR_COOLDOWN,
             failureThreshold: VENDOR_FAILURE_RATE, minSamples: VENDOR_MIN_SAMPLES,
             consecutiveFailureThreshold: VENDOR_CONSECUTIVE_FAILURES)
         vendorBreakers[name] = created

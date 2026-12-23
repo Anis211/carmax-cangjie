@@ -246,7 +246,7 @@ class AnalogGuardTest {
             o.article = article
             o
         }
-        let (source, candidates) = selectPhase10OfferCandidates([offer("shatem", "FEBEST", "0182"), offer("rossko", "CTR", "CKKK-45"),
+        let (source, candidates) = selectPhase10OfferCandidates([offer("alatrade", "FEBEST", "0182"), offer("rossko", "CTR", "CKKK-45"),
             offer("rossko", "KIA", "58101-1GA00"), offer("alatrade", "ctr", "ckkk 45")], ANALOG_OEM)
         @Expect(source, "all_vendors")
         @Expect(candidates.toArray() |> map { c: AnalogCandidate => c.brandName } |> collectArray, ["CTR", "FEBEST"])

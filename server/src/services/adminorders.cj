@@ -585,8 +585,7 @@ let PAYMENT_STATE_LABELS = HashMap<String, String>([("unpaid", "Не оплач�
     ("paid", "Оплачено"), ("visit", "В счёте ремонта")])
 let LINE_STATUS_LABELS = HashMap<String, String>([("pending", "Запрос · не закуплено"), ("ordered", "Заказано у поставщика"),
     ("shipped", "В пути"), ("received", "Получено"), ("installed", "Установлено")])
-let VENDOR_LABELS = HashMap<String, String>([("rossko", "Rossko"), ("alatrade", "Alatrade"), ("shatem", "Shatem"),
-    ("autotrade", "Autotrade")])
+let VENDOR_LABELS = HashMap<String, String>([("rossko", "Rossko"), ("alatrade", "Alatrade")])
 
 public func vendorLabel(source: String): String {
     let key = source.trimAscii().toAsciiLower()

@@ -29,8 +29,7 @@ func offerOf(source: String, brand: String, article: String, name: String): Vend
 func padsOffers(): MergedOffers {
     MergedOffers(OriginalPart("Колодки тормозные", "TOYOTA", "NSIN1", PADS_OEM), ArrayList<VendorOffer>([
         offerOf("rossko", "TOYOTA", PADS_OEM, "Колодки тормозные передние"), offerOf("rossko", "TRW", "GDB3425", "Колодки тормозные передние"),
-        offerOf("alatrade", "BOSCH", "B-1", "Колодки тормозные задние"), offerOf("shatem", "FEBI", "F-1", "Колодки"),
-        offerOf("shatem", "FEBI", "F-1", "Колодки дисковые передние FEBI оригинальное качество"),
+        offerOf("alatrade", "BOSCH", "B-1", "Колодки тормозные задние"), offerOf("alatrade", "FEBI", "F-1", "Колодки дисковые передние FEBI оригинальное качество"),
         offerOf("rossko", "LPR", "L-9", "Пружина колодки передней")]), 0, HashMap<String, Int64>())
 }
 

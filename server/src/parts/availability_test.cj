@@ -40,13 +40,13 @@ class WarehouseAvailabilityTest {
         @Expect(inStock.rows[0].get("price")?.toString(), Some("18500.000000"))
         let noStock = padSet("TOYOTA", [])
         noStock.stocks.add(Stock())
-        @Expect(classifyVendorResult(answered("shatem", [noStock])).status.code(), "known_no_stock")
-        @Expect(classifyVendorResult(answered("alatrade", [])).status.code(), "not_carried")
-        let failed = classifyVendorResult(unreachable("autotrade"))
+        @Expect(classifyVendorResult(answered("alatrade", [noStock])).status.code(), "known_no_stock")
+        @Expect(classifyVendorResult(answered("rossko", [])).status.code(), "not_carried")
+        let failed = classifyVendorResult(unreachable("alatrade"))
         @Expect(failed.status.code(), "unreachable")
         @Expect(failed.reason, Some("timeout"))
         @Expect(failed.status.isConclusive(), false)
-        @Expect(classifyVendorResult(VendorScan("shatem", VendorResult(None, ArrayList<VendorOffer>()), reason: "not_queried")).status.code(),
+        @Expect(classifyVendorResult(VendorScan("rossko", VendorResult(None, ArrayList<VendorOffer>()), reason: "not_queried")).status.code(),
             "not_queried")
         let rows = classifyVendorResult(answered("rossko", [padSet("TOYOTA", [(1.0, "Астана"), (2.0, "Алматы")])])).rows
         @Expect(rows.toArray() |> map { row: JsonObject => jsonText(row, "warehouse") } |> collectArray, ["Астана", "Алматы"])
@@ -56,14 +56,13 @@ class WarehouseAvailabilityTest {
     func splitsAstanaStockAndReportsCoverage(): Unit {
         let report = buildAvailabilityReport("04465-02220", ArrayList<VendorScan>([
             answered("rossko", [padSet("TOYOTA", [(18500.0, "Астана")])]),
-            answered("alatrade", [padSet("SANGSIN", [(9200.0, "Алматы")])]),
-            answered("shatem", []), unreachable("autotrade")]))
+            answered("alatrade", [padSet("SANGSIN", [(9200.0, "Алматы")])])]))
         @Expect(report.foundHere, true)
         @Expect(report.here.toArray() |> map { row: JsonObject => jsonText(row, "vendor") } |> collectArray, ["rossko"])
         @Expect(report.elsewhere.toArray() |> map { row: JsonObject => jsonText(row, "vendor") } |> collectArray, ["alatrade"])
         let json = report.toJson()
         @Expect(json.get("cheapest")?.toString(), Some("9200.000000"))
-        @Expect(json.get("coverage")?.toString(), Some(JsonValue.fromStr("{\"queried\":4,\"answered\":3,\"unreachable\":1,\"withStock\":2}").toString()))
+        @Expect(json.get("coverage")?.toString(), Some(JsonValue.fromStr("{\"queried\":2,\"answered\":2,\"unreachable\":0,\"withStock\":2}").toString()))
         let almaty = buildAvailabilityReport("X", ArrayList<VendorScan>([answered("alatrade", [padSet("X", [(5.0, "Алматы")])])]))
         @Expect(almaty.found, true)
         @Expect(almaty.foundHere, false)

@@ -247,11 +247,7 @@ public func supplierStatus(db: Db): JsonValue {
         "(select last_refreshed from rossko_auth order by updated_at desc limit 1) as refreshed, " +
         "exists (select 1 from rossko_auth) as known union all select 'alatrade', (select ci_session_expires from alatrade " +
         "order by updated_at desc limit 1), (select updated_at from alatrade order by updated_at desc limit 1), " +
-        "exists (select 1 from alatrade) union all select 'shatem', (select x_access_token_expires from shatem_auth " +
-        "order by updated_at desc limit 1), (select last_refreshed from shatem_auth order by updated_at desc limit 1), " +
-        "exists (select 1 from shatem_auth) union all select 'autotrade', (select cookie_jar_expires from autotrade_auth " +
-        "order by updated_at desc limit 1), (select last_refreshed from autotrade_auth order by updated_at desc limit 1), " +
-        "exists (select 1 from autotrade_auth)) " +
+        "exists (select 1 from alatrade)) " +
         "select coalesce(jsonb_agg(jsonb_build_object('code', s.code, 'linesToday', coalesce(l.lines, 0), " +
         "'session', jsonb_build_object('state', case when not coalesce(s.known, false) then 'none' when s.expires is null " +
         "then 'unknown' when s.expires > now() then 'active' else 'expired' end, 'expiresAt', s.expires, " +

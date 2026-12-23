@@ -54,7 +54,7 @@ class FakePython {
 func vendorTestDb(): Db {
     let db = Db(getVariable("TEST_DATABASE_URL") ?? VENDOR_TEST_DATABASE_URL)
     db.exec("set client_min_messages = warning; create schema if not exists vendor_test; set search_path to vendor_test; ${String.fromUtf8(File.readFrom("db/schema.sql"))}")
-    db.exec("truncate rossko_auth, shatem_auth, alatrade, autotrade_auth")
+    db.exec("truncate rossko_auth, alatrade")
     db
 }
 

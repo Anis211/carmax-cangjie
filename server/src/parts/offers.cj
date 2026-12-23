@@ -8,7 +8,7 @@ import std.unicode.*
 import stdx.encoding.json.*
 import carmax_server.util.*
 
-public let VENDOR_PRIORITY = ["rossko", "alatrade", "shatem", "autotrade"]
+public let VENDOR_PRIORITY = ["rossko", "alatrade"]
 public const MAX_MATCHES = 5
 const DEFAULT_CURRENCY = "KZT"
 const UNKNOWN_SOURCE = "unknown"
@@ -145,85 +145,6 @@ public func mapAlatradeOffers(payload: JsonValue, requestedArticle: String): Ven
         stock.deliveryStart = jsonScalar(first(item, ["DLVDT", "deliveryDate"]))
         stock.deliveryEnd = stock.deliveryStart
         offer.stocks.add(stock)
-        analogs.add(offer)
-    }
-    VendorResult(None, analogs)
-}
-
-public func mapShatemOffers(payload: JsonObject, requestedArticle: String): VendorResult {
-    let requested = normalizeArticle(requestedArticle)
-    let selected = (payload.get("selected_part") ?? JsonNull()) as JsonObject
-    let rows = flattenShatemPrices(payload.get("original_prices"), selected, true)
-    rows.add(all: flattenShatemPrices(payload.get("analogs"), selected, false))
-    let analogs = ArrayList<VendorOffer>()
-    for ((item, info, original) in rows) {
-        let offer = VendorOffer()
-        offer.source = "shatem"
-        offer.article = jsonScalar(item.get("article"))
-        offer.isOriginal = original || normalizeArticle(offer.article) == requested
-        offer.originalId = first(item, ["guid"]) ?? first(info, ["id"]) ?? JsonNull()
-        offer.brand = jsonScalar(first(item, ["brand"]) ?? first(info, ["tradeMarkName"]))
-        offer.name = jsonScalar(first(item, ["name"]) ?? first(info, ["description", "descriptionFormatted"]))
-        offer.guid = jsonScalar(first(item, ["guid"]) ?? first(info, ["id"]))
-        offer.pictures = pictureList(item.get("pictures"))
-        let stock = Stock()
-        stock.partPrice = numberOrValue(item.get("price"))
-        stock.place = jsonScalar(first(item, ["city", "location"]))
-        stock.currency = jsonScalar(first(item, ["currency", "currencyCode"])) |> orDefault(DEFAULT_CURRENCY)
-        stock.availability = item.get("availability") ?? JsonNull()
-        stock.inventory = item.get("inventory") ?? JsonNull()
-        stock.location = jsonScalar(item.get("location"))
-        let dates = match (item.get("deliveryInfo")) {
-            case Some(delivery: JsonObject) => jsonObjects(delivery.get("deliveryDateTimes"))
-            case _ => ArrayList<JsonObject>()
-        }
-        stock.deliveryStart = jsonScalar(first(item, ["deliveryDate"]) ??
-            (if (dates.isEmpty()) { None } else { dates[0].get("deliveryDate") }))
-        stock.deliveryEnd = jsonScalar(first(item, ["deliveryEndDate"]) ??
-            (if (dates.isEmpty()) { None } else { dates[dates.size - 1].get("deliveryDate") }))
-        offer.stocks.add(stock)
-        analogs.add(offer)
-    }
-    VendorResult(None, analogs)
-}
-
-public func mapAutotradeOffers(payload: JsonValue, requestedArticle: String): VendorResult {
-    let requested = normalizeArticle(requestedArticle)
-    let container = match (payload) {
-        case object: JsonObject =>
-            let result = object.get("result")
-            let nestedItems = match (result) {
-                case Some(found: JsonObject) => found.get("items")
-                case _ => None<JsonValue>
-            }
-            first(object, ["items"]) ?? nestedItems ?? first(object, ["result", "data"]) ?? payload
-        case _ => payload
-    }
-    let analogs = ArrayList<VendorOffer>()
-    for ((itemKey, value) in keyedCollection(container)) {
-        let item = (value as JsonObject) ?? continue
-        let article = first(item, ["article", "Article", "number", "partNumber"]).map { found: JsonValue => jsonScalar(found) } ?? itemKey ?? ""
-        let offer = VendorOffer()
-        offer.source = "autotrade"
-        offer.article = article
-        offer.isOriginal = normalizeArticle(article) == requested
-        offer.originalId = first(item, ["id", "guid"]) ?? JsonString(article)
-        offer.brand = jsonScalar(first(item, ["brand", "brand_name", "Brand"]))
-        offer.name = jsonScalar(first(item, ["name", "description"]))
-        offer.guid = jsonScalar(first(item, ["id", "guid"]))
-        offer.pictures = pictureList(first(item, ["images", "pictures"]))
-        for ((stockKey, stockValue) in keyedCollection(first(item, ["stocks", "stock", "warehouses", "offers", "prices"]) ?? JsonNull())) {
-            let source = (stockValue as JsonObject) ?? JsonObject()
-            let stock = Stock()
-            stock.partPrice = numberOrValue(first(source, ["price", "partPrice", "cost"]) ?? item.get("price"))
-            stock.place = first(source, ["name", "place", "city", "warehouse"]).map { found: JsonValue => jsonScalar(found) } ?? stockKey ?? ""
-            stock.currency = jsonScalar(first(source, ["currency"]) ?? item.get("currency")) |> orDefault(DEFAULT_CURRENCY)
-            stock.availability = first(source, ["availability", "quantity", "count", "stock"]) ?? JsonNull()
-            let delivery = (source.get("delivery") ?? JsonNull()) as JsonObject
-            stock.deliveryStart = jsonScalar(delivery?.get("start") ?? first(source, ["deliveryDate", "delivery", "date"]))
-            stock.deliveryEnd = jsonScalar(delivery?.get("end") ?? first(source, ["deliveryEnd", "deliveryDate", "delivery", "date"]))
-            offer.stocks.add(stock)
-        }
         analogs.add(offer)
     }
     VendorResult(None, analogs)
@@ -567,29 +488,6 @@ func rosskoOffer(item: JsonObject, original: Bool): VendorOffer {
         offer.stocks.add(stock)
     }
     offer
-}
-
-func flattenShatemPrices(rows: ?JsonValue, selected: ?JsonObject, original: Bool): ArrayList<(JsonObject, ?JsonObject, Bool)> {
-    let flat = ArrayList<(JsonObject, ?JsonObject, Bool)>()
-    for (row in collectionValues(rows)) {
-        let info = match (row.get("partInfo")) {
-            case Some(found: JsonObject) => Some(found)
-            case _ => selected
-        }
-        var prices = collectionValues(row.get("prices"))
-        if (prices.isEmpty() && (first(row, ["price"]).isSome() || jsonTruthy(row.get("deliveryDate")))) {
-            prices = ArrayList<JsonObject>([row])
-        }
-        for (price in prices) {
-            let item = jsonCopy(price)
-            item.put("article", first(row, ["article"]) ?? first(info, ["article", "itemNumber"]) ?? first(selected, ["article"]) ?? JsonNull())
-            item.put("brand", first(row, ["brand"]) ?? first(info, ["tradeMarkName", "tradeMark"]) ?? first(selected, ["tradeMark"]) ?? JsonNull())
-            item.put("name", first(row, ["name"]) ?? first(info, ["description", "descriptionFormatted"]) ?? JsonString(""))
-            item.put("guid", first(row, ["guid"]) ?? first(info, ["id"]) ?? first(selected, ["partId"]) ?? JsonNull())
-            flat.add((item, info, original))
-        }
-    }
-    flat
 }
 
 public func copyOffer(source: VendorOffer): VendorOffer {

@@ -531,28 +531,6 @@ create table if not exists alatrade (
     updated_at timestamptz not null default now()
 );
 
-create table if not exists autotrade_auth (
-    id integer generated always as identity primary key,
-    cookie_jar_value text not null default '',
-    cookie_jar_expires timestamptz,
-    last_refreshed timestamptz not null default now(),
-    created_at timestamptz not null default now(),
-    updated_at timestamptz not null default now()
-);
-
-create table if not exists shatem_auth (
-    id integer generated always as identity primary key,
-    antiforgery_value text not null default '',
-    antiforgery_expires timestamptz,
-    x_access_token_value text not null default '',
-    x_access_token_expires timestamptz,
-    x_refresh_token_value text not null default '',
-    x_refresh_token_expires timestamptz,
-    last_refreshed timestamptz not null default now(),
-    created_at timestamptz not null default now(),
-    updated_at timestamptz not null default now()
-);
-
 create table if not exists ai_cache (
     key text primary key,
     value jsonb not null,

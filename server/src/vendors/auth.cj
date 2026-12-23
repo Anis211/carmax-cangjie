@@ -11,7 +11,6 @@ public let AUTH_REFRESH_BUDGET = Duration.minute
 let BLOCKED_COOLDOWN = Duration.minute * 5
 let TRANSIENT_COOLDOWN = Duration.minute
 const STILL_VALID = "> now() + interval '1 hour'"
-const SHATEM_ANTIFORGERY = ".AspNetCore.Antiforgery.VyLW6ORzMgk"
 const FORBIDDEN_STATUS = 403
 let UNREACHABLE_MARKERS = ["timed out", "timeout", "responseneverreceived", "connectionlost", "connection lost",
     "econnrefused", "enotfound", "deadline_exceeded", "network"]
@@ -28,16 +27,9 @@ struct Login {
 let ROSSKO_LOGIN = Login("rossko", "rossko_auth.py", 3_030_201, 3, Duration.second * 45, Duration.second * 2, true)
 let ALATRADE_LOGIN = Login("alatrade", "alatrade_auth.py", 3_030_202, 2, Duration.second * 120,
     Duration.millisecond * 1500, false)
-let SHATEM_LOGIN = Login("shatem", "shatem_auth.py", 3_030_203, 3, Duration.second * 30, Duration.second * 2, true)
-let AUTOTRADE_LOGIN = Login("autotrade", "autotrade_auth.py", 3_030_204, 3, Duration.second * 30,
-    Duration.second * 2, true)
 
 let pausedLogins = HashMap<String, (MonoTime, VendorError)>()
 let pausedLock = Mutex()
-
-public struct ShatemAuth {
-    ShatemAuth(public let antiforgery: String, public let accessToken: String, public let refreshToken: String) {}
-}
 
 public struct AlatradeAuth {
     AlatradeAuth(public let ci: String, public let rem: String) {}
@@ -63,33 +55,6 @@ public func rosskoAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration = 
     auth
 }
 
-public func shatemAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration = AUTH_REFRESH_BUDGET): ShatemAuth {
-    if (!forceRefresh) {
-        if (let Some(cached) <- cachedSession(db,
-            "select json_build_object('antiforgery', antiforgery_value, 'access', x_access_token_value, 'refresh', x_refresh_token_value)::text " +
-                "from (select * from shatem_auth order by id limit 1) a where antiforgery_value <> '' and x_access_token_value <> '' and x_refresh_token_value <> '' " +
-                "and antiforgery_expires ${STILL_VALID} and x_access_token_expires ${STILL_VALID} and x_refresh_token_expires ${STILL_VALID}")) {
-            let fields = objectOf(cached)
-            return ShatemAuth(jsonText(fields, "antiforgery"), jsonText(fields, "access"), jsonText(fields, "refresh"))
-        }
-    }
-    let cookies = runLogin(SHATEM_LOGIN, budget, shatemProxyEnv()) { stdout: String => cookieList(stdout) }
-    let antiforgery = cookieNamed(cookies, SHATEM_ANTIFORGERY)
-    let access = cookieNamed(cookies, "X-Access-Token")
-    let refresh = cookieNamed(cookies, "X-Refresh-Token")
-    if (cookieValue(antiforgery) == "" || cookieValue(access) == "" || cookieValue(refresh) == "") {
-        throw VendorError("shatem_auth_missing_cookies", true)
-    }
-    saveSession(db, SHATEM_LOGIN, "shatem_auth",
-        [("antiforgery_value", "$1"), ("antiforgery_expires", "to_timestamp($2::float8)"),
-            ("x_access_token_value", "$3"), ("x_access_token_expires", "to_timestamp($4::float8)"),
-            ("x_refresh_token_value", "$5"), ("x_refresh_token_expires", "to_timestamp($6::float8)"),
-            ("last_refreshed", "now()")],
-        [cookieValue(antiforgery), cookieExpiry(antiforgery), cookieValue(access), cookieExpiry(access),
-            cookieValue(refresh), cookieExpiry(refresh)])
-    ShatemAuth(cookieValue(antiforgery), cookieValue(access), cookieValue(refresh))
-}
-
 public func alatradeAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration = AUTH_REFRESH_BUDGET): AlatradeAuth {
     if (!forceRefresh) {
         if (let Some(cached) <- cachedSession(db,
@@ -110,41 +75,6 @@ public func alatradeAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration 
             ("rem_id_expires", "to_timestamp($4::float8)")],
         [cookieValue(ci), cookieExpiry(ci), cookieValue(rem), cookieExpiry(rem)])
     AlatradeAuth(cookieValue(ci), cookieValue(rem))
-}
-
-public func autotradeAuth(db: Db, forceRefresh!: Bool = false, budget!: Duration = AUTH_REFRESH_BUDGET): JsonObject {
-    if (!forceRefresh) {
-        if (let Some(cached) <- cachedSession(db,
-            "select cookie_jar_value from (select * from autotrade_auth order by id limit 1) a where cookie_jar_value <> '' and cookie_jar_expires ${STILL_VALID}")) {
-            try {
-                return JsonValue.fromStr(cached).asObject()
-            } catch (_: Exception) {
-                println("[Autotrade] cached cookie jar is not valid JSON, refreshing")
-            }
-        }
-    }
-    let jar = runLogin(AUTOTRADE_LOGIN, budget, []) { stdout: String =>
-        let parsed = objectOf(stdout)
-        if (let Some(failure) <- pythonFailure(parsed)) {
-            throw failure
-        }
-        if (!jsonTruthy(parsed.get("login_confirmed"))) {
-            throw VendorError("login_unconfirmed", false, payload: JsonValue.fromStr(
-                "{\"error\": \"login_unconfirmed\", \"retryable\": false}"))
-        }
-        match (parsed.get("cookie_jar")) {
-            case Some(direct) => Some(direct)
-            case None => objectOf(parsed.get("auth_data")?.toString() ?? "").get("cookie_jar")
-        }
-    }
-    let cookies = match (jar) {
-        case Some(found: JsonObject) => found
-        case _ => throw VendorError("autotrade_auth_missing_cookie_jar", true)
-    }
-    saveSession(db, AUTOTRADE_LOGIN, "autotrade_auth",
-        [("cookie_jar_value", "$1"), ("cookie_jar_expires", "now() + interval '1 day'"), ("last_refreshed", "now()")],
-        [cookies.toString()])
-    cookies
 }
 
 public func isPermanentVendorError(error: VendorError): Bool {

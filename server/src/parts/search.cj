@@ -1,7 +1,6 @@
 package carmax_server.parts
 
 import std.collection.*
-import std.env.*
 import std.convert.*
 import std.math.*
 import std.random.*
@@ -12,28 +11,13 @@ import carmax_server.storage.*
 import carmax_server.util.*
 import carmax_server.vendors.*
 
-const LEGACY_SHATEM_AGREEMENT = "KSAGR00684"
-let shatemAgreementWarned = AtomicBool(false)
-
-public func shatemAgreement(): String {
-    let configured = (getVariable("SHATEM_AGREEMENT") ?? "").trimAscii()
-    if (configured != "") {
-        return configured
-    }
-    if (!shatemAgreementWarned.swap(true)) {
-        println("[Shatem] SHATEM_AGREEMENT is not set; using the legacy agreement number. Set it to the agreement of the " +
-            "SHATEM_LOGIN account.")
-    }
-    LEGACY_SHATEM_AGREEMENT
-}
 let VENDOR_TIMEOUT = Duration.minute
 const RETRY_ATTEMPTS = 3
-const SHATEM_ATTEMPTS = 2
 const RETRY_BACKOFF = 1.7
 const RETRY_JITTER_MILLIS = 200
 let RETRY_FIRST_DELAY = Duration.millisecond * 700
 let RETRY_MAX_DELAY = Duration.second * 10
-let CLIENT_ERROR_CODES = ["invalid_part_number", "selection_failed", "no_suitable_part", "missing_query"]
+let CLIENT_ERROR_CODES = ["invalid_part_number"]
 let AUTH_REJECTED_CODES = ["auth_expired"]
 let jitter = Random()
 
@@ -70,13 +54,9 @@ public func runWithRetry<T>(name: String, attempts: Int64, body: (Int64) -> T): 
 }
 
 public func fetchVendorWithRetry<A, T>(name: String, fetchAuth: (Bool) -> A, fetchAnalog: (A) -> T): T {
-    fetchVendorWithRetries(name, RETRY_ATTEMPTS, fetchAuth, fetchAnalog)
-}
-
-func fetchVendorWithRetries<A, T>(name: String, attempts: Int64, fetchAuth: (Bool) -> A, fetchAnalog: (A) -> T): T {
     let breaker = vendorBreaker(name)
     let forceRefresh = AtomicBool(false)
-    runWithRetry(name, attempts) { _: Int64 =>
+    runWithRetry(name, RETRY_ATTEMPTS) { _: Int64 =>
         breaker.exec { =>
             let auth = try {
                 fetchAuth(forceRefresh.load())
@@ -113,16 +93,6 @@ public func fetchVendorOffers(db: Db, vendorQuery: String, query: String, offerC
         settleVendor("alatrade") { =>
             fetchVendorWithRetry("alatrade", { refresh: Bool => alatradeAuth(db, forceRefresh: refresh) }) { auth: AlatradeAuth =>
                 withinVendorTimeout { => mapAlatradeOffers(alatradeSearch(auth, vendorQuery, partName: query), vendorQuery) }
-            }
-        },
-        settleVendor("shatem") { =>
-            fetchVendorWithRetries("shatem", SHATEM_ATTEMPTS, { refresh: Bool => shatemAuth(db, forceRefresh: refresh) }) { auth: ShatemAuth =>
-                withinVendorTimeout { => mapShatemOffers(shatemSearch(auth, vendorQuery, agreement: shatemAgreement()), vendorQuery) }
-            }
-        },
-        settleVendor("autotrade") { =>
-            fetchVendorWithRetry("autotrade", { refresh: Bool => autotradeAuth(db, forceRefresh: refresh) }) { jar: JsonObject =>
-                withinVendorTimeout { => mapAutotradeOffers(autotradeSearch(jar, vendorQuery), vendorQuery) }
             }
         }
     ]

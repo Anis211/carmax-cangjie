@@ -175,7 +175,6 @@ public func mergeForClient(offers: Iterable<VendorOffer>): ArrayList<VendorOffer
     let order = ArrayList<String>()
     for (item in offers) {
         let key = clientKey(item)
-        let longShatemName = item.source == "shatem" && item.name.toRuneArray().size > 10
         match (merged.get(key)) {
             case None =>
                 let copy = copyOffer(item)
@@ -183,9 +182,6 @@ public func mergeForClient(offers: Iterable<VendorOffer>): ArrayList<VendorOffer
                 merged[key] = copy
                 order.add(key)
             case Some(previous) =>
-                if (longShatemName && (previous.name == "" || previous.name.toRuneArray().size < 15)) {
-                    previous.name = item.name
-                }
                 if (previous.article == "") { previous.article = item.article }
                 if (previous.brand == "") { previous.brand = item.brand }
                 if (previous.guid == "") { previous.guid = item.guid }

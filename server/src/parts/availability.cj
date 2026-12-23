@@ -8,7 +8,7 @@ import carmax_server.storage.*
 import carmax_server.util.*
 import carmax_server.vendors.*
 
-public let SCAN_VENDORS = ["rossko", "alatrade", "shatem", "autotrade"]
+public let SCAN_VENDORS = ["rossko", "alatrade"]
 let SCAN_VENDOR_TIMEOUT = Duration.second * 55
 let PREFERRED_LOCATIONS = ["astana", "астана"]
 const BUSINESS_TIME_ZONE = "Asia/Almaty"
@@ -113,9 +113,6 @@ func scanVendor(db: Db, vendor: String, article: String, partName: String, timeo
                 let session = try { rosskoAuth(db) } catch (_: VendorError) { "" }
                 mapRosskoOffers(rosskoLink(db, article, partName: partName, session: session), article)
             case "alatrade" => mapAlatradeOffers(alatradeSearch(alatradeAuth(db), article, partName: partName), article)
-            case "shatem" =>
-                mapShatemOffers(shatemSearch(shatemAuth(db), article, agreement: shatemAgreement()), article)
-            case "autotrade" => mapAutotradeOffers(autotradeSearch(autotradeAuth(db), article), article)
             case _ => throw VendorError("unknown_vendor", false)
         }
     }
